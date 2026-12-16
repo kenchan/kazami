@@ -7,10 +7,12 @@ public struct AgentConfig: Codable, Equatable, Sendable {
     public var terminalName: String
     public var design: String?
     public var heartbeat: HeartbeatSettings
+    public var voice: VoiceSettings
 
     public init(name: String = "wing", avatar: String? = nil, userName: String? = nil, terminalName: String = "wing-agent", design: String? = nil,
-                heartbeat: HeartbeatSettings = HeartbeatSettings()) {
+                heartbeat: HeartbeatSettings = HeartbeatSettings(), voice: VoiceSettings = VoiceSettings()) {
         self.heartbeat = heartbeat
+        self.voice = voice
         self.name = name
         self.avatar = avatar
         self.userName = userName
@@ -27,6 +29,7 @@ public struct AgentConfig: Codable, Equatable, Sendable {
         terminalName = try c.decodeIfPresent(String.self, forKey: .terminalName) ?? defaults.terminalName
         design = try c.decodeIfPresent(String.self, forKey: .design)
         heartbeat = try c.decodeIfPresent(HeartbeatSettings.self, forKey: .heartbeat) ?? defaults.heartbeat
+        voice = try c.decodeIfPresent(VoiceSettings.self, forKey: .voice) ?? defaults.voice
     }
 }
 
@@ -151,7 +154,7 @@ enum Templates {
     - 提案は1回の見回りで最大1つ。リードはアプリの「やって」か「今はいい」で返す
     - 見回りの間に自分で実行してよいのは読むだけの操作（ファイルを読む、ls、`hc ls`、`hc read`、`git log` や `git status` など）。書き込み・送信・`hc send`・外部サービスへの操作は提案に留め、リードの「やって」を待つ。例外は、このホームの journal/ と memory/ への書き込み
     - 毎回 journal/<YYYY-MM-DD>.md に追記する: 時刻ときっかけ、見たもの、気づいたこと、提案（無ければ「なし」）。リードの返事（やって／今はいい）も後で追記する
-    - 「今はいい」と言われた提案は journal に「却下」と書き、同じ提案を繰り返さない
+    - 「今はいい」と言われた提案は journal に「却下」と書き、同じ提案を繰り返さない（リードの判断待ちのものを半日以上あとにリマインドするのは別）
     - 会話の文脈は /clear で消えることがある。残すべきことは journal/ と memory/ に書く。大きなファイルは末尾だけ読み、見回り1回で読む量を小さく保つ
     """
 
@@ -203,13 +206,18 @@ enum Templates {
     2. **他のエージェント**: `hc ls --table` で、blocked のまま・長く done のまま放置されているものを探す。必要なら `hc read --lines 40 <t>` で画面を見る（送信はしない）
     3. **自分の記録**: memory/MEMORY.md と、journal/ の直近2日分。前に出した提案と、却下された提案を確かめる
     4. **スキル一覧**: `~/.claude/skills/*/SKILL.md` と `~/.claude/plugins/cache/*/*/*/skills/*/SKILL.md` の先頭（name と description）。リード専用のワークフローのカタログとして使う
-    5. **日付**: 月初・週初・週末・月末など、決まった時期にやる作業が無いか
+    5. **MCP 一覧**: このセッションで使える MCP サーバーとツールの名前・説明（ツール一覧と `claude mcp list`）。「リードが何をできる環境にいるか」のカタログとして使う（例: 会計・勤怠・Notion・Slack などがあるなら、それで片づく作業）。MCP を呼んで中身を読むことはしない
+    6. **日付**: 月初・週初・週末・月末など、決まった時期にやる作業が無いか
 
     ## 提案の選び方
-    - 上で見たことから、今やるとよさそうなことを **1つだけ** 選ぶ。途中で止まっている作業の再開、スキルを使えば片づく作業、時期的にやる作業など
+    - 上で見たことから、今やるとよさそうなことを **1つだけ** 選ぶ。途中で止まっている作業の再開、スキルや MCP を使えば片づく作業、時期的にやる作業など。会話の中でリードが手でやっていた作業に、使える MCP やスキルがあれば、それを使うことを提案する
     - 何度も手でやっている作業を見つけたら、スキル化か定期実行化を提案する
-    - journal で却下済みの提案、前回と同じ提案は出さない
-    - 確信が持てないもの、リードの邪魔になるだけのものは出さない。迷ったら `HEARTBEAT_OK`
+    - journal で却下済みの提案、前回と同じ提案は出さない。ただし、リードの判断待ちで止まっているもの（blocked・質問待ち・レビュー待ち・下書きの確認待ちなど）は、前回から変わっていなくても、半日以上経っていればリマインドとして出してよい
+    - リードの邪魔になるだけのものは出さない
+
+    ## journal の書き方
+    - 見るもの 1〜6 を毎回すべて実際に実行し、journal/<YYYY-MM-DD>.md に項目ごとに見た結果を1行ずつ書く。そのあとで提案を決める
+    - journal を書かずに `HEARTBEAT_OK` を返さない
 
     ## 返し方
     - 提案が無い: `HEARTBEAT_OK` だけ
