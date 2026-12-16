@@ -276,7 +276,7 @@ struct SettingsSheet: View {
                 TextField("名前", text: $draft.name)
                 TextField("アバター（絵文字か画像のパス）", text: Binding(get: { draft.avatar ?? "" }, set: { draft.avatar = $0.isEmpty ? nil : $0 }))
                 TextField("あなたの呼び名", text: Binding(get: { draft.userName ?? "" }, set: { draft.userName = $0.isEmpty ? nil : $0 }))
-                Picker("キャラクターの絵", selection: Binding(get: { draft.design ?? CharacterDesign.all[0].id }, set: { draft.design = $0 })) {
+                Picker("キャラクターの絵", selection: Binding(get: { draft.design ?? CharacterDesign.named(nil).id }, set: { draft.design = $0 })) {
                     ForEach(CharacterDesign.all, id: \.id) { Text($0.title).tag($0.id) }
                 }
                 Toggle("デスクトップにキャラクターを出す", isOn: $model.floatingVisible)

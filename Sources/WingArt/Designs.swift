@@ -23,7 +23,7 @@ public extension CharacterDesign {
     static let all: [CharacterDesign] = [jet, paperPlane, orb, formation, helmet]
 
     static func named(_ id: String?) -> CharacterDesign {
-        all.first { $0.id == id } ?? jet
+        all.first { $0.id == id } ?? orb
     }
 
     static let jet: CharacterDesign = {
