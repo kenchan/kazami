@@ -83,7 +83,7 @@ private func at(_ hour: Int, _ minute: Int = 0) -> Date {
 
     @Test func decodesSnapshotStatusAndFinished() {
         #expect(WatchDecoder.decode(line: line(#"{"channel":null,"seq":1,"terminals":[{"address":"t81","labels":{"where":"web / 1"},"status":{"state":"idle"}},{"address":"t9","name":"web"}]}"#))
-                == [.known(address: "t81", label: "web / 1", state: "idle"), .known(address: "t9", label: "web", state: nil)])
+                .map { if case .known(let a, let l, let s, _, _) = $0 { return "\(a) \(l) \(s ?? "-")" }; return "" } == ["t81 web / 1 idle", "t9 web -"])
         #expect(WatchDecoder.decode(line: line(#"{"params":{"terminal":"t81","type":"status","data":{"status":{"state":"blocked"}}}}"#)) == [.status(address: "t81", state: "blocked")])
         #expect(WatchDecoder.decode(line: line(#"{"params":{"terminal":"t81","type":"finished","data":{}}}"#)) == [.finished(address: "t81")])
         #expect(WatchDecoder.decode(line: line(#"{"jsonrpc":"2.0","method":"heartbeat","params":{"seq":3}}"#)).isEmpty)
@@ -192,5 +192,18 @@ private func at(_ hour: Int, _ minute: Int = 0) -> Date {
         try home.ensure()
         try home.saveState(AgentState(sessionID: "s", lastHeartbeat: at(14)))
         #expect(home.loadState().lastHeartbeat == at(14))
+    }
+
+    @Test func wingTerminalsAndTheirChildrenNeverTrigger() {
+        let line = #"{"terminals":[{"address":"t162","name":"wing-agent","labels":{"wing.home":"/h"},"status":{"state":"idle"}},{"address":"t166","name":"soul","parent":"t162","labels":{},"status":{"state":"working"}},{"address":"t170","name":"wing-patrol","labels":{"wing.patrol":"/h"},"status":{"state":"working"}},{"address":"t171","name":"x","parent":"t170","status":{"state":"idle"}},{"address":"t81","name":"web","status":{"state":"idle"}}]}"#
+        var f = HeartbeatTriggerFilter(ignore: [], longTask: 60)
+        for e in WatchDecoder.decode(line: Data(line.utf8)) { _ = f.consume(e, now: Date(timeIntervalSince1970: 0)) }
+        let now = Date(timeIntervalSince1970: 0)
+        for t in ["t162", "t166", "t170", "t171"] {
+            #expect(f.consume(.finished(address: t), now: now) == nil)
+            #expect(f.consume(.status(address: t, state: "blocked"), now: now) == nil)
+        }
+        #expect(f.consume(.status(address: "t81", state: "blocked"), now: now) == "web が確認待ち")
+        #expect(f.consume(.finished(address: "t81"), now: now) == "web が終了")
     }
 }

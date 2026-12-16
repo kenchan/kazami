@@ -99,7 +99,7 @@ public enum HeartbeatPrompt {
 }
 
 public enum WatchEvent: Equatable, Sendable {
-    case known(address: String, label: String, state: String?)
+    case known(address: String, label: String, state: String?, parent: String? = nil, wing: Bool = false)
     case status(address: String, state: String?)
     case finished(address: String)
 }
@@ -132,7 +132,8 @@ public enum WatchDecoder {
         let labels = t["labels"] as? [String: Any]
         let label = (t["name"] as? String) ?? (labels?["where"] as? String) ?? address
         let state = (t["status"] as? [String: Any])?["state"] as? String
-        return .known(address: address, label: label, state: state)
+        let wing = labels?.keys.contains { $0.hasPrefix("wing.") } == true || t["name"] as? String == Patrol.terminalName
+        return .known(address: address, label: label, state: state, parent: t["parent"] as? String, wing: wing)
     }
 }
 
@@ -142,6 +143,8 @@ public struct HeartbeatTriggerFilter: Sendable {
     private var labels: [String: String] = [:]
     private var workingSince: [String: Date] = [:]
     private var agents: Set<String> = []
+    private var parents: [String: String] = [:]
+    private var wingTerminals: Set<String> = []
 
     public init(ignore: Set<String>, longTask: TimeInterval) {
         self.ignore = ignore
@@ -150,13 +153,15 @@ public struct HeartbeatTriggerFilter: Sendable {
 
     public mutating func consume(_ event: WatchEvent, now: Date) -> String? {
         switch event {
-        case .known(let address, let label, let state):
+        case .known(let address, let label, let state, let parent, let wing):
             labels[address] = label
+            parents[address] = parent
+            if wing { wingTerminals.insert(address) }
             if state != nil { agents.insert(address) }
             if state == "working", workingSince[address] == nil { workingSince[address] = now }
             return nil
         case .status(let address, let state):
-            guard !ignore.contains(address), let state else { return nil }
+            guard !isWing(address), let state else { return nil }
             agents.insert(address)
             let name = labels[address] ?? address
             switch state {
@@ -176,9 +181,21 @@ public struct HeartbeatTriggerFilter: Sendable {
                 return nil
             }
         case .finished(let address):
-            guard !ignore.contains(address), agents.contains(address) else { return nil }
+            guard !isWing(address), agents.contains(address) else { return nil }
             workingSince[address] = nil
             return "\(labels[address] ?? address) が終了"
         }
+    }
+
+    /// Wing's own terminals (its agent, patrols, any wing-labelled home) and their descendants
+    /// never trigger a patrol, or a finishing patrol would start the next one.
+    func isWing(_ address: String) -> Bool {
+        var current: String? = address
+        var seen: Set<String> = []
+        while let a = current, seen.insert(a).inserted {
+            if ignore.contains(a) || wingTerminals.contains(a) { return true }
+            current = parents[a]
+        }
+        return false
     }
 }
