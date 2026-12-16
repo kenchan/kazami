@@ -4,6 +4,9 @@ import Carbon.HIToolbox
 import Combine
 import Speech
 import WingCore
+import os
+
+let voiceLog = Logger(subsystem: "com.github.kenchan.wing", category: "voice")
 
 final class GlobalHotKey {
     private var ref: EventHotKeyRef?
@@ -11,6 +14,7 @@ final class GlobalHotKey {
     private static var installed = false
     private static var nextID: UInt32 = 1
     private let id: UInt32
+    private(set) var status: OSStatus = noErr
 
     init?(_ shortcut: Shortcut, action: @escaping () -> Void) {
         id = Self.nextID
@@ -18,7 +22,8 @@ final class GlobalHotKey {
         Self.installIfNeeded()
         var hotKeyRef: EventHotKeyRef?
         let status = RegisterEventHotKey(shortcut.keyCode, shortcut.modifiers, EventHotKeyID(signature: 0x77696E67, id: id),
-                                         GetApplicationEventTarget(), 0, &hotKeyRef)
+                                         GetEventDispatcherTarget(), 0, &hotKeyRef)
+        voiceLog.notice("RegisterEventHotKey \(shortcut.display, privacy: .public) keyCode=\(shortcut.keyCode) modifiers=\(shortcut.modifiers) status=\(status)")
         guard status == noErr, let hotKeyRef else { return nil }
         ref = hotKeyRef
         Self.handlers[id] = action
@@ -33,13 +38,15 @@ final class GlobalHotKey {
         guard !installed else { return }
         installed = true
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+        let status = InstallEventHandler(GetEventDispatcherTarget(), { _, event, _ in
             var key = EventHotKeyID()
-            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
-                              MemoryLayout<EventHotKeyID>.size, nil, &key)
+            let s = GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+                                      MemoryLayout<EventHotKeyID>.size, nil, &key)
+            voiceLog.notice("hot key pressed id=\(key.id) status=\(s) handler=\(GlobalHotKey.handlers[key.id] != nil)")
             GlobalHotKey.handlers[key.id]?()
             return noErr
         }, 1, &spec, nil, nil)
+        voiceLog.notice("InstallEventHandler status=\(status)")
     }
 }
 
@@ -71,6 +78,7 @@ final class VoiceInput: ObservableObject {
     }
 
     private func configure(_ settings: VoiceSettings) {
+        voiceLog.notice("configure enabled=\(settings.enabled) shortcut=\(settings.shortcut, privacy: .public)")
         hotKey = nil
         shortcutDisplay = nil
         guard settings.enabled else { return }
@@ -89,16 +97,22 @@ final class VoiceInput: ObservableObject {
     }
 
     func toggle() {
+        voiceLog.notice("toggle active=\(self.isActive) stopping=\(self.stopping)")
         if stopping { return }
         if isActive { stop() } else { start() }
     }
 
     func start() {
-        guard !isActive, !stopping, let session = model.session else { return }
+        guard !isActive, !stopping, let session = model.session else {
+            voiceLog.notice("start skipped active=\(self.isActive) session=\(self.model.session != nil)")
+            return
+        }
         guard #available(macOS 26.0, *) else {
+            voiceLog.error("start: macOS 26 required")
             problem = "声の入力には macOS 26 以降が必要です"
             return
         }
+        voiceLog.notice("start session locale=\(session.config.voice.locale, privacy: .public)")
         starting = true
         problem = nil
         let settings = session.config.voice
@@ -113,12 +127,14 @@ final class VoiceInput: ObservableObject {
                 }
                 starting = false
                 capture = c
+                voiceLog.notice("listening")
                 state = VoiceSessionState(settings: settings, startedAt: Date())
                 timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
                     MainActor.assumeIsolated { self?.tick() }
                 }
                 refresh()
             } catch {
+                voiceLog.error("start failed: \(String(describing: error), privacy: .public)")
                 starting = false
                 problem = error.localizedDescription
                 Notifier.post(title: "声の入力を始められません", body: error.localizedDescription)
@@ -139,6 +155,7 @@ final class VoiceInput: ObservableObject {
         timer = nil
         capture = nil
         stopping = true
+        voiceLog.notice("stopping")
         Task {
             await c.stop()
             stopping = false
@@ -160,8 +177,12 @@ final class VoiceInput: ObservableObject {
         phase = (phase + 0.05).truncatingRemainder(dividingBy: 1)
         for action in actions {
             switch action {
-            case .send(let text): model.session?.send(text)
-            case .end: stop()
+            case .send(let text):
+                voiceLog.notice("send \(text.count) chars")
+                model.session?.send(text)
+            case .end(let reason):
+                voiceLog.notice("end \(String(describing: reason), privacy: .public)")
+                stop()
             }
         }
         refresh()
@@ -218,15 +239,20 @@ final class SpeechCapture: @unchecked Sendable {
     }
 
     static func start(locale requested: Locale, onText: @escaping @Sendable (String, Bool) -> Void) async throws -> SpeechCapture {
-        guard await AVCaptureDevice.requestAccess(for: .audio) else { throw Failure.microphoneDenied }
+        voiceLog.notice("microphone authorization before request: \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)")
+        let granted = await AVCaptureDevice.requestAccess(for: .audio)
+        voiceLog.notice("microphone access granted=\(granted)")
+        guard granted else { throw Failure.microphoneDenied }
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: requested) else {
             throw Failure.unsupportedLocale(requested.identifier)
         }
         let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            voiceLog.notice("installing speech assets for \(locale.identifier, privacy: .public)")
             try await request.downloadAndInstall()
         }
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else { throw Failure.noAudioFormat }
+        voiceLog.notice("analyzer format \(String(describing: format), privacy: .public)")
         let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         let results = Task {
@@ -264,8 +290,10 @@ final class SpeechCapture: @unchecked Sendable {
             }
             if error == nil, out.frameLength > 0 { input.yield(AnalyzerInput(buffer: out)) }
         }
+        voiceLog.notice("input format \(String(describing: natural), privacy: .public)")
         engine.prepare()
         try engine.start()
+        voiceLog.notice("audio engine started")
     }
 
     func stop() async {

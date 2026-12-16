@@ -351,6 +351,8 @@ struct VoiceSettingsRow: View {
             if let problem = voice.problem {
                 Text(problem).foregroundStyle(.red)
             }
+            Button(voice.isActive ? "聞くのをやめる" : "聞き始める") { voice.toggle() }
+                .controlSize(.small)
         }
         .font(.caption)
         .foregroundStyle(.secondary)
