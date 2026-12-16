@@ -144,4 +144,21 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         try #"{"pid":30,"sessionId":"s-30"}"#.write(to: home.appendingPathComponent("sessions/30.json"), atomically: true, encoding: .utf8)
         #expect(SessionLocator.firstSession(pids: [10, 20, 30], claudeHome: home) == "s-30")
     }
+
+    @Test func messageAbsorbedMidTurnArrivesAsAttachment() {
+        let lines = [
+            #"{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-16T11:42:55.535Z","content":"今日の予定を教えて"}"#,
+            #"{"type":"queue-operation","operation":"remove","timestamp":"2026-12-16T11:43:09.457Z","content":"今日の予定を教えて","reason":"absorbed_mid_turn"}"#,
+            #"{"isSidechain":false,"attachment":{"type":"queued_command","prompt":"今日の予定を教えて","commandMode":"prompt"},"type":"attachment","uuid":"e8d1","timestamp":"2026-12-16T11:42:55.519Z"}"#,
+            #"{"isSidechain":false,"attachment":{"type":"queued_command","prompt":"<task-notification>done</task-notification>","commandMode":"task-notification"},"type":"attachment","uuid":"e8d2"}"#,
+            #"{"isSidechain":false,"attachment":{"type":"queued_command","prompt":"<hc from=\"t16n child\">終わった</hc>","commandMode":"prompt"},"type":"attachment","uuid":"e8d3"}"#,
+        ]
+        var c = Conversation()
+        c.addPending("今日の予定を教えて")
+        c.apply(lines.flatMap { TranscriptDecoder.decode(line: Data($0.utf8)) })
+        #expect(c.pending.isEmpty)
+        #expect(c.messages.map(\.text) == ["今日の予定を教えて", "終わった"])
+        #expect(c.messages.first?.speaker == .user)
+        #expect(c.messages.last?.speaker == .peer("t16n child"))
+    }
 }

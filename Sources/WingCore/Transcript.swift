@@ -60,6 +60,16 @@ public enum TranscriptDecoder {
                 return []
             }
             return userMessages(text, id: uuid, timestamp: timestamp).map { .message($0) }
+        case "attachment":
+            // A message typed while the agent is working can be absorbed into the running
+            // turn: the queue entry is removed and the text arrives as this attachment
+            // instead of a user line.
+            guard let attachment = obj["attachment"] as? [String: Any],
+                  attachment["type"] as? String == "queued_command",
+                  (attachment["commandMode"] as? String ?? "prompt") == "prompt",
+                  let prompt = attachment["prompt"] as? String
+            else { return [] }
+            return userMessages(prompt, id: uuid, timestamp: timestamp).map { .message($0) }
         case "assistant":
             guard let message = obj["message"] as? [String: Any],
                   let blocks = message["content"] as? [[String: Any]]
