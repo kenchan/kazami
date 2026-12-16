@@ -79,6 +79,10 @@ public enum TranscriptDecoder {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if hiddenPrefixes.contains(where: trimmed.hasPrefix) { return [] }
 
+        if trimmed.hasPrefix("[Request interrupted") {
+            return [ChatMessage(id: id, speaker: .note, text: trimmed, timestamp: timestamp)]
+        }
+
         if let (from, body) = HCTag.unwrapFrom(trimmed) {
             return [ChatMessage(id: id, speaker: .peer(from), text: body, timestamp: timestamp)]
         }

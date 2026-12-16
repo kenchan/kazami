@@ -117,6 +117,9 @@ struct ChatView: View {
             input
         }
         .onAppear { inputFocused = true }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            inputFocused = true
+        }
     }
 
     private var header: some View {

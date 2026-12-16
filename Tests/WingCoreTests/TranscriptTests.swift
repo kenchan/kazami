@@ -51,6 +51,11 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         ])
     }
 
+    @Test func interruptionMarkerIsANote() {
+        let entries = TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}"#))
+        #expect(entries == [.message(ChatMessage(id: "u", speaker: .note, text: "[Request interrupted by user for tool use]"))])
+    }
+
     @Test func enqueueIsReportedAsQueued() {
         #expect(TranscriptDecoder.decode(line: line(#"{"type":"queue-operation","operation":"enqueue","content":"やっぱり5個"}"#)) == [.queued("やっぱり5個")])
         #expect(TranscriptDecoder.decode(line: line(#"{"type":"queue-operation","operation":"dequeue"}"#)).isEmpty)
