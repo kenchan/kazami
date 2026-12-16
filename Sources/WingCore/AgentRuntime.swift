@@ -21,11 +21,14 @@ extension HCClient: HCCommands {}
 
 public enum RuntimeError: Error, LocalizedError, Equatable {
     case nameTaken(name: String, cwd: String?)
+    case notClaude(address: String, agent: String?)
 
     public var errorDescription: String? {
         switch self {
         case .nameTaken(let name, let cwd):
             return "hc の terminal 名 \(name) は別の場所（\(cwd ?? "不明")）で使われています。wing.json の terminalName を変えてください"
+        case .notClaude(let address, let agent):
+            return "\(address) で Claude Code が動いていません（\(agent ?? "シェル")）。端末で開いて claude を起動し直すか、terminal を閉じてください"
         }
     }
 }
@@ -49,6 +52,9 @@ public struct HCClaudeRuntime: AgentRuntime {
         if let existing = try await hc.listTerminals().first(where: { $0.name == terminalName }) {
             guard existing.cwd.map({ URL(fileURLWithPath: $0).standardizedFileURL.path }) == homePath else {
                 throw RuntimeError.nameTaken(name: terminalName, cwd: existing.cwd)
+            }
+            guard existing.agent?.hasPrefix("claude") == true else {
+                throw RuntimeError.notClaude(address: existing.address, agent: existing.agent)
             }
             return existing.address
         }

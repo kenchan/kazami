@@ -52,6 +52,12 @@ final class AgentSession: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let address else { return }
         let id = conversation.addPending(trimmed)
+        // Why not trust the terminal name alone: if claude exits, the kept terminal
+        // falls back to a shell, and hc clears the agent status when that happens.
+        guard status != nil, !exited else {
+            conversation.markFailed(id, reason: "エージェントが動いていません。端末で開いて確かめてください")
+            return
+        }
         Task {
             do {
                 try await runtime.send(address, text: trimmed)

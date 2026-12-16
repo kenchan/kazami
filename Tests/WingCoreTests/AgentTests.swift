@@ -87,6 +87,15 @@ private final class FakeHC: HCCommands, @unchecked Sendable {
         #expect(hc.launched.isEmpty)
     }
 
+    @Test func refusesTerminalWhereClaudeIsNotRunning() async {
+        let hc = FakeHC()
+        hc.terminals = [TerminalSummary(address: "t5", name: "wing-agent", agent: nil, cwd: "/h/wing")]
+        await #expect(throws: RuntimeError.notClaude(address: "t5", agent: nil)) {
+            try await HCClaudeRuntime(home: AgentHome(url: URL(fileURLWithPath: "/h/wing")), terminalName: "wing-agent", hc: hc).ensureRunning()
+        }
+        #expect(hc.launched.isEmpty)
+    }
+
     @Test func refusesNameUsedElsewhere() async {
         let hc = FakeHC()
         hc.terminals = [TerminalSummary(address: "t5", name: "wing-agent", cwd: "/elsewhere")]

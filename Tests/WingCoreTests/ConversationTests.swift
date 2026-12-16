@@ -12,6 +12,13 @@ import Testing
         #expect(c.messages.map(\.id) == ["u1"])
     }
 
+    @Test func slashCommandSendIsResolvedByItsNote() {
+        var c = Conversation()
+        c.addPending("/clear")
+        c.apply([.message(ChatMessage(id: "u", speaker: .note, text: "/clear"))])
+        #expect(c.pending.isEmpty)
+    }
+
     @Test func enqueueMarksPendingAsQueued() {
         var c = Conversation()
         c.addPending("待って")

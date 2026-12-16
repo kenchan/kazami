@@ -145,7 +145,13 @@ public struct HCClient: Sendable {
 
     public func focus(_ terminal: String) async throws {
         guard let herdr = herdrAppPath else { throw HCError.notFound("herdr-app") }
-        _ = try await run(herdr, ["do", "agent.focus", "--terminal", terminal])
+        do {
+            _ = try await run(herdr, ["do", "agent.focus", "--terminal", terminal])
+        } catch {
+            // Why not agent.focus alone: wing's agent has no space or pane of its own,
+            // and terminal.show borrows the focused pane to display any terminal.
+            _ = try await run(herdr, ["do", "terminal.show", "--terminal", terminal])
+        }
     }
 
     public func events(_ terminal: String) -> AsyncStream<HCEvent> {

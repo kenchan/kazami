@@ -77,6 +77,11 @@ public enum TranscriptDecoder {
 
     static func userMessages(_ raw: String, id: String, timestamp: Date?) -> [ChatMessage] {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("<command-name>"),
+           let end = trimmed.range(of: "</command-name>") {
+            let command = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 14)..<end.lowerBound])
+            return [ChatMessage(id: id, speaker: .note, text: command, timestamp: timestamp)]
+        }
         if hiddenPrefixes.contains(where: trimmed.hasPrefix) { return [] }
 
         if trimmed.hasPrefix("[Request interrupted") {

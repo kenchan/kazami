@@ -30,7 +30,7 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         #expect(TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#)).isEmpty)
         #expect(TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","isMeta":true,"message":{"content":[{"type":"text","text":"Base directory for this skill"}]}}"#)).isEmpty)
         #expect(TranscriptDecoder.decode(line: line(#"{"type":"assistant","uuid":"a","isSidechain":true,"message":{"content":[{"type":"text","text":"sub"}]}}"#)).isEmpty)
-        #expect(TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"content":"<command-name>/clear</command-name>"}}"#)).isEmpty)
+        #expect(TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"content":"<local-command-stdout></local-command-stdout>"}}"#)).isEmpty)
     }
 
     @Test func unknownTypesAndBrokenLinesAreIgnored() {
@@ -49,6 +49,11 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
             .message(ChatMessage(id: "u", speaker: .user, text: "いいなまえないね")),
             .message(ChatMessage(id: "u#note0", speaker: .note, text: "t15r exited (exit 0). Read: hc read t15r")),
         ])
+    }
+
+    @Test func slashCommandIsANote() {
+        let entries = TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"content":"<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>"}}"#))
+        #expect(entries == [.message(ChatMessage(id: "u", speaker: .note, text: "/clear"))])
     }
 
     @Test func interruptionMarkerIsANote() {

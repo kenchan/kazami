@@ -49,7 +49,7 @@ public struct Conversation: Sendable {
                     pending.append(PendingSend(id: UUID(), text: text, state: .queued))
                 }
             case .message(let message):
-                if message.speaker != .agent, message.speaker != .note, let i = matchingPending(message.text) {
+                if message.speaker != .agent, let i = matchingPending(message.text) {
                     pending.remove(at: i)
                 }
                 if !messages.contains(where: { $0.id == message.id }) {
