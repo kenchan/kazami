@@ -74,7 +74,7 @@ private final class FakeHC: HCCommands, @unchecked Sendable {
     func detail(_ terminal: String) async throws -> TerminalDetail { fatalError() }
     func send(_ terminal: String, text: String) async throws {}
     func events(_ terminal: String) -> AsyncStream<HCEvent> { AsyncStream { $0.finish() } }
-    func focus(_ terminal: String) async throws {}
+    func openViewer(_ terminal: String, spaceName: String, folder: String, commandFile: URL) async throws {}
 }
 
 @Suite struct HCClaudeRuntimeTests {

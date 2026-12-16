@@ -14,7 +14,7 @@ public protocol HCCommands: Sendable {
     func detail(_ terminal: String) async throws -> TerminalDetail
     func send(_ terminal: String, text: String) async throws
     func events(_ terminal: String) -> AsyncStream<HCEvent>
-    func focus(_ terminal: String) async throws
+    func openViewer(_ terminal: String, spaceName: String, folder: String, commandFile: URL) async throws
 }
 
 extension HCClient: HCCommands {}
@@ -87,6 +87,7 @@ public struct HCClaudeRuntime: AgentRuntime {
     }
 
     public func openInTerminal(_ address: String) async throws {
-        try await hc.focus(address)
+        try await hc.openViewer(address, spaceName: terminalName, folder: home.url.standardizedFileURL.path,
+                                commandFile: home.url.appendingPathComponent(".wing/attach.command"))
     }
 }

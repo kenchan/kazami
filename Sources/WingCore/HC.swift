@@ -143,15 +143,27 @@ public struct HCClient: Sendable {
         _ = try await run(hcPath, ["send", "--json", terminal, text])
     }
 
-    public func focus(_ terminal: String) async throws {
-        guard let herdr = herdrAppPath else { throw HCError.notFound("herdr-app") }
-        do {
-            _ = try await run(herdr, ["do", "agent.focus", "--terminal", terminal])
-        } catch {
-            // Why not agent.focus alone: wing's agent has no space or pane of its own,
-            // and terminal.show borrows the focused pane to display any terminal.
-            _ = try await run(herdr, ["do", "terminal.show", "--terminal", terminal])
+    // Why not agent.focus or terminal.keep: the agent has no Herdr pane, so
+    // agent.focus has nothing to show, and a pane given by terminal.keep ends the
+    // agent when its tab closes. A viewer running `hc attach` only detaches.
+    public func openViewer(_ terminal: String, spaceName: String, folder: String, commandFile: URL) async throws {
+        if let herdr = herdrAppPath, (try? await showInHerdr(herdr, terminal: terminal, spaceName: spaceName, folder: folder)) != nil {
+            return
         }
+        try AttachView.commandFile(hcPath: hcPath, terminal: terminal).write(to: commandFile, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: commandFile.path)
+        _ = try await run("/usr/bin/open", ["-a", "Terminal", commandFile.path])
+    }
+
+    private func showInHerdr(_ herdr: String, terminal: String, spaceName: String, folder: String) async throws {
+        let layout = try JSONDecoder().decode(HerdrLayout.self, from: try await run(herdr, ["ls"]))
+        if let viewer = layout.viewer(spaceName: spaceName) {
+            _ = try await run(herdr, ["do", "space.select", "--id", viewer.space])
+            _ = try await run(herdr, ["do", "tab.select", "--id", viewer.tab])
+        } else {
+            _ = try await run(herdr, ["do", "space.new", AttachView.herdrSpaceRequest(spaceName: spaceName, folder: folder, hcPath: hcPath, terminal: terminal)])
+        }
+        _ = try await run("/usr/bin/open", ["-b", "dev.herdr.app"])
     }
 
     public func events(_ terminal: String) -> AsyncStream<HCEvent> {
