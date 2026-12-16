@@ -46,6 +46,14 @@ private func tempHome() -> AgentHome {
         #expect(try String(contentsOf: home.soulURL, encoding: .utf8).contains("# ハロ"))
     }
 
+    @Test func soulTemplateExplainsNameOriginOnlyForWing() {
+        #expect(Templates.soul(name: "wing").contains("- 名前の由来は、編隊飛行で長機の斜め後ろを飛ぶ僚機（wingman）。"))
+        let renamed = Templates.soul(name: "ハロ")
+        #expect(renamed.contains("あなたは **ハロ**。"))
+        #expect(!renamed.contains("僚機"))
+        #expect(renamed.contains("## 立ち位置\n\n- 人間のふりはしない。"))
+    }
+
     @Test func stateRoundTrips() throws {
         let home = tempHome()
         defer { try? FileManager.default.removeItem(at: home.url) }
