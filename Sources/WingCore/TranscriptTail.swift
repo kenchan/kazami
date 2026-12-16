@@ -85,4 +85,36 @@ public enum SessionLocator {
     public static func transcriptURL(pid: Int, claudeHome: URL = defaultClaudeHome) -> URL? {
         sessionID(pid: pid, claudeHome: claudeHome).flatMap { transcriptURL(sessionID: $0, claudeHome: claudeHome) }
     }
+
+    public static func firstSession(pids: [Int], claudeHome: URL = defaultClaudeHome) -> String? {
+        pids.lazy.compactMap { sessionID(pid: $0, claudeHome: claudeHome) }.first
+    }
+
+    public static func descendants(of root: Int, in table: [(pid: Int, ppid: Int)]) -> [Int] {
+        var children: [Int: [Int]] = [:]
+        for row in table { children[row.ppid, default: []].append(row.pid) }
+        var result: [Int] = []
+        var queue = [root]
+        while !queue.isEmpty {
+            let pid = queue.removeFirst()
+            result.append(pid)
+            queue.append(contentsOf: children[pid, default: []].sorted())
+        }
+        return result
+    }
+
+    public static func processTable() -> [(pid: Int, ppid: Int)] {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/ps")
+        process.arguments = ["-A", "-o", "pid=,ppid="]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        guard (try? process.run()) != nil else { return [] }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { line in
+            let cols = line.split(separator: " ").compactMap { Int($0) }
+            return cols.count == 2 ? (cols[0], cols[1]) : nil
+        }
+    }
 }

@@ -126,4 +126,17 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         #expect(url?.deletingLastPathComponent().lastPathComponent == "-c-d")
         #expect(SessionLocator.transcriptURL(pid: 7, claudeHome: home) == nil)
     }
+
+    @Test func descendantsAreListedBreadthFirstFromRoot() {
+        let table = [(pid: 10, ppid: 1), (pid: 20, ppid: 10), (pid: 30, ppid: 20), (pid: 21, ppid: 10), (pid: 99, ppid: 1)]
+        #expect(SessionLocator.descendants(of: 10, in: table) == [10, 20, 21, 30])
+    }
+
+    @Test func firstSessionSkipsPidsWithoutSessionFile() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("wing-home-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        try FileManager.default.createDirectory(at: home.appendingPathComponent("sessions"), withIntermediateDirectories: true)
+        try #"{"pid":30,"sessionId":"s-30"}"#.write(to: home.appendingPathComponent("sessions/30.json"), atomically: true, encoding: .utf8)
+        #expect(SessionLocator.firstSession(pids: [10, 20, 30], claudeHome: home) == "s-30")
+    }
 }

@@ -14,6 +14,8 @@ final class ChiefSession: ObservableObject {
     @Published var lastError: String?
 
     private var pid: Int?
+    private var rootPid: Int?
+    private var claudePid: Int?
     private var sessionID: String?
     private var tail: TranscriptTail?
     private var pollTimer: Timer?
@@ -35,6 +37,7 @@ final class ChiefSession: ObservableObject {
                 switch event {
                 case .status(let status):
                     self.status = status
+                    self.lastError = nil
                 case .foreground(let pid):
                     self.pid = pid
                     self.resolveTranscript()
@@ -93,6 +96,7 @@ final class ChiefSession: ObservableObject {
             title = detail.title
             exited = detail.state != "live"
             pid = detail.foreground?.pid
+            rootPid = detail.pid
             resolveTranscript()
         } catch {
             lastError = error.localizedDescription
@@ -107,8 +111,16 @@ final class ChiefSession: ObservableObject {
         if !entries.isEmpty { conversation.apply(entries) }
     }
 
+    // Why not only the foreground pid: a terminal brought back by `hc keep` runs
+    // claude under a resume shell, and hc then reports that shell as foreground.
     private func resolveTranscript() {
-        guard let pid, let id = SessionLocator.sessionID(pid: pid), id != sessionID || tail == nil,
+        let known = [pid, claudePid].compactMap { $0 }
+        var pids = known
+        if SessionLocator.firstSession(pids: known) == nil, let rootPid {
+            pids = SessionLocator.descendants(of: rootPid, in: SessionLocator.processTable())
+            claudePid = pids.first { SessionLocator.sessionID(pid: $0) != nil }
+        }
+        guard let id = SessionLocator.firstSession(pids: pids), id != sessionID || tail == nil,
               let url = SessionLocator.transcriptURL(sessionID: id)
         else { return }
         sessionID = id

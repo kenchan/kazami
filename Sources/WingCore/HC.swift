@@ -36,6 +36,7 @@ public struct TerminalDetail: Codable, Equatable, Sendable {
     public var address: String
     public var name: String?
     public var title: String?
+    public var pid: Int?
     public var state: String
     public var status: AgentStatus?
     public var foreground: Foreground?
@@ -64,7 +65,7 @@ public enum HCEventDecoder {
             return .status(AgentStatus(state: state, msg: s["msg"] as? String, kind: s["kind"] as? String, app: s["app"] as? String))
         case "foreground":
             return .foreground(pid: data["pid"] as? Int)
-        case "exited", "finished", "removed":
+        case "finished", "removed":
             return .finished
         default:
             return .other

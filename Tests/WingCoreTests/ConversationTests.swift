@@ -64,6 +64,11 @@ import Testing
         #expect(event == .foreground(pid: 7537))
     }
 
+    @Test func decodesFinished() {
+        let event = HCEventDecoder.decode(line: line(#"{"params":{"terminal":"t1","type":"finished","data":{"exit_code":129,"reason":"killed"}}}"#), terminal: "t1")
+        #expect(event == .finished)
+    }
+
     @Test func ignoresOtherTerminalsAndSnapshots() {
         #expect(HCEventDecoder.decode(line: line(#"{"params":{"terminal":"t2","type":"status","data":{}}}"#), terminal: "t1") == nil)
         #expect(HCEventDecoder.decode(line: line(#"{"channel":null,"seq":1,"terminals":[]}"#), terminal: "t1") == nil)
