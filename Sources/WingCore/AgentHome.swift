@@ -8,9 +8,12 @@ public struct AgentConfig: Codable, Equatable, Sendable {
     public var design: String?
     public var heartbeat: HeartbeatSettings
     public var voice: VoiceSettings
+    public var agentCommand: [String]
 
     public init(name: String = "wing", avatar: String? = nil, userName: String? = nil, terminalName: String = "wing-agent", design: String? = nil,
-                heartbeat: HeartbeatSettings = HeartbeatSettings(), voice: VoiceSettings = VoiceSettings()) {
+                heartbeat: HeartbeatSettings = HeartbeatSettings(), voice: VoiceSettings = VoiceSettings(),
+                agentCommand: [String] = ["claude"]) {
+        self.agentCommand = agentCommand
         self.heartbeat = heartbeat
         self.voice = voice
         self.name = name
@@ -30,6 +33,8 @@ public struct AgentConfig: Codable, Equatable, Sendable {
         design = try c.decodeIfPresent(String.self, forKey: .design)
         heartbeat = try c.decodeIfPresent(HeartbeatSettings.self, forKey: .heartbeat) ?? defaults.heartbeat
         voice = try c.decodeIfPresent(VoiceSettings.self, forKey: .voice) ?? defaults.voice
+        let command = try c.decodeIfPresent([String].self, forKey: .agentCommand) ?? []
+        agentCommand = command.isEmpty ? defaults.agentCommand : command
     }
 }
 
@@ -80,6 +85,7 @@ public struct AgentHome: Sendable {
                 try content.write(to: file, atomically: true, encoding: .utf8)
             }
         }
+        try installSessionHook()
         let claudeMD = url.appendingPathComponent("CLAUDE.md")
         let current = (try? String(contentsOf: claudeMD, encoding: .utf8)) ?? ""
         if !current.contains(Templates.heartbeatRulesHeading) {
@@ -97,6 +103,38 @@ public struct AgentHome: Sendable {
 
     public func saveConfig(_ config: AgentConfig) throws {
         try Self.encoder.encode(config).write(to: configURL, options: .atomic)
+    }
+
+    var sessionFileURL: URL { url.appendingPathComponent(".wing/session.json") }
+    var claudeSettingsURL: URL { url.appendingPathComponent(".claude/settings.json") }
+
+    /// What the SessionStart hook last recorded: the agent's current session and its transcript.
+    public func loadHookSession() -> HookSession? {
+        guard let data = try? Data(contentsOf: sessionFileURL) else { return nil }
+        return try? JSONDecoder().decode(HookSession.self, from: data)
+    }
+
+    func installSessionHook() throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: claudeSettingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var settings: [String: Any] = [:]
+        if let data = try? Data(contentsOf: claudeSettingsURL) {
+            guard let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                throw HomeError.unreadableSettings(claudeSettingsURL.path)
+            }
+            settings = parsed
+        }
+        var hooks = settings["hooks"] as? [String: Any] ?? [:]
+        var sessionStart = hooks["SessionStart"] as? [[String: Any]] ?? []
+        let installed = sessionStart.contains { group in
+            (group["hooks"] as? [[String: Any]] ?? []).contains { ($0["command"] as? String)?.contains(Templates.sessionHookMarker) == true }
+        }
+        guard !installed else { return }
+        sessionStart.append(["hooks": [["type": "command", "command": Templates.sessionHookCommand]]])
+        hooks["SessionStart"] = sessionStart
+        settings["hooks"] = hooks
+        let data = try JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        try (data + Data("\n".utf8)).write(to: claudeSettingsURL, options: .atomic)
     }
 
     public func loadState() -> AgentState {
@@ -123,7 +161,35 @@ public struct AgentHome: Sendable {
     }
 }
 
+public struct HookSession: Decodable, Equatable, Sendable {
+    public let sessionID: String
+    public let transcriptPath: String
+    public let source: String?
+
+    enum CodingKeys: String, CodingKey {
+        case sessionID = "session_id"
+        case transcriptPath = "transcript_path"
+        case source
+    }
+}
+
+public enum HomeError: LocalizedError, Equatable {
+    case unreadableSettings(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .unreadableSettings(let path): "\(path) を JSON として読めないため、会話を特定する hook を足せません"
+        }
+    }
+}
+
 enum Templates {
+    static let sessionHookMarker = "wing-session-hook"
+
+    // Why not write .wing/state.json directly: Wing rewrites that file (lastHeartbeat),
+    // and merging JSON from a shell hook would need jq or python, which may be absent.
+    static let sessionHookCommand = #"cat > "$CLAUDE_PROJECT_DIR/.wing/session.json.tmp" && mv "$CLAUDE_PROJECT_DIR/.wing/session.json.tmp" "$CLAUDE_PROJECT_DIR/.wing/session.json" # wing-session-hook"#
+
     static let claudeMD = """
     # wing
 

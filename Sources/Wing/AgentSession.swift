@@ -14,6 +14,10 @@ final class AgentSession: ObservableObject {
     @Published private(set) var exited = false
     @Published var lastError: String?
     @Published var attention = false
+    @Published private(set) var transcriptProblem: String?
+    private(set) var usingHook = false
+    private var attachedTranscriptAt: Date?
+    private var attachedAt: Date?
     @Published private(set) var answered: [String: String] = [:]
     @Published private(set) var heartbeatNote: String?
     var onFinding: ((ChatMessage) -> Void)?
@@ -152,6 +156,7 @@ final class AgentSession: ObservableObject {
             config = home.loadConfig()
             let address = try await runtime.ensureRunning()
             self.address = address
+            attachedAt = Date()
             let detail = try await runtime.detail(address)
             status = detail.status
             exited = detail.state != "live"
@@ -203,24 +208,66 @@ final class AgentSession: ObservableObject {
         }
     }
 
+    private func resolveTranscript() {
+        if let hook = home.loadHookSession() {
+            usingHook = true
+            follow(sessionID: hook.sessionID, url: URL(fileURLWithPath: hook.transcriptPath))
+        } else {
+            usingHook = false
+            resolveFromProcesses()
+        }
+        updateTranscriptProblem()
+    }
+
+    // Why not drop this fallback: an agent started before the SessionStart hook was
+    // installed (or with hooks disabled) never writes .wing/session.json until its
+    // next start or /clear, and Wing would otherwise show nothing for it.
     // Why not only the foreground pid: a terminal brought back by `hc keep` runs
     // claude under a resume shell, and hc then reports that shell as foreground.
-    private func resolveTranscript() {
+    private func resolveFromProcesses() {
         let known = [pid, claudePid].compactMap { $0 }
         var pids = known
         if SessionLocator.firstSession(pids: known) == nil, let rootPid {
             pids = SessionLocator.descendants(of: rootPid, in: SessionLocator.processTable())
             claudePid = pids.first { SessionLocator.sessionID(pid: $0) != nil }
         }
-        guard let id = SessionLocator.firstSession(pids: pids), id != sessionID || tail == nil,
-              let url = SessionLocator.transcriptURL(sessionID: id)
-        else { return }
+        guard let id = SessionLocator.firstSession(pids: pids), let url = SessionLocator.transcriptURL(sessionID: id) else { return }
+        follow(sessionID: id, url: url)
+    }
+
+    private func follow(sessionID id: String, url: URL) {
+        guard id != sessionID || tail?.url != url else { return }
         sessionID = id
         tail = TranscriptTail(url: url)
         transcriptPath = url.path
+        attachedTranscriptAt = Date()
         var state = home.loadState()
         state.sessionID = id
         try? home.saveState(state)
         conversation.apply(tail?.poll() ?? [])
+    }
+
+    private func updateTranscriptProblem() {
+        let next: String?
+        guard address != nil, !exited else {
+            if transcriptProblem != nil { transcriptProblem = nil }
+            return
+        }
+        if let tail {
+            switch tail.problem {
+            case .unreadable(let reason):
+                next = "会話ログを読めません: \(tail.url.path)（\(reason)）"
+            case .missing where conversation.pending.contains(where: { !$0.isFailed })
+                && Date().timeIntervalSince(attachedTranscriptAt ?? .distantPast) > 15:
+                next = "会話ログが見つかりません: \(tail.url.path)"
+            default:
+                next = nil
+            }
+        } else if Date().timeIntervalSince(attachedAt ?? Date()) > 15 {
+            next = "会話ログの場所が分かりません。SessionStart hook（\(home.url.path)/.claude/settings.json）が動いていないかもしれません。「人格と記憶を読み直す」（/clear）で hook が走ります"
+        } else {
+            next = nil
+        }
+        if next != transcriptProblem { transcriptProblem = next }
     }
 }

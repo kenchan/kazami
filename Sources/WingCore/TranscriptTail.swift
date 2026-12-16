@@ -18,7 +18,13 @@ public struct LineBuffer {
 }
 
 public final class TranscriptTail {
+    public enum Problem: Equatable, Sendable {
+        case missing
+        case unreadable(String)
+    }
+
     public let url: URL
+    public private(set) var problem: Problem?
     private let initialBytes: UInt64
     private var offset: UInt64 = 0
     private var buffer = LineBuffer()
@@ -30,9 +36,19 @@ public final class TranscriptTail {
     }
 
     public func poll() -> [TranscriptEntry] {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forReadingFrom: url)
+        } catch {
+            problem = FileManager.default.fileExists(atPath: url.path) ? .unreadable(error.localizedDescription) : .missing
+            return []
+        }
         defer { try? handle.close() }
-        guard let end = try? handle.seekToEnd() else { return [] }
+        guard let end = try? handle.seekToEnd() else {
+            problem = .unreadable("末尾まで読めません")
+            return []
+        }
+        problem = nil
 
         var skipFirstLine = false
         if !started {

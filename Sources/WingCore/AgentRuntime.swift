@@ -40,11 +40,16 @@ public struct HCClaudeRuntime: AgentRuntime {
     let transcriptExists: @Sendable (String) -> Bool
 
     public init(home: AgentHome, terminalName: String, hc: HCCommands,
-                transcriptExists: @escaping @Sendable (String) -> Bool = { SessionLocator.transcriptURL(sessionID: $0) != nil }) {
+                transcriptExists: (@Sendable (String) -> Bool)? = nil) {
         self.home = home
         self.terminalName = terminalName
         self.hc = hc
-        self.transcriptExists = transcriptExists
+        self.transcriptExists = transcriptExists ?? { id in
+            if let hook = home.loadHookSession(), hook.sessionID == id {
+                return FileManager.default.fileExists(atPath: hook.transcriptPath)
+            }
+            return SessionLocator.transcriptURL(sessionID: id) != nil
+        }
     }
 
     public func ensureRunning() async throws -> String {
@@ -63,7 +68,7 @@ public struct HCClaudeRuntime: AgentRuntime {
 
     func launchArguments() -> [String] {
         let homePath = home.url.standardizedFileURL.path
-        var claude = ["claude"]
+        var claude = home.loadConfig().agentCommand
         // Why not `claude --continue`: it exits with "No conversation found" in a
         // fresh home, and it would pick whichever session ran there last.
         if let id = home.loadState().sessionID, transcriptExists(id) {

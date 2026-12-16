@@ -1,0 +1,70 @@
+# wing
+
+A macOS app for talking to a resident Claude Code agent that lives in its own
+home directory and runs inside an hc (herdr-core) terminal.
+Wing shows the conversation as chat bubbles, puts a small character on the
+desktop and in the menu bar, checks in on its own (heartbeat), and takes voice
+input when you start a voice session.
+
+## Requirements
+
+- macOS 14 or later (voice input needs macOS 26 or later)
+- hc (herdr-core) on `PATH`, `~/.local/bin` or `/opt/homebrew/bin`
+- Claude Code (`claude`), signed in
+- Swift toolchain (Xcode or the Command Line Tools) to build
+
+## Build and run
+
+```sh
+make test   # unit tests
+make app    # build/Wing.app
+open build/Wing.app
+```
+
+## First run
+
+1. Wing creates the agent's home at `~/wing` (or `$WING_HOME`) with `wing.json`,
+   `soul.md`, `CLAUDE.md`, `HEARTBEAT.md`, `memory/`, `journal/` and
+   `.claude/settings.json`, then starts `claude` there in a detached hc terminal
+   named `wing-agent`.
+2. **Trust the folder.** Claude Code asks whether to trust a new folder, so the
+   agent shows as waiting ("trust this folder") until you answer. Click
+   **端末で開く** in Wing (or run `hc attach wing-agent`), choose
+   "Yes, proceed", and close the viewer. Wing does not answer this for you.
+   Hooks in `~/wing/.claude/settings.json` only run once the folder is trusted.
+3. Allow notifications when asked (heartbeat findings are posted there).
+4. The first time you press the voice shortcut (⌃⌥W by default), macOS asks for
+   microphone access, and possibly speech recognition access.
+
+## How Wing follows the conversation
+
+`~/wing/.claude/settings.json` gets a `SessionStart` hook that writes the hook
+input (`session_id`, `transcript_path`, `source`) to `~/wing/.wing/session.json`
+on startup, resume, `/clear` and compaction. Wing reads the transcript at that
+path. Existing settings are merged, not overwritten; if the file is not valid
+JSON, Wing leaves it alone and reports the problem.
+
+For an agent started before the hook was installed, Wing falls back to
+`~/.claude/sessions/<pid>.json` and the process tree until the agent restarts
+or `/clear`s. If the transcript cannot be found or read, Wing says so in a red
+banner above the conversation.
+
+## Settings (`~/wing/wing.json`)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `name` | `"wing"` | Agent name |
+| `userName` | – | How the agent addresses you |
+| `terminalName` | `"wing-agent"` | hc terminal name |
+| `agentCommand` | `["claude"]` | Command started in the terminal, e.g. `["claude", "--model", "opus"]`. Wing appends `--resume <id>` when resuming. |
+| `design` / `avatar` | `"orb"` / – | Character design, or an image path that replaces it |
+| `heartbeat` | every 45 min, quiet 22:00–08:00 | `enabled`, `intervalMinutes`, `userQuietMinutes`, `quietHours`, `events`, `eventCooldownMinutes`, `longTaskMinutes` |
+| `voice` | ⌃⌥W, 90 s silence | `enabled`, `shortcut`, `silenceSeconds`, `sendAfterSeconds`, `locale` |
+
+Restart Wing after editing `wing.json` by hand.
+
+## Logs
+
+```sh
+log stream --level info --predicate 'subsystem == "com.github.kenchan.wing"'
+```

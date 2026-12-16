@@ -35,6 +35,15 @@ struct ChatView: View {
             if session.status?.state == "blocked" {
                 BlockedBanner(status: session.status) { session.openInTerminal() }
             }
+            if let problem = session.transcriptProblem {
+                HStack(alignment: .top) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                    Text(problem).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .font(.callout)
+                .padding(10)
+                .background(Color.red.opacity(0.1))
+            }
             transcript
             Divider()
             input
