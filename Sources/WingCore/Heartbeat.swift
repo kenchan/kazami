@@ -79,7 +79,7 @@ public enum HeartbeatPrompt {
         f.dateFormat = "yyyy-MM-dd(E) HH:mm"
         let day = DateFormatter()
         day.dateFormat = "yyyy-MM-dd"
-        return "\(marker) \(f.string(from: now)) きっかけ: \(reasons.joined(separator: " / "))。HEARTBEAT.md に従って見回って、見たもの・気づいたこと・提案（無ければ「なし」）を journal/\(day.string(from: now)).md に追記して。提案が無ければ最後の発言は \(okToken) だけにする。"
+        return "\(marker) \(f.string(from: now)) きっかけ: \(reasons.joined(separator: " / "))。HEARTBEAT.md を読み、「見るもの」の各項目を省かずに実際に実行して、journal/\(day.string(from: now)).md に項目ごとに見た結果を1行ずつ追記してから提案を決めて（journal を書かずに終えない）。リードの判断待ちで半日以上止まっているものは、前回と同じでもリマインドとして提案してよい。提案は最大1つ。無ければ最後の発言は \(okToken) だけにする。"
     }
 
     public static let manualReason = "手動"
