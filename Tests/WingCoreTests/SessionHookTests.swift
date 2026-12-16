@@ -25,7 +25,7 @@ private func sessionStartCommands(_ s: [String: Any]) -> [String] {
         try home.ensure()
         let commands = sessionStartCommands(try settings(home))
         #expect(commands.count == 1)
-        #expect(commands[0].contains(".wing/session.json"))
+        #expect(commands[0].contains(".wing/sessions"))
     }
 
     @Test func mergesIntoExistingSettingsWithoutLosingThem() throws {
@@ -40,6 +40,16 @@ private func sessionStartCommands(_ s: [String: Any]) -> [String] {
         #expect((s["hooks"] as? [String: Any])?["Stop"] != nil)
         #expect(sessionStartCommands(s).count == 2)
         #expect(sessionStartCommands(s).first == "echo hi")
+    }
+
+    @Test func replacesAnOlderWingHookInPlace() throws {
+        let home = try freshHome()
+        defer { try? FileManager.default.removeItem(at: home.url) }
+        try FileManager.default.createDirectory(at: home.claudeSettingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo keep"},{"type":"command","command":"cat > x # wing-session-hook"}]}]}}"#.utf8)
+            .write(to: home.claudeSettingsURL)
+        try home.ensure()
+        #expect(sessionStartCommands(try settings(home)) == ["echo keep", Templates.sessionHookCommand])
     }
 
     @Test func refusesToOverwriteBrokenSettings() throws {
@@ -58,7 +68,7 @@ private func sessionStartCommands(_ s: [String: Any]) -> [String] {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = ["-c", Templates.sessionHookCommand]
-        p.environment = ["CLAUDE_PROJECT_DIR": home.url.path, "PATH": "/usr/bin:/bin"]
+        p.environment = ["CLAUDE_PROJECT_DIR": home.url.path, "PATH": "/usr/bin:/bin", "HC_TERMINAL_ID": "t42"]
         let input = Pipe()
         p.standardInput = input
         try p.run()
@@ -66,7 +76,23 @@ private func sessionStartCommands(_ s: [String: Any]) -> [String] {
         try input.fileHandleForWriting.close()
         p.waitUntilExit()
         #expect(p.terminationStatus == 0)
-        #expect(home.loadHookSession() == HookSession(sessionID: "s-9", transcriptPath: "/tmp/s-9.jsonl", source: "clear"))
+        #expect(home.loadHookSession(terminal: "t42") == HookSession(sessionID: "s-9", transcriptPath: "/tmp/s-9.jsonl", source: "clear"))
+        #expect(home.loadHookSession(terminal: "t43") == nil)
+    }
+
+    @Test func hookWritesNothingOutsideHC() throws {
+        let home = try freshHome()
+        defer { try? FileManager.default.removeItem(at: home.url) }
+        try home.ensure()
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", Templates.sessionHookCommand]
+        p.environment = ["CLAUDE_PROJECT_DIR": home.url.path, "PATH": "/usr/bin:/bin"]
+        p.standardInput = FileHandle.nullDevice
+        try p.run()
+        p.waitUntilExit()
+        #expect(p.terminationStatus == 0)
+        #expect(home.hookSessions().isEmpty)
     }
 
     @Test func agentCommandDrivesTheLaunch() throws {
@@ -89,7 +115,8 @@ private func sessionStartCommands(_ s: [String: Any]) -> [String] {
         try home.ensure()
         let transcript = home.url.appendingPathComponent("t.jsonl")
         try Data().write(to: transcript)
-        try Data(#"{"session_id":"s-2","transcript_path":"\#(transcript.path)"}"#.utf8).write(to: home.sessionFileURL)
+        try FileManager.default.createDirectory(at: home.sessionsURL, withIntermediateDirectories: true)
+        try Data(#"{"session_id":"s-2","transcript_path":"\#(transcript.path)"}"#.utf8).write(to: home.sessionFileURL(terminal: "t1"))
         try home.saveState(AgentState(sessionID: "s-2"))
         let runtime = HCClaudeRuntime(home: home, terminalName: "w", hc: NoHC())
         #expect(Array(runtime.launchArguments().suffix(2)) == ["--resume", "s-2"])

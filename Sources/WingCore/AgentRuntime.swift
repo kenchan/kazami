@@ -45,7 +45,7 @@ public struct HCClaudeRuntime: AgentRuntime {
         self.terminalName = terminalName
         self.hc = hc
         self.transcriptExists = transcriptExists ?? { id in
-            if let hook = home.loadHookSession(), hook.sessionID == id {
+            if let hook = home.hookSessions().first(where: { $0.sessionID == id }) {
                 return FileManager.default.fileExists(atPath: hook.transcriptPath)
             }
             return SessionLocator.transcriptURL(sessionID: id) != nil

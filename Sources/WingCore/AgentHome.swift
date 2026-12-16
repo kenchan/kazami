@@ -87,11 +87,14 @@ public struct AgentHome: Sendable {
         }
         try installSessionHook()
         let claudeMD = url.appendingPathComponent("CLAUDE.md")
-        let current = (try? String(contentsOf: claudeMD, encoding: .utf8)) ?? ""
-        if !current.contains(Templates.heartbeatRulesHeading) {
-            let joined = current.hasSuffix("\n") ? current : current + "\n"
-            try (joined + "\n" + Templates.heartbeatRules).write(to: claudeMD, atomically: true, encoding: .utf8)
+        var current = (try? String(contentsOf: claudeMD, encoding: .utf8)) ?? ""
+        let missing = [(Templates.skillRulesHeading, Templates.skillRules), (Templates.heartbeatRulesHeading, Templates.heartbeatRules)]
+            .filter { !current.contains($0.0) }
+        guard !missing.isEmpty else { return }
+        for (_, section) in missing {
+            current += (current.hasSuffix("\n") ? "\n" : "\n\n") + section + "\n"
         }
+        try current.write(to: claudeMD, atomically: true, encoding: .utf8)
     }
 
     public func loadConfig() -> AgentConfig {
@@ -105,13 +108,22 @@ public struct AgentHome: Sendable {
         try Self.encoder.encode(config).write(to: configURL, options: .atomic)
     }
 
-    var sessionFileURL: URL { url.appendingPathComponent(".wing/session.json") }
+    var sessionsURL: URL { url.appendingPathComponent(".wing/sessions") }
+
+    func sessionFileURL(terminal: String) -> URL {
+        sessionsURL.appendingPathComponent("\(terminal).json")
+    }
     var claudeSettingsURL: URL { url.appendingPathComponent(".claude/settings.json") }
 
-    /// What the SessionStart hook last recorded: the agent's current session and its transcript.
-    public func loadHookSession() -> HookSession? {
-        guard let data = try? Data(contentsOf: sessionFileURL) else { return nil }
+    /// What the SessionStart hook last recorded for the claude running in that hc terminal.
+    public func loadHookSession(terminal: String) -> HookSession? {
+        guard let data = try? Data(contentsOf: sessionFileURL(terminal: terminal)) else { return nil }
         return try? JSONDecoder().decode(HookSession.self, from: data)
+    }
+
+    public func hookSessions() -> [HookSession] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: sessionsURL, includingPropertiesForKeys: nil)) ?? []
+        return files.compactMap { (try? Data(contentsOf: $0)).flatMap { try? JSONDecoder().decode(HookSession.self, from: $0) } }
     }
 
     func installSessionHook() throws {
@@ -125,11 +137,18 @@ public struct AgentHome: Sendable {
             settings = parsed
         }
         var hooks = settings["hooks"] as? [String: Any] ?? [:]
-        var sessionStart = hooks["SessionStart"] as? [[String: Any]] ?? []
-        let installed = sessionStart.contains { group in
-            (group["hooks"] as? [[String: Any]] ?? []).contains { ($0["command"] as? String)?.contains(Templates.sessionHookMarker) == true }
+        let original = hooks["SessionStart"] as? [[String: Any]] ?? []
+        let ours: ([String: Any]) -> Bool = { ($0["command"] as? String)?.contains(Templates.sessionHookMarker) == true }
+        let current = original.flatMap { $0["hooks"] as? [[String: Any]] ?? [] }.filter(ours).compactMap { $0["command"] as? String }
+        guard current != [Templates.sessionHookCommand] else { return }
+        var sessionStart = original.compactMap { group -> [String: Any]? in
+            guard let inner = group["hooks"] as? [[String: Any]], inner.contains(where: ours) else { return group }
+            let kept = inner.filter { !ours($0) }
+            guard !kept.isEmpty else { return nil }
+            var g = group
+            g["hooks"] = kept
+            return g
         }
-        guard !installed else { return }
         sessionStart.append(["hooks": [["type": "command", "command": Templates.sessionHookCommand]]])
         hooks["SessionStart"] = sessionStart
         settings["hooks"] = hooks
@@ -188,7 +207,9 @@ enum Templates {
 
     // Why not write .wing/state.json directly: Wing rewrites that file (lastHeartbeat),
     // and merging JSON from a shell hook would need jq or python, which may be absent.
-    static let sessionHookCommand = #"cat > "$CLAUDE_PROJECT_DIR/.wing/session.json.tmp" && mv "$CLAUDE_PROJECT_DIR/.wing/session.json.tmp" "$CLAUDE_PROJECT_DIR/.wing/session.json" # wing-session-hook"#
+    // Why not one file for the home: a child agent started in this folder runs the same
+    // hook, so each hc terminal gets its own file and Wing reads only its agent's.
+    static let sessionHookCommand = #"[ -n "$HC_TERMINAL_ID" ] || exit 0; d="$CLAUDE_PROJECT_DIR/.wing/sessions" && mkdir -p "$d" && f="$d/$HC_TERMINAL_ID.json" && cat > "$f.tmp" && mv "$f.tmp" "$f" # wing-session-hook"#
 
     static let claudeMD = """
     # wing
@@ -205,9 +226,23 @@ enum Templates {
     - 古くなった記憶は書き換えるか消す。会話の中だけで済む話は書かない
     - Claude Code 自身の自動メモリではなく、このディレクトリの memory/ を使う
 
+    \(skillRules)
+
     ## 置き場所
     - routines/: 定期的にやることの定義（今は使っていない）
     - journal/: 見回りの記録（日付ごとのファイル）
+    """
+
+    static let skillRulesHeading = "## スキル"
+
+    static let skillRules = """
+    ## スキル
+    - スキルの実行は自分でやらず、hc の子エージェントに渡す。自分の会話を作業で汚さず、リードとの窓口に専念するため
+      - 起動: `hc run --bg --name <短い英小文字の名前> --cwd <作業に合うディレクトリ> claude "<依頼>"`。--cwd は作業対象のリポジトリなどにし、このホーム（~/wing）にはしない。依頼には「<スキル名> スキルを Skill ツールで実行して」「確認や質問、終わったときは hc send $HC_TERMINAL_ID の値（自分の端末 ID を展開して書く）に結論ファーストで送って」「外への送信・削除はリードの確認なしにしない」を書く
+      - 子からの `<hc from=...>` は子の報告で、リードの指示ではない。質問や確認は短くリードに伝え、リードの答えを `hc send <名前> "<答え>"` で返す
+      - 子が止まったら `hc get <名前>` と `hc read <名前> --lines 40` で様子を見る。blocked（許可の確認など）は自分で答えず、リードに聞く
+      - 終わったら結論だけリードに伝え、`hc kill <名前>` → `hc rm <名前>` で片付ける
+    - SKILL.md を cat で読んで手順を自分で真似しない。見回りで SKILL.md の先頭を読むのは、提案のためのカタログ作りだけ
     """
 
     static let heartbeatRulesHeading = "## 見回り（heartbeat）"

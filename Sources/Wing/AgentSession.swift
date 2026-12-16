@@ -43,6 +43,10 @@ final class AgentSession: ObservableObject {
         [lastLocalSend, conversation.lastUserMessageAt, lastVoiceActivity].compactMap { $0 }.max()
     }
 
+    func addLocalNote(_ text: String) {
+        conversation.addLocalNote(text)
+    }
+
     func noteVoiceActivity() {
         lastVoiceActivity = Date()
     }
@@ -209,7 +213,7 @@ final class AgentSession: ObservableObject {
     }
 
     private func resolveTranscript() {
-        if let hook = home.loadHookSession() {
+        if let address, let hook = home.loadHookSession(terminal: address) {
             usingHook = true
             follow(sessionID: hook.sessionID, url: URL(fileURLWithPath: hook.transcriptPath))
         } else {
@@ -220,7 +224,7 @@ final class AgentSession: ObservableObject {
     }
 
     // Why not drop this fallback: an agent started before the SessionStart hook was
-    // installed (or with hooks disabled) never writes .wing/session.json until its
+    // installed (or with hooks disabled) never writes .wing/sessions/<terminal>.json until its
     // next start or /clear, and Wing would otherwise show nothing for it.
     // Why not only the foreground pid: a terminal brought back by `hc keep` runs
     // claude under a resume shell, and hc then reports that shell as foreground.

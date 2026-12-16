@@ -39,9 +39,11 @@ open build/Wing.app
 ## How Wing follows the conversation
 
 `~/wing/.claude/settings.json` gets a `SessionStart` hook that writes the hook
-input (`session_id`, `transcript_path`, `source`) to `~/wing/.wing/session.json`
-on startup, resume, `/clear` and compaction. Wing reads the transcript at that
-path. Existing settings are merged, not overwritten; if the file is not valid
+input (`session_id`, `transcript_path`, `source`) to
+`~/wing/.wing/sessions/<hc terminal id>.json` on startup, resume, `/clear` and
+compaction, and Wing reads only the file of its own agent's terminal, so a child
+agent started in the home does not take over. Outside hc the hook writes
+nothing. Existing settings are merged, not overwritten; if the file is not valid
 JSON, Wing leaves it alone and reports the problem.
 
 For an agent started before the hook was installed, Wing falls back to

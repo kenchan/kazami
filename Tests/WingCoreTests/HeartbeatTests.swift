@@ -169,9 +169,22 @@ private func at(_ hour: Int, _ minute: Int = 0) -> Date {
         #expect(claude.hasPrefix("# 既存の CLAUDE.md"))
         #expect(claude.components(separatedBy: "## 見回り（heartbeat）").count == 2)
         #expect(claude.contains("HEARTBEAT_OK"))
+        #expect(claude.components(separatedBy: "## スキル").count == 2)
+        #expect(claude.contains("hc run --bg --name"))
         let hb = try String(contentsOf: home.url.appendingPathComponent("HEARTBEAT.md"), encoding: .utf8)
         #expect(hb.contains("SKILL.md"))
         #expect(hb.contains("1つだけ"))
+    }
+
+    @Test func freshTemplateCarriesEachSectionOnce() throws {
+        let home = AgentHome(url: FileManager.default.temporaryDirectory.appendingPathComponent("wing-hb-\(UUID().uuidString)"))
+        defer { try? FileManager.default.removeItem(at: home.url) }
+        try home.ensure()
+        let claude = try String(contentsOf: home.url.appendingPathComponent("CLAUDE.md"), encoding: .utf8)
+        for heading in ["## 記憶", "## スキル", "## 置き場所", "## 見回り（heartbeat）"] {
+            #expect(claude.components(separatedBy: heading).count == 2, "\(heading)")
+        }
+        #expect(claude.range(of: "## スキル")!.lowerBound < claude.range(of: "## 置き場所")!.lowerBound)
     }
 
     @Test func stateKeepsLastHeartbeat() throws {

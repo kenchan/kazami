@@ -41,6 +41,10 @@ public struct Conversation: Sendable {
         pending[i].state = .failed(reason)
     }
 
+    public mutating func addLocalNote(_ text: String, at date: Date = Date()) {
+        messages.append(ChatMessage(id: "local-\(UUID().uuidString)", speaker: .note, text: text, timestamp: date))
+    }
+
     public mutating func dismiss(_ id: UUID) {
         pending.removeAll { $0.id == id }
     }
