@@ -156,14 +156,18 @@ final class VoiceInput: ObservableObject {
         capture = nil
         stopping = true
         voiceLog.notice("stopping")
+        // Why not finalize the analyzer first: that can take seconds, and the user who
+        // ends the session wants what was heard sent now; later words are dropped.
+        finish(state?.stop(at: Date()) ?? [])
         Task {
             await c.stop()
             stopping = false
-            finish(state?.stop(at: Date()) ?? [])
+            refresh()
         }
     }
 
     private func heard(_ text: String, isFinal: Bool) {
+        guard capture != nil else { return }
         state?.heard(text, isFinal: isFinal, at: Date())
         model.session?.noteVoiceActivity()
     }
@@ -300,7 +304,7 @@ final class SpeechCapture: @unchecked Sendable {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         input.finish()
-        try? await analyzer.finalizeAndFinishThroughEndOfInput()
-        await results.value
+        await analyzer.cancelAndFinishNow()
+        results.cancel()
     }
 }
