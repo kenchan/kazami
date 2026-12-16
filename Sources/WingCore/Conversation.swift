@@ -23,6 +23,9 @@ public struct Conversation: Sendable {
     public private(set) var findings: Set<String> = []
     public private(set) var lastUserMessageAt: Date?
     private var heartbeatTurn: [ChatMessage]?
+    private var heartbeatPrompt: ChatMessage?
+
+    public var heartbeatInProgress: Bool { heartbeatTurn != nil }
 
     public init() {}
 
@@ -55,15 +58,24 @@ public struct Conversation: Sendable {
                     pending.append(PendingSend(id: UUID(), text: text, state: .queued))
                 }
             case .turnEnded:
-                if let turn = heartbeatTurn, let last = turn.last, !HeartbeatPrompt.isOK(last.text), !contains(last.id) {
-                    messages.append(last)
-                    findings.insert(last.id)
-                    newFindings.append(last)
+                guard let turn = heartbeatTurn, let prompt = heartbeatPrompt else { continue }
+                if let last = turn.last, !HeartbeatPrompt.isOK(last.text) {
+                    if !contains(last.id) {
+                        messages.append(last)
+                        findings.insert(last.id)
+                        newFindings.append(last)
+                    }
+                } else if HeartbeatPrompt.isManual(prompt.text) {
+                    let id = prompt.id + "#done"
+                    if !contains(id) {
+                        messages.append(ChatMessage(id: id, speaker: .note, text: "見回り完了・特になし", timestamp: prompt.timestamp))
+                    }
                 }
                 heartbeatTurn = nil
             case .message(let message):
                 if message.speaker == .user, HeartbeatPrompt.isPrompt(message.text) {
                     heartbeatTurn = []
+                    heartbeatPrompt = message
                     continue
                 }
                 if message.speaker == .agent, heartbeatTurn != nil {

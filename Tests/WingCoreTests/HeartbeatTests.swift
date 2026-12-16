@@ -59,7 +59,7 @@ private func at(_ hour: Int, _ minute: Int = 0) -> Date {
     }
 
     @Test func eventsBeatEarlyButRespectCooldown() {
-        #expect(decide(lastBeat: at(13, 40), triggers: ["t81 が確認待ち"]) == .beat(["t81 が確認待ち"]))
+        #expect(decide(lastBeat: at(13, 25), triggers: ["t81 が確認待ち"]) == .beat(["t81 が確認待ち"]))
         #expect(decide(lastBeat: at(13, 50), triggers: ["t81 が確認待ち"]) == .wait("次の心拍まで 35 分"))
         #expect(decide(triggers: ["t81 が確認待ち"]) == .beat(["t81 が確認待ち"]))
     }
@@ -70,6 +70,9 @@ private func at(_ hour: Int, _ minute: Int = 0) -> Date {
         let p = HeartbeatPrompt.make(now: at(14), reasons: ["定期"])
         #expect(HeartbeatPrompt.isPrompt(p))
         #expect(p.contains("きっかけ: 定期"))
+        #expect(p.contains("journal/2026-12-16.md"))
+        #expect(!HeartbeatPrompt.isManual(p))
+        #expect(HeartbeatPrompt.isManual(HeartbeatPrompt.make(now: at(14), reasons: [HeartbeatPrompt.manualReason])))
         #expect(HeartbeatPrompt.isOK("HEARTBEAT_OK"))
         #expect(HeartbeatPrompt.isOK("  HEARTBEAT_OK\n"))
         #expect(!HeartbeatPrompt.isOK("リード、t81 が確認待ちのまま 30 分止まってる。見てくる？"))
@@ -113,6 +116,18 @@ private func at(_ hour: Int, _ minute: Int = 0) -> Date {
         #expect(found.isEmpty)
         #expect(c.messages.isEmpty)
         #expect(c.lastUserMessageAt == nil)
+    }
+
+    @Test func manualOkLeavesADoneNote() {
+        var c = Conversation()
+        c.apply([user("h", "[wing heartbeat] 14:00 きっかけ: 手動。"), agent("a1", "HEARTBEAT_OK")])
+        #expect(c.heartbeatInProgress)
+        c.apply([.turnEnded])
+        #expect(!c.heartbeatInProgress)
+        #expect(c.messages.map(\.text) == ["見回り完了・特になし"])
+        #expect(c.messages.first?.speaker == .note)
+        c.apply([.turnEnded])
+        #expect(c.messages.count == 1)
     }
 
     @Test func onlyTheLastHeartbeatTextBecomesAFinding() {

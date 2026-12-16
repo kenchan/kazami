@@ -298,7 +298,7 @@ struct SettingsSheet: View {
             }
             HStack {
                 Button("今すぐ見回る") {
-                    session.sendHeartbeat(reasons: ["手動"])
+                    session.sendHeartbeat(reasons: [HeartbeatPrompt.manualReason])
                     dismiss()
                 }
                 .disabled(session.address == nil || session.mood != .idle)

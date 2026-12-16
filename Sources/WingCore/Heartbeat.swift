@@ -10,7 +10,7 @@ public struct HeartbeatSettings: Codable, Equatable, Sendable {
     public var longTaskMinutes: Double
 
     public init(enabled: Bool = true, intervalMinutes: Double = 45, userQuietMinutes: Double = 10, quietHours: String? = "22:00-08:00",
-                events: Bool = true, eventCooldownMinutes: Double = 15, longTaskMinutes: Double = 3) {
+                events: Bool = true, eventCooldownMinutes: Double = 30, longTaskMinutes: Double = 3) {
         self.enabled = enabled
         self.intervalMinutes = intervalMinutes
         self.userQuietMinutes = userQuietMinutes
@@ -77,7 +77,15 @@ public enum HeartbeatPrompt {
         let f = DateFormatter()
         f.locale = Locale(identifier: "ja_JP")
         f.dateFormat = "yyyy-MM-dd(E) HH:mm"
-        return "\(marker) \(f.string(from: now)) きっかけ: \(reasons.joined(separator: " / "))。HEARTBEAT.md に従って見回って。提案が無ければ \(okToken) とだけ返す。"
+        let day = DateFormatter()
+        day.dateFormat = "yyyy-MM-dd"
+        return "\(marker) \(f.string(from: now)) きっかけ: \(reasons.joined(separator: " / "))。HEARTBEAT.md に従って見回って、見たもの・気づいたこと・提案（無ければ「なし」）を journal/\(day.string(from: now)).md に追記して。提案が無ければ最後の発言は \(okToken) だけにする。"
+    }
+
+    public static let manualReason = "手動"
+
+    public static func isManual(_ prompt: String) -> Bool {
+        prompt.contains("きっかけ: \(manualReason)")
     }
 
     public static func isPrompt(_ text: String) -> Bool {

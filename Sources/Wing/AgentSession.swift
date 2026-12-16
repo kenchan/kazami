@@ -27,6 +27,7 @@ final class AgentSession: ObservableObject {
     private var pollTimer: Timer?
     private var eventsTask: Task<Void, Never>?
     private var ticks = 0
+    private var quietTicks = 0
 
     var mood: AgentMood { AgentMood(state: status?.state, exited: exited || address == nil && lastError != nil) }
 
@@ -182,7 +183,12 @@ final class AgentSession: ObservableObject {
         ticks += 1
         if ticks % 10 == 0 { resolveTranscript() }
         guard let tail else { return }
-        let entries = tail.poll()
+        var entries = tail.poll()
+        let quiet = status?.state == "idle" || status?.state == "done"
+        quietTicks = quiet && entries.isEmpty ? quietTicks + 1 : 0
+        // Why not rely on turn_duration alone: some Claude Code sessions never write it,
+        // and a heartbeat must not stay open forever when they do not.
+        if conversation.heartbeatInProgress, quietTicks == 50 { entries.append(.turnEnded) }
         guard !entries.isEmpty else { return }
         let found = conversation.apply(entries)
         if let latest = found.last {
