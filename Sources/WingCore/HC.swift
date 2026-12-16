@@ -167,10 +167,18 @@ public struct HCClient: Sendable {
     }
 
     public func events(_ terminal: String) -> AsyncStream<HCEvent> {
+        stream(["events", "--json", "--terminal", terminal]) { HCEventDecoder.decode(line: $0, terminal: terminal).map { [$0] } ?? [] }
+    }
+
+    public func watchAll() -> AsyncStream<WatchEvent> {
+        stream(["events", "--json"], decode: WatchDecoder.decode(line:))
+    }
+
+    private func stream<T: Sendable>(_ arguments: [String], decode: @escaping @Sendable (Data) -> [T]) -> AsyncStream<T> {
         AsyncStream { continuation in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: hcPath)
-            process.arguments = ["events", "--json", "--terminal", terminal]
+            process.arguments = arguments
             process.environment = Self.childEnvironment
             let pipe = Pipe()
             process.standardOutput = pipe
@@ -184,9 +192,7 @@ public struct HCClient: Sendable {
                     return
                 }
                 for line in buffer.append(data) {
-                    if let event = HCEventDecoder.decode(line: line, terminal: terminal) {
-                        continuation.yield(event)
-                    }
+                    for item in decode(line) { continuation.yield(item) }
                 }
             }
             continuation.onTermination = { _ in
@@ -210,23 +216,28 @@ public struct HCClient: Sendable {
             let err = Pipe()
             process.standardOutput = out
             process.standardError = err
+            let group = DispatchGroup()
+            var stdout = Data()
+            var stderr = Data()
+            group.enter()
+            process.terminationHandler = { _ in group.leave() }
             do {
                 try process.run()
             } catch {
                 continuation.resume(throwing: error)
                 return
             }
+            group.enter()
             DispatchQueue.global().async {
-                let group = DispatchGroup()
-                var stderr = Data()
-                group.enter()
-                DispatchQueue.global().async {
-                    stderr = err.fileHandleForReading.readDataToEndOfFile()
-                    group.leave()
-                }
-                let stdout = out.fileHandleForReading.readDataToEndOfFile()
-                group.wait()
-                process.waitUntilExit()
+                stderr = err.fileHandleForReading.readDataToEndOfFile()
+                group.leave()
+            }
+            group.enter()
+            DispatchQueue.global().async {
+                stdout = out.fileHandleForReading.readDataToEndOfFile()
+                group.leave()
+            }
+            group.notify(queue: .global()) {
                 if process.terminationStatus == 0 {
                     continuation.resume(returning: stdout)
                 } else {

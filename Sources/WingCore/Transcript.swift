@@ -24,6 +24,7 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
 public enum TranscriptEntry: Equatable, Sendable {
     case message(ChatMessage)
     case queued(String)
+    case turnEnded
 }
 
 public enum TranscriptDecoder {
@@ -37,6 +38,8 @@ public enum TranscriptDecoder {
         let timestamp = (obj["timestamp"] as? String).flatMap(parseDate)
 
         switch type {
+        case "system":
+            return obj["subtype"] as? String == "turn_duration" ? [.turnEnded] : []
         case "queue-operation":
             guard obj["operation"] as? String == "enqueue",
                   let content = obj["content"] as? String

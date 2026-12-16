@@ -6,8 +6,11 @@ public struct AgentConfig: Codable, Equatable, Sendable {
     public var userName: String?
     public var terminalName: String
     public var design: String?
+    public var heartbeat: HeartbeatSettings
 
-    public init(name: String = "wing", avatar: String? = nil, userName: String? = nil, terminalName: String = "wing-agent", design: String? = nil) {
+    public init(name: String = "wing", avatar: String? = nil, userName: String? = nil, terminalName: String = "wing-agent", design: String? = nil,
+                heartbeat: HeartbeatSettings = HeartbeatSettings()) {
+        self.heartbeat = heartbeat
         self.name = name
         self.avatar = avatar
         self.userName = userName
@@ -23,14 +26,17 @@ public struct AgentConfig: Codable, Equatable, Sendable {
         userName = try c.decodeIfPresent(String.self, forKey: .userName)
         terminalName = try c.decodeIfPresent(String.self, forKey: .terminalName) ?? defaults.terminalName
         design = try c.decodeIfPresent(String.self, forKey: .design)
+        heartbeat = try c.decodeIfPresent(HeartbeatSettings.self, forKey: .heartbeat) ?? defaults.heartbeat
     }
 }
 
 public struct AgentState: Codable, Equatable, Sendable {
     public var sessionID: String?
+    public var lastHeartbeat: Date?
 
-    public init(sessionID: String? = nil) {
+    public init(sessionID: String? = nil, lastHeartbeat: Date? = nil) {
         self.sessionID = sessionID
+        self.lastHeartbeat = lastHeartbeat
     }
 }
 
@@ -63,12 +69,19 @@ public struct AgentHome: Sendable {
             ("CLAUDE.md", Templates.claudeMD),
             ("soul.md", Templates.soul(name: config.name)),
             ("memory/MEMORY.md", Templates.memoryIndex),
+            ("HEARTBEAT.md", Templates.heartbeat),
         ]
         for (path, content) in files {
             let file = url.appendingPathComponent(path)
             if !fm.fileExists(atPath: file.path) {
                 try content.write(to: file, atomically: true, encoding: .utf8)
             }
+        }
+        let claudeMD = url.appendingPathComponent("CLAUDE.md")
+        let current = (try? String(contentsOf: claudeMD, encoding: .utf8)) ?? ""
+        if !current.contains(Templates.heartbeatRulesHeading) {
+            let joined = current.hasSuffix("\n") ? current : current + "\n"
+            try (joined + "\n" + Templates.heartbeatRules).write(to: claudeMD, atomically: true, encoding: .utf8)
         }
     }
 
@@ -125,7 +138,21 @@ enum Templates {
 
     ## 置き場所
     - routines/: 定期的にやることの定義（今は使っていない）
-    - journal/: 振り返りの記録（今は使っていない）
+    - journal/: 見回りの記録（日付ごとのファイル）
+    """
+
+    static let heartbeatRulesHeading = "## 見回り（heartbeat）"
+
+    static let heartbeatRules = """
+    ## 見回り（heartbeat）
+    「[wing heartbeat]」で始まるメッセージは、wing アプリが送る定期の見回りの合図で、リードの発言ではない。
+    - HEARTBEAT.md の手順で見回る。リードに伝えることが無ければ、最後の発言を `HEARTBEAT_OK` の1語だけにする（アプリは表示しない）
+    - 伝えることがあるときは、最後の発言だけがリードに届く。3行以内で「気づいたこと → 提案1つ」を書く。途中の独り言は届かないので書かなくてよい
+    - 提案は1回の見回りで最大1つ。リードはアプリの「やって」か「今はいい」で返す
+    - 見回りの間に自分で実行してよいのは読むだけの操作（ファイルを読む、ls、`hc ls`、`hc read`、`git log` や `git status` など）。書き込み・送信・`hc send`・外部サービスへの操作は提案に留め、リードの「やって」を待つ。例外は、このホームの journal/ と memory/ への書き込み
+    - 毎回 journal/<YYYY-MM-DD>.md に追記する: 時刻ときっかけ、見たもの、気づいたこと、提案（無ければ「なし」）。リードの返事（やって／今はいい）も後で追記する
+    - 「今はいい」と言われた提案は journal に「却下」と書き、同じ提案を繰り返さない
+    - 会話の文脈は /clear で消えることがある。残すべきことは journal/ と memory/ に書く。大きなファイルは末尾だけ読み、見回り1回で読む量を小さく保つ
     """
 
     static func soul(name: String) -> String {
@@ -165,6 +192,29 @@ enum Templates {
 
         """
     }
+
+    static let heartbeat = """
+    # 見回りの手順（HEARTBEAT.md）
+
+    wing アプリが心拍ごとに送る「[wing heartbeat]」で、この手順を上から順に行う。読むだけで済ませ、1回あたり数分で終える。
+
+    ## 見るもの
+    1. **リードが最近何をしていたか**: `ls -t ~/.claude/projects/*/*.jsonl | head -5` で最近更新された Claude Code の会話を探し、それぞれ `tail -c 20000` で末尾だけ読む。何を進めていて、どこで止まっているかを拾う
+    2. **他のエージェント**: `hc ls --table` で、blocked のまま・長く done のまま放置されているものを探す。必要なら `hc read --lines 40 <t>` で画面を見る（送信はしない）
+    3. **自分の記録**: memory/MEMORY.md と、journal/ の直近2日分。前に出した提案と、却下された提案を確かめる
+    4. **スキル一覧**: `~/.claude/skills/*/SKILL.md` と `~/.claude/plugins/cache/*/*/*/skills/*/SKILL.md` の先頭（name と description）。リード専用のワークフローのカタログとして使う
+    5. **日付**: 月初・週初・週末・月末など、決まった時期にやる作業が無いか
+
+    ## 提案の選び方
+    - 上で見たことから、今やるとよさそうなことを **1つだけ** 選ぶ。途中で止まっている作業の再開、スキルを使えば片づく作業、時期的にやる作業など
+    - 何度も手でやっている作業を見つけたら、スキル化か定期実行化を提案する
+    - journal で却下済みの提案、前回と同じ提案は出さない
+    - 確信が持てないもの、リードの邪魔になるだけのものは出さない。迷ったら `HEARTBEAT_OK`
+
+    ## 返し方
+    - 提案が無い: `HEARTBEAT_OK` だけ
+    - 提案がある: 「気づいたこと」1行 →「提案」1〜2行。実行に書き込みや送信が要るなら、「やって」と言われたら何をするかを書く
+    """
 
     static let memoryIndex = """
     # 記憶の索引

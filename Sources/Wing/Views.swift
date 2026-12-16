@@ -23,6 +23,7 @@ struct ChatView: View {
     @ObservedObject var session: AgentSession
     @State private var draft = ""
     @State private var showingSettings = false
+    @State private var showingJournal = false
     @FocusState private var inputFocused: Bool
 
     private var agentName: String { session.config.name }
@@ -40,6 +41,7 @@ struct ChatView: View {
         }
         .onAppear { inputFocused = true }
         .sheet(isPresented: $showingSettings) { SettingsSheet(session: session) }
+        .sheet(isPresented: $showingJournal) { JournalSheet(home: session.home) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             inputFocused = true
         }
@@ -58,6 +60,8 @@ struct ChatView: View {
             Spacer()
             Button("端末で開く") { session.openInTerminal() }
                 .disabled(session.address == nil)
+            Button { showingJournal = true } label: { Image(systemName: "book") }
+                .help("見回りの記録（journal）")
             Button { showingSettings = true } label: { Image(systemName: "gearshape") }
                 .help("設定")
         }
@@ -77,7 +81,13 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(session.conversation.messages) { m in
-                        Bubble(message: m, agentName: agentName, userName: session.config.userName)
+                        if session.conversation.findings.contains(m.id) {
+                            FindingBubble(message: m, answer: session.answered[m.id] ?? session.conversation.replyAfter(m.id)) { accept in
+                                session.respond(to: m, accept: accept)
+                            }
+                        } else {
+                            Bubble(message: m, agentName: agentName, userName: session.config.userName)
+                        }
                     }
                     ForEach(session.conversation.pending) { p in
                         PendingBubble(item: p) { session.dismiss(p.id) }
@@ -257,7 +267,7 @@ struct Avatar: View {
     @ObservedObject var session: AgentSession
 
     var body: some View {
-        Image(nsImage: CharacterLook.of(session).sprite(size: 72, mood: session.mood, phase: 0.25))
+        Image(nsImage: CharacterLook.of(session).sprite(size: 72, mood: session.displayMood, phase: 0.25))
             .resizable()
             .frame(width: 40, height: 40)
     }
@@ -287,6 +297,15 @@ struct SettingsSheet: View {
                 Button("ホームを Finder で開く") { NSWorkspace.shared.open(session.home.url) }
             }
             HStack {
+                Button("今すぐ見回る") {
+                    session.sendHeartbeat(reasons: ["手動"])
+                    dismiss()
+                }
+                .disabled(session.address == nil || session.mood != .idle)
+                Text(session.heartbeatNote ?? "見回り: \(Int(session.config.heartbeat.intervalMinutes)) 分ごと（wing.json の heartbeat で変更）")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
                 Button("人格と記憶を読み直す") {
                     session.reloadSoul()
                     dismiss()
@@ -312,5 +331,74 @@ struct SettingsSheet: View {
         .padding(20)
         .frame(width: 420)
         .onAppear { draft = session.config }
+    }
+}
+
+struct FindingBubble: View {
+    let message: ChatMessage
+    let answer: String?
+    let onAnswer: (Bool) -> Void
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("見回り", systemImage: "binoculars").font(.caption2).foregroundStyle(.secondary)
+                Text(Bubble.render(message.text)).textSelection(.enabled)
+                if let answer {
+                    Text("→ \(answer)").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    HStack {
+                        Button("やって") { onAnswer(true) }.buttonStyle(.borderedProminent)
+                        Button("今はいい") { onAnswer(false) }
+                    }
+                    .controlSize(.small)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.accentColor.opacity(0.12)))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.accentColor.opacity(0.35)))
+            Spacer(minLength: 40)
+        }
+    }
+}
+
+struct JournalSheet: View {
+    let home: AgentHome
+    @Environment(\.dismiss) private var dismiss
+    @State private var files: [URL] = []
+    @State private var selected: URL?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("見回りの記録").font(.title3.bold())
+                Spacer()
+                Picker("", selection: $selected) {
+                    ForEach(files, id: \.self) { Text($0.deletingPathExtension().lastPathComponent).tag(Optional($0)) }
+                }
+                .frame(width: 160)
+                Button("Finder で開く") { NSWorkspace.shared.open(home.url.appendingPathComponent("journal")) }
+            }
+            ScrollView {
+                Text(selected.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "まだ記録はありません")
+                    .font(.system(.body, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack {
+                Spacer()
+                Button("閉じる") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 560, height: 520)
+        .onAppear {
+            let dir = home.url.appendingPathComponent("journal")
+            files = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+                .filter { $0.pathExtension == "md" }
+                .sorted { $0.lastPathComponent > $1.lastPathComponent }
+            selected = files.first
+        }
     }
 }

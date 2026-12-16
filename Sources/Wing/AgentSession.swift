@@ -13,6 +13,11 @@ final class AgentSession: ObservableObject {
     @Published private(set) var transcriptPath: String?
     @Published private(set) var exited = false
     @Published var lastError: String?
+    @Published var attention = false
+    @Published private(set) var answered: [String: String] = [:]
+    @Published private(set) var heartbeatNote: String?
+    var onFinding: ((ChatMessage) -> Void)?
+    private(set) var lastLocalSend: Date?
 
     private var pid: Int?
     private var rootPid: Int?
@@ -24,6 +29,40 @@ final class AgentSession: ObservableObject {
     private var ticks = 0
 
     var mood: AgentMood { AgentMood(state: status?.state, exited: exited || address == nil && lastError != nil) }
+
+    var displayMood: AgentMood { attention && mood == .idle ? .blocked : mood }
+
+    var lastUserActivity: Date? {
+        [lastLocalSend, conversation.lastUserMessageAt].compactMap { $0 }.max()
+    }
+
+    func sendHeartbeat(reasons: [String], now: Date = Date()) {
+        guard let address else { return }
+        var state = home.loadState()
+        state.lastHeartbeat = now
+        try? home.saveState(state)
+        heartbeatNote = "最後の見回り \(Self.timeFormatter.string(from: now))（\(reasons.joined(separator: " / "))）"
+        Task {
+            do {
+                try await runtime.send(address, text: HeartbeatPrompt.make(now: now, reasons: reasons))
+            } catch {
+                lastError = "見回りを送れませんでした: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func respond(to finding: ChatMessage, accept: Bool) {
+        let reply = accept ? "やって" : "今はいい"
+        answered[finding.id] = reply
+        attention = false
+        send(reply)
+    }
+
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
 
     init(home: AgentHome, runtime: AgentRuntime) {
         self.home = home
@@ -53,6 +92,7 @@ final class AgentSession: ObservableObject {
     func send(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let address else { return }
+        lastLocalSend = Date()
         let id = conversation.addPending(trimmed)
         // Why not trust the terminal name alone: if claude exits, the kept terminal
         // falls back to a shell, and hc clears the agent status when that happens.
@@ -143,7 +183,12 @@ final class AgentSession: ObservableObject {
         if ticks % 10 == 0 { resolveTranscript() }
         guard let tail else { return }
         let entries = tail.poll()
-        if !entries.isEmpty { conversation.apply(entries) }
+        guard !entries.isEmpty else { return }
+        let found = conversation.apply(entries)
+        if let latest = found.last {
+            attention = true
+            onFinding?(latest)
+        }
     }
 
     // Why not only the foreground pid: a terminal brought back by `hc keep` runs
@@ -161,6 +206,9 @@ final class AgentSession: ObservableObject {
         sessionID = id
         tail = TranscriptTail(url: url)
         transcriptPath = url.path
-        try? home.saveState(AgentState(sessionID: id))
+        var state = home.loadState()
+        state.sessionID = id
+        try? home.saveState(state)
+        conversation.apply(tail?.poll() ?? [])
     }
 }

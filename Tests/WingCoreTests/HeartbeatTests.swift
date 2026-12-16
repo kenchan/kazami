@@ -1,0 +1,169 @@
+import Foundation
+import Testing
+@testable import WingCore
+
+private let tokyo: Calendar = {
+    var c = Calendar(identifier: .gregorian)
+    c.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+    return c
+}()
+
+private func at(_ hour: Int, _ minute: Int = 0) -> Date {
+    tokyo.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: hour, minute: minute))!
+}
+
+@Suite struct HeartbeatSettingsTests {
+    @Test func defaultsApplyToMissingKeys() throws {
+        let s = try JSONDecoder().decode(HeartbeatSettings.self, from: Data(#"{"intervalMinutes":30}"#.utf8))
+        #expect(s.intervalMinutes == 30)
+        #expect(s.userQuietMinutes == 10)
+        #expect(s.quietHours == "22:00-08:00")
+        #expect(try JSONDecoder().decode(HeartbeatSettings.self, from: Data(#"{"quietHours":null}"#.utf8)).quietHours == nil)
+    }
+
+    @Test func quietHoursWrapAroundMidnight() {
+        let s = HeartbeatSettings()
+        #expect(s.isQuiet(at: at(23), calendar: tokyo))
+        #expect(s.isQuiet(at: at(7, 59), calendar: tokyo))
+        #expect(!s.isQuiet(at: at(8), calendar: tokyo))
+        #expect(!s.isQuiet(at: at(21, 59), calendar: tokyo))
+        #expect(HeartbeatSettings(quietHours: "12:00-13:00").isQuiet(at: at(12, 30), calendar: tokyo))
+        #expect(!HeartbeatSettings(quietHours: nil).isQuiet(at: at(23), calendar: tokyo))
+    }
+
+    @Test func configCarriesHeartbeatSettings() throws {
+        let c = try JSONDecoder().decode(AgentConfig.self, from: Data(#"{"heartbeat":{"intervalMinutes":5}}"#.utf8))
+        #expect(c.heartbeat.intervalMinutes == 5)
+        #expect(try JSONDecoder().decode(AgentConfig.self, from: Data("{}".utf8)).heartbeat == HeartbeatSettings())
+    }
+}
+
+@Suite struct HeartbeatPolicyTests {
+    let settings = HeartbeatSettings()
+
+    func decide(now: Date = at(14), lastBeat: Date = at(13), user: Date? = nil, state: String? = "idle", triggers: [String] = []) -> HeartbeatDecision {
+        HeartbeatPolicy.decide(now: now, settings: settings, lastBeat: lastBeat, lastUserActivity: user, agentState: state, triggers: triggers, calendar: tokyo)
+    }
+
+    @Test func beatsAfterInterval() {
+        #expect(decide() == .beat(["定期"]))
+        #expect(decide(lastBeat: at(13, 30)) == .wait("次の心拍まで 15 分"))
+    }
+
+    @Test func waitsWhileAgentBusyUserTalkingOrQuietHours() {
+        #expect(decide(state: "working") == .wait("エージェントが working"))
+        #expect(decide(state: nil) == .wait("エージェントが 不明"))
+        #expect(decide(user: at(13, 55)) == .wait("リードと話している最中"))
+        #expect(decide(now: at(23), lastBeat: at(21)) == .wait("静かな時間帯"))
+        #expect(decide(user: at(13, 49)) == .beat(["定期"]))
+    }
+
+    @Test func eventsBeatEarlyButRespectCooldown() {
+        #expect(decide(lastBeat: at(13, 40), triggers: ["t81 が確認待ち"]) == .beat(["t81 が確認待ち"]))
+        #expect(decide(lastBeat: at(13, 50), triggers: ["t81 が確認待ち"]) == .wait("次の心拍まで 35 分"))
+        #expect(decide(triggers: ["t81 が確認待ち"]) == .beat(["t81 が確認待ち"]))
+    }
+}
+
+@Suite struct HeartbeatPromptTests {
+    @Test func promptIsMarkedAndOkIsRecognized() {
+        let p = HeartbeatPrompt.make(now: at(14), reasons: ["定期"])
+        #expect(HeartbeatPrompt.isPrompt(p))
+        #expect(p.contains("きっかけ: 定期"))
+        #expect(HeartbeatPrompt.isOK("HEARTBEAT_OK"))
+        #expect(HeartbeatPrompt.isOK("  HEARTBEAT_OK\n"))
+        #expect(!HeartbeatPrompt.isOK("リード、t81 が確認待ちのまま 30 分止まってる。見てくる？"))
+    }
+}
+
+@Suite struct WatchTests {
+    private func line(_ s: String) -> Data { Data(s.utf8) }
+
+    @Test func decodesSnapshotStatusAndFinished() {
+        #expect(WatchDecoder.decode(line: line(#"{"channel":null,"seq":1,"terminals":[{"address":"t81","labels":{"where":"web / 1"},"status":{"state":"idle"}},{"address":"t9","name":"web"}]}"#))
+                == [.known(address: "t81", label: "web / 1", state: "idle"), .known(address: "t9", label: "web", state: nil)])
+        #expect(WatchDecoder.decode(line: line(#"{"params":{"terminal":"t81","type":"status","data":{"status":{"state":"blocked"}}}}"#)) == [.status(address: "t81", state: "blocked")])
+        #expect(WatchDecoder.decode(line: line(#"{"params":{"terminal":"t81","type":"finished","data":{}}}"#)) == [.finished(address: "t81")])
+        #expect(WatchDecoder.decode(line: line(#"{"jsonrpc":"2.0","method":"heartbeat","params":{"seq":3}}"#)).isEmpty)
+    }
+
+    @Test func filterKeepsBlockedErrorsLongTasksAndExits() {
+        var f = HeartbeatTriggerFilter(ignore: ["t162"], longTask: 180)
+        let t0 = at(14)
+        #expect(f.consume(.known(address: "t81", label: "web", state: "idle"), now: t0) == nil)
+        #expect(f.consume(.status(address: "t81", state: "blocked"), now: t0) == "web が確認待ち")
+        #expect(f.consume(.status(address: "t81", state: "working"), now: t0) == nil)
+        #expect(f.consume(.status(address: "t81", state: "done"), now: t0.addingTimeInterval(60)) == nil)
+        #expect(f.consume(.status(address: "t81", state: "working"), now: t0) == nil)
+        #expect(f.consume(.status(address: "t81", state: "done"), now: t0.addingTimeInterval(600)) == "web が 10 分の作業を終えた")
+        #expect(f.consume(.status(address: "t81", state: "error"), now: t0) == "web がエラー")
+        #expect(f.consume(.finished(address: "t81"), now: t0) == "web が終了")
+        #expect(f.consume(.status(address: "t162", state: "blocked"), now: t0) == nil)
+        #expect(f.consume(.finished(address: "t500"), now: t0) == nil)
+    }
+}
+
+@Suite struct ConversationHeartbeatTests {
+    private func user(_ id: String, _ text: String) -> TranscriptEntry { .message(ChatMessage(id: id, speaker: .user, text: text, timestamp: at(14))) }
+    private func agent(_ id: String, _ text: String) -> TranscriptEntry { .message(ChatMessage(id: id, speaker: .agent, text: text)) }
+
+    @Test func okHeartbeatLeavesNoTrace() {
+        var c = Conversation()
+        let found = c.apply([user("h", "[wing heartbeat] 14:00"), agent("a1", "見回る"), agent("a2", "HEARTBEAT_OK"), .turnEnded])
+        #expect(found.isEmpty)
+        #expect(c.messages.isEmpty)
+        #expect(c.lastUserMessageAt == nil)
+    }
+
+    @Test func onlyTheLastHeartbeatTextBecomesAFinding() {
+        var c = Conversation()
+        let found = c.apply([user("h", "[wing heartbeat] 14:00"), agent("a1", "journal に書く"), agent("a2", "t81 が止まってる。見てくる？"), .turnEnded])
+        #expect(found.map(\.id) == ["a2"])
+        #expect(c.messages.map(\.id) == ["a2"])
+        #expect(c.findings == ["a2"])
+        #expect(c.apply([.turnEnded]).isEmpty)
+        #expect(c.replyAfter("a2") == nil)
+        c.apply([user("u", "今はいい")])
+        #expect(c.replyAfter("a2") == "今はいい")
+    }
+
+    @Test func userInterruptionDropsTheHeartbeatTurn() {
+        var c = Conversation()
+        c.apply([user("h", "[wing heartbeat] 14:00"), agent("a1", "途中"), user("u", "ねえ"), agent("a2", "はい"), .turnEnded])
+        #expect(c.messages.map(\.id) == ["u", "a2"])
+        #expect(c.findings.isEmpty)
+        #expect(c.lastUserMessageAt == at(14))
+    }
+
+    @Test func queuedHeartbeatIsNotShownAsPending() {
+        var c = Conversation()
+        c.apply([.queued("[wing heartbeat] 14:00")])
+        #expect(c.pending.isEmpty)
+    }
+}
+
+@Suite struct HeartbeatHomeTests {
+    @Test func ensureAddsHeartbeatFileAndRulesOnce() throws {
+        let home = AgentHome(url: FileManager.default.temporaryDirectory.appendingPathComponent("wing-hb-\(UUID().uuidString)"))
+        defer { try? FileManager.default.removeItem(at: home.url) }
+        try FileManager.default.createDirectory(at: home.url, withIntermediateDirectories: true)
+        try "# 既存の CLAUDE.md\n@soul.md".write(to: home.url.appendingPathComponent("CLAUDE.md"), atomically: true, encoding: .utf8)
+        try home.ensure()
+        try home.ensure()
+        let claude = try String(contentsOf: home.url.appendingPathComponent("CLAUDE.md"), encoding: .utf8)
+        #expect(claude.hasPrefix("# 既存の CLAUDE.md"))
+        #expect(claude.components(separatedBy: "## 見回り（heartbeat）").count == 2)
+        #expect(claude.contains("HEARTBEAT_OK"))
+        let hb = try String(contentsOf: home.url.appendingPathComponent("HEARTBEAT.md"), encoding: .utf8)
+        #expect(hb.contains("SKILL.md"))
+        #expect(hb.contains("1つだけ"))
+    }
+
+    @Test func stateKeepsLastHeartbeat() throws {
+        let home = AgentHome(url: FileManager.default.temporaryDirectory.appendingPathComponent("wing-hb-\(UUID().uuidString)"))
+        defer { try? FileManager.default.removeItem(at: home.url) }
+        try home.ensure()
+        try home.saveState(AgentState(sessionID: "s", lastHeartbeat: at(14)))
+        #expect(home.loadState().lastHeartbeat == at(14))
+    }
+}

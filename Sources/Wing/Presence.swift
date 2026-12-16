@@ -94,8 +94,8 @@ final class StatusItemController {
 
     private func update(_ session: AgentSession) {
         let look = CharacterLook.of(session)
-        item.button?.image = look.menuImage(mood: session.mood)
-        item.button?.toolTip = "\(session.config.name) — \(session.mood.rawValue)"
+        item.button?.image = look.menuImage(mood: session.displayMood)
+        item.button?.toolTip = "\(session.config.name) — \(session.attention ? "見回りで気づいたことがあります" : session.mood.rawValue)"
     }
 
     @objc private func clicked() {
@@ -176,8 +176,8 @@ final class FloatingCharacterController {
         guard let session else { return }
         if session.mood == .working { phase = (phase + 0.03).truncatingRemainder(dividingBy: 1) }
         let look = CharacterLook.of(session)
-        view.image = look.sprite(size: size, mood: session.mood, phase: session.mood == .working ? phase : 0.25)
-        view.toolTip = "\(session.config.name) — \(session.status?.msg ?? session.mood.rawValue)"
+        view.image = look.sprite(size: size, mood: session.displayMood, phase: session.mood == .working ? phase : 0.25)
+        view.toolTip = "\(session.config.name) — \(session.attention ? "見回りで気づいたことがあります" : session.status?.msg ?? session.mood.rawValue)"
     }
 
     private static func savedOrigin() -> NSPoint? {
