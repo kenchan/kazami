@@ -1,0 +1,215 @@
+import Foundation
+
+public struct AgentStatus: Codable, Equatable, Sendable {
+    public var state: String
+    public var msg: String?
+    public var kind: String?
+    public var app: String?
+
+    public init(state: String, msg: String? = nil, kind: String? = nil, app: String? = nil) {
+        self.state = state
+        self.msg = msg
+        self.kind = kind
+        self.app = app
+    }
+}
+
+public struct TerminalSummary: Codable, Identifiable, Equatable, Sendable {
+    public var address: String
+    public var name: String?
+    public var agent: String?
+    public var cwd: String?
+    public var status: String?
+    public var `where`: String?
+
+    public var id: String { address }
+
+    public var isClaude: Bool { agent?.hasPrefix("claude") == true }
+}
+
+public struct TerminalDetail: Codable, Equatable, Sendable {
+    public struct Foreground: Codable, Equatable, Sendable {
+        public var pid: Int?
+        public var name: String?
+    }
+
+    public var address: String
+    public var name: String?
+    public var title: String?
+    public var state: String
+    public var status: AgentStatus?
+    public var foreground: Foreground?
+}
+
+public enum HCEvent: Equatable, Sendable {
+    case status(AgentStatus?)
+    case foreground(pid: Int?)
+    case finished
+    case other
+}
+
+public enum HCEventDecoder {
+    public static func decode(line: Data, terminal: String) -> HCEvent? {
+        guard let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+              let params = obj["params"] as? [String: Any],
+              params["terminal"] as? String == terminal,
+              let type = params["type"] as? String
+        else { return nil }
+        let data = params["data"] as? [String: Any] ?? [:]
+        switch type {
+        case "status":
+            guard let s = data["status"] as? [String: Any], let state = s["state"] as? String else {
+                return .status(nil)
+            }
+            return .status(AgentStatus(state: state, msg: s["msg"] as? String, kind: s["kind"] as? String, app: s["app"] as? String))
+        case "foreground":
+            return .foreground(pid: data["pid"] as? Int)
+        case "exited", "finished", "removed":
+            return .finished
+        default:
+            return .other
+        }
+    }
+}
+
+public enum HCError: Error, LocalizedError {
+    case notFound(String)
+    case failed(command: String, code: Int32, stderr: String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .notFound(let tool): return "\(tool) が見つかりません"
+        case .failed(let command, let code, let stderr):
+            let detail = (try? JSONSerialization.jsonObject(with: Data(stderr.utf8))) as? [String: Any]
+            let err = detail?["error"] as? [String: Any]
+            let message = err?["message"] as? String ?? stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            return "\(command) が失敗しました (exit \(code)): \(message)"
+        }
+    }
+
+    public var isBlocked: Bool {
+        if case .failed(_, 9, _) = self { return true }
+        return false
+    }
+}
+
+public struct HCClient: Sendable {
+    public let hcPath: String
+    public let herdrAppPath: String?
+
+    public init(hcPath: String, herdrAppPath: String?) {
+        self.hcPath = hcPath
+        self.herdrAppPath = herdrAppPath
+    }
+
+    public static func locate() throws -> HCClient {
+        guard let hc = which("hc") else { throw HCError.notFound("hc") }
+        return HCClient(hcPath: hc, herdrAppPath: which("herdr-app"))
+    }
+
+    static func which(_ tool: String) -> String? {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let envPath = ProcessInfo.processInfo.environment["PATH"]?.split(separator: ":").map(String.init) ?? []
+        let candidates = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"] + envPath
+        return candidates.map { "\($0)/\(tool)" }.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    // Why not inherit the environment as is: when wing itself runs inside an hc
+    // terminal, HC_TERMINAL_ID makes hc wrap sends in <hc from="..."> tags.
+    static var childEnvironment: [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        env.removeValue(forKey: "HC_TERMINAL_ID")
+        return env
+    }
+
+    public func listTerminals() async throws -> [TerminalSummary] {
+        struct Listing: Decodable { var terminals: [TerminalSummary] }
+        let out = try await run(hcPath, ["ls", "--json"])
+        return try JSONDecoder().decode(Listing.self, from: out).terminals
+    }
+
+    public func detail(_ terminal: String) async throws -> TerminalDetail {
+        let out = try await run(hcPath, ["get", "--json", terminal])
+        return try JSONDecoder().decode(TerminalDetail.self, from: out)
+    }
+
+    public func send(_ terminal: String, text: String) async throws {
+        _ = try await run(hcPath, ["send", "--json", terminal, text])
+    }
+
+    public func focus(_ terminal: String) async throws {
+        guard let herdr = herdrAppPath else { throw HCError.notFound("herdr-app") }
+        _ = try await run(herdr, ["do", "agent.focus", "--terminal", terminal])
+    }
+
+    public func events(_ terminal: String) -> AsyncStream<HCEvent> {
+        AsyncStream { continuation in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: hcPath)
+            process.arguments = ["events", "--json", "--terminal", terminal]
+            process.environment = Self.childEnvironment
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
+            var buffer = LineBuffer()
+            pipe.fileHandleForReading.readabilityHandler = { handle in
+                let data = handle.availableData
+                if data.isEmpty {
+                    handle.readabilityHandler = nil
+                    continuation.finish()
+                    return
+                }
+                for line in buffer.append(data) {
+                    if let event = HCEventDecoder.decode(line: line, terminal: terminal) {
+                        continuation.yield(event)
+                    }
+                }
+            }
+            continuation.onTermination = { _ in
+                if process.isRunning { process.terminate() }
+            }
+            do {
+                try process.run()
+            } catch {
+                continuation.finish()
+            }
+        }
+    }
+
+    private func run(_ executable: String, _ args: [String]) async throws -> Data {
+        try await withCheckedThrowingContinuation { continuation in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: executable)
+            process.arguments = args
+            process.environment = Self.childEnvironment
+            let out = Pipe()
+            let err = Pipe()
+            process.standardOutput = out
+            process.standardError = err
+            do {
+                try process.run()
+            } catch {
+                continuation.resume(throwing: error)
+                return
+            }
+            DispatchQueue.global().async {
+                let group = DispatchGroup()
+                var stderr = Data()
+                group.enter()
+                DispatchQueue.global().async {
+                    stderr = err.fileHandleForReading.readDataToEndOfFile()
+                    group.leave()
+                }
+                let stdout = out.fileHandleForReading.readDataToEndOfFile()
+                group.wait()
+                process.waitUntilExit()
+                if process.terminationStatus == 0 {
+                    continuation.resume(returning: stdout)
+                } else {
+                    let name = ([URL(fileURLWithPath: executable).lastPathComponent] + args.prefix(1)).joined(separator: " ")
+                    continuation.resume(throwing: HCError.failed(command: name, code: process.terminationStatus, stderr: String(decoding: stderr, as: UTF8.self)))
+                }
+            }
+        }
+    }
+}

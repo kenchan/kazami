@@ -1,0 +1,124 @@
+import Foundation
+import Testing
+@testable import WingCore
+
+private func line(_ json: String) -> Data { Data(json.utf8) }
+
+private func texts(_ entries: [TranscriptEntry]) -> [String] {
+    entries.compactMap {
+        if case .message(let m) = $0 { return m.text }
+        return nil
+    }
+}
+
+@Suite struct TranscriptDecoderTests {
+    @Test func userPromptBecomesUserMessage() {
+        let entries = TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u1","timestamp":"2026-12-16T09:25:22.017Z","message":{"role":"user","content":"1+1は？"}}"#))
+        guard case .message(let m) = entries.first else { Issue.record("no message"); return }
+        #expect(m.id == "u1")
+        #expect(m.speaker == .user)
+        #expect(m.text == "1+1は？")
+        #expect(m.timestamp != nil)
+    }
+
+    @Test func assistantKeepsOnlyTextBlocks() {
+        let entries = TranscriptDecoder.decode(line: line(#"{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hmm"},{"type":"text","text":"2です。"},{"type":"tool_use","name":"Bash"}]}}"#))
+        #expect(entries == [.message(ChatMessage(id: "a1#1", speaker: .agent, text: "2です。"))])
+    }
+
+    @Test func toolResultsMetaAndSidechainAreHidden() {
+        #expect(TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#)).isEmpty)
+        #expect(TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","isMeta":true,"message":{"content":[{"type":"text","text":"Base directory for this skill"}]}}"#)).isEmpty)
+        #expect(TranscriptDecoder.decode(line: line(#"{"type":"assistant","uuid":"a","isSidechain":true,"message":{"content":[{"type":"text","text":"sub"}]}}"#)).isEmpty)
+        #expect(TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"content":"<command-name>/clear</command-name>"}}"#)).isEmpty)
+    }
+
+    @Test func unknownTypesAndBrokenLinesAreIgnored() {
+        #expect(TranscriptDecoder.decode(line: line(#"{"type":"ai-title","aiTitle":"x"}"#)).isEmpty)
+        #expect(TranscriptDecoder.decode(line: line("{not json")).isEmpty)
+    }
+
+    @Test func hcFromTagBecomesPeerMessage() {
+        let entries = TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"content":"<hc from=\"t15v wing\">了解とだけ返して</hc>"}}"#))
+        #expect(entries == [.message(ChatMessage(id: "u", speaker: .peer("t15v wing"), text: "了解とだけ返して"))])
+    }
+
+    @Test func hcNotesAreSplitFromUserText() {
+        let entries = TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"content":"いいなまえないね<hc>t15r exited (exit 0). Read: hc read t15r</hc>"}}"#))
+        #expect(entries == [
+            .message(ChatMessage(id: "u", speaker: .user, text: "いいなまえないね")),
+            .message(ChatMessage(id: "u#note0", speaker: .note, text: "t15r exited (exit 0). Read: hc read t15r")),
+        ])
+    }
+
+    @Test func enqueueIsReportedAsQueued() {
+        #expect(TranscriptDecoder.decode(line: line(#"{"type":"queue-operation","operation":"enqueue","content":"やっぱり5個"}"#)) == [.queued("やっぱり5個")])
+        #expect(TranscriptDecoder.decode(line: line(#"{"type":"queue-operation","operation":"dequeue"}"#)).isEmpty)
+        #expect(TranscriptDecoder.decode(line: line(#"{"type":"queue-operation","operation":"enqueue","content":"<hc from=\"t1 x\">了解して</hc>"}"#)) == [.queued("了解して")])
+    }
+}
+
+@Suite struct LineBufferTests {
+    @Test func holdsPartialLineUntilNewline() {
+        var buffer = LineBuffer()
+        #expect(buffer.append(Data("ab".utf8)).isEmpty)
+        #expect(buffer.append(Data("c\nde\n\nf".utf8)) == [Data("abc".utf8), Data("de".utf8)])
+        #expect(buffer.append(Data("\n".utf8)) == [Data("f".utf8)])
+    }
+}
+
+@Suite struct TranscriptTailTests {
+    private func tempFile() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("wing-\(UUID().uuidString).jsonl")
+    }
+
+    private func userLine(_ id: String, _ text: String) -> String {
+        #"{"type":"user","uuid":"\#(id)","message":{"content":"\#(text)"}}"# + "\n"
+    }
+
+    @Test func readsExistingThenAppendedLines() throws {
+        let url = tempFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        try userLine("1", "first").write(to: url, atomically: true, encoding: .utf8)
+        let tail = TranscriptTail(url: url)
+        #expect(texts(tail.poll()) == ["first"])
+        #expect(tail.poll().isEmpty)
+
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        let second = userLine("2", "second")
+        try handle.write(contentsOf: Data(second.prefix(10).utf8))
+        #expect(tail.poll().isEmpty)
+        try handle.write(contentsOf: Data(second.dropFirst(10).utf8))
+        try handle.close()
+        #expect(texts(tail.poll()) == ["second"])
+    }
+
+    @Test func initialReadStartsNearTheEndOfLargeFiles() throws {
+        let url = tempFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let content = (1...50).map { userLine("\($0)", "message \($0)") }.joined()
+        try content.write(to: url, atomically: true, encoding: .utf8)
+        let tail = TranscriptTail(url: url, initialBytes: UInt64(userLine("50", "message 50").utf8.count * 2 + 5))
+        #expect(texts(tail.poll()) == ["message 49", "message 50"])
+    }
+}
+
+@Suite struct SessionLocatorTests {
+    @Test func findsTranscriptFromPid() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("wing-home-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let fm = FileManager.default
+        try fm.createDirectory(at: home.appendingPathComponent("sessions"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: home.appendingPathComponent("projects/-a-b"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: home.appendingPathComponent("projects/-c-d"), withIntermediateDirectories: true)
+        try #"{"pid":42,"sessionId":"s-1","cwd":"/c/d"}"#.write(to: home.appendingPathComponent("sessions/42.json"), atomically: true, encoding: .utf8)
+        try "".write(to: home.appendingPathComponent("projects/-a-b/s-0.jsonl"), atomically: true, encoding: .utf8)
+        try "".write(to: home.appendingPathComponent("projects/-c-d/s-1.jsonl"), atomically: true, encoding: .utf8)
+
+        let url = SessionLocator.transcriptURL(pid: 42, claudeHome: home)
+        #expect(url?.lastPathComponent == "s-1.jsonl")
+        #expect(url?.deletingLastPathComponent().lastPathComponent == "-c-d")
+        #expect(SessionLocator.transcriptURL(pid: 7, claudeHome: home) == nil)
+    }
+}

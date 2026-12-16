@@ -1,0 +1,124 @@
+import Foundation
+
+public enum Speaker: Equatable, Sendable {
+    case user
+    case agent
+    case peer(String)
+    case note
+}
+
+public struct ChatMessage: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let speaker: Speaker
+    public let text: String
+    public let timestamp: Date?
+
+    public init(id: String, speaker: Speaker, text: String, timestamp: Date? = nil) {
+        self.id = id
+        self.speaker = speaker
+        self.text = text
+        self.timestamp = timestamp
+    }
+}
+
+public enum TranscriptEntry: Equatable, Sendable {
+    case message(ChatMessage)
+    case queued(String)
+}
+
+public enum TranscriptDecoder {
+    public static func decode(line: Data) -> [TranscriptEntry] {
+        guard let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+              let type = obj["type"] as? String
+        else { return [] }
+        if obj["isSidechain"] as? Bool == true || obj["isMeta"] as? Bool == true { return [] }
+
+        let uuid = obj["uuid"] as? String ?? UUID().uuidString
+        let timestamp = (obj["timestamp"] as? String).flatMap(parseDate)
+
+        switch type {
+        case "queue-operation":
+            guard obj["operation"] as? String == "enqueue",
+                  let content = obj["content"] as? String
+            else { return [] }
+            let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let (_, body) = HCTag.unwrapFrom(trimmed) { return [.queued(body)] }
+            return [.queued(HCTag.splitNotes(trimmed).0)]
+        case "user":
+            guard let message = obj["message"] as? [String: Any] else { return [] }
+            let text: String
+            if let s = message["content"] as? String {
+                text = s
+            } else if let blocks = message["content"] as? [[String: Any]] {
+                let texts = blocks.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }
+                guard !texts.isEmpty, texts.count == blocks.count else { return [] }
+                text = texts.joined(separator: "\n")
+            } else {
+                return []
+            }
+            return userMessages(text, id: uuid, timestamp: timestamp).map { .message($0) }
+        case "assistant":
+            guard let message = obj["message"] as? [String: Any],
+                  let blocks = message["content"] as? [[String: Any]]
+            else { return [] }
+            return blocks.enumerated().compactMap { index, block in
+                guard block["type"] as? String == "text",
+                      let text = block["text"] as? String,
+                      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                else { return nil }
+                return .message(ChatMessage(id: "\(uuid)#\(index)", speaker: .agent, text: text, timestamp: timestamp))
+            }
+        default:
+            return []
+        }
+    }
+
+    static let hiddenPrefixes = ["<command-", "<local-command-", "<system-reminder>", "<task-notification>", "Caveat: "]
+
+    static func userMessages(_ raw: String, id: String, timestamp: Date?) -> [ChatMessage] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if hiddenPrefixes.contains(where: trimmed.hasPrefix) { return [] }
+
+        if let (from, body) = HCTag.unwrapFrom(trimmed) {
+            return [ChatMessage(id: id, speaker: .peer(from), text: body, timestamp: timestamp)]
+        }
+
+        let (body, notes) = HCTag.splitNotes(trimmed)
+        var result: [ChatMessage] = []
+        if !body.isEmpty {
+            result.append(ChatMessage(id: id, speaker: .user, text: body, timestamp: timestamp))
+        }
+        for (i, note) in notes.enumerated() {
+            result.append(ChatMessage(id: "\(id)#note\(i)", speaker: .note, text: note, timestamp: timestamp))
+        }
+        return result
+    }
+
+    private static func parseDate(_ s: String) -> Date? {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.date(from: s)
+    }
+}
+
+enum HCTag {
+    static func unwrapFrom(_ s: String) -> (String, String)? {
+        guard s.hasPrefix("<hc from=\""), s.hasSuffix("</hc>"),
+              let attrEnd = s.range(of: "\">")
+        else { return nil }
+        let from = String(s[s.index(s.startIndex, offsetBy: 10)..<attrEnd.lowerBound])
+        let body = String(s[attrEnd.upperBound..<s.index(s.endIndex, offsetBy: -5)])
+        return (from, body.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    static func splitNotes(_ s: String) -> (String, [String]) {
+        var body = s
+        var notes: [String] = []
+        while let open = body.range(of: "<hc>"),
+              let close = body.range(of: "</hc>", range: open.upperBound..<body.endIndex) {
+            notes.append(String(body[open.upperBound..<close.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines))
+            body.removeSubrange(open.lowerBound..<close.upperBound)
+        }
+        return (body.trimmingCharacters(in: .whitespacesAndNewlines), notes)
+    }
+}
