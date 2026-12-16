@@ -184,6 +184,8 @@ final class VoiceInput: ObservableObject {
             case .send(let text):
                 voiceLog.notice("send \(text.count) chars")
                 model.session?.send(text)
+            case .reheard(let text):
+                model.session?.addLocalNote("聞き直すと「\(text)」でした（送っていません）")
             case .end(let reason):
                 voiceLog.notice("end \(String(describing: reason), privacy: .public)")
                 stop()
@@ -193,7 +195,13 @@ final class VoiceInput: ObservableObject {
     }
 
     private func finish(_ actions: [VoiceAction]) {
-        for case .send(let text) in actions { model.session?.send(text) }
+        for action in actions {
+            switch action {
+            case .send(let text): model.session?.send(text)
+            case .reheard(let text): model.session?.addLocalNote("聞き直すと「\(text)」でした（送っていません）")
+            case .end: break
+            }
+        }
         state = nil
         refresh()
     }

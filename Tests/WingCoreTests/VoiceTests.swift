@@ -78,12 +78,14 @@ import Testing
         #expect(v.tick(at: at(6)) == [.send("それから議事録もお願い。")])
     }
 
-    @Test func aCorrectedFinalIsSentWhole() {
+    @Test func aCorrectedFinalIsReportedNotResent() {
         var v = VoiceSessionState(settings: VoiceSettings(), startedAt: t0)
         v.heard("明日の会議です", isFinal: false, at: at(1))
         #expect(v.tick(at: at(2)) == [.send("明日の会議です")])
         v.heard("明後日の会議です。", isFinal: true, at: at(4))
-        #expect(v.tick(at: at(5)) == [.send("明後日の会議です。")])
+        #expect(v.pendingText.isEmpty)
+        #expect(v.tick(at: at(5)) == [.reheard("明後日の会議です。")])
+        #expect(v.tick(at: at(6)).isEmpty)
     }
 
     @Test func stopFlushesWhatWasHeard() {

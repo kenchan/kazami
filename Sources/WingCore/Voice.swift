@@ -168,6 +168,8 @@ public enum VoiceCue: Equatable, Sendable {
 
 public enum VoiceAction: Equatable, Sendable {
     case send(String)
+    /// The recognizer settled on different words than were already sent; shown, not sent.
+    case reheard(String)
     case end(VoiceEndReason)
 }
 
@@ -188,6 +190,7 @@ public struct VoiceSessionState: Sendable {
     private var lastChangeAt: Date?
     private var lastSpeechAt: Date
     private var lastSentAt: Date?
+    private var reheard: [String] = []
 
     public init(settings: VoiceSettings, startedAt: Date) {
         self.settings = settings
@@ -208,7 +211,15 @@ public struct VoiceSessionState: Sendable {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !t.isEmpty { lastSpeechAt = now }
         if isFinal {
-            let rest = unsent(t)
+            let rest: String
+            // Why not send the corrected final: the early text already reached the agent,
+            // and a second, slightly different instruction could make it act twice.
+            if !sentOfSegment.isEmpty, !Self.normalized(t).hasPrefix(sentOfSegment), !sentOfSegment.hasPrefix(Self.normalized(t)) {
+                reheard.append(t)
+                rest = ""
+            } else {
+                rest = unsent(t)
+            }
             sentOfSegment = ""
             volatile = ""
             if !rest.isEmpty {
@@ -222,7 +233,8 @@ public struct VoiceSessionState: Sendable {
     }
 
     public mutating func tick(at now: Date) -> [VoiceAction] {
-        var actions: [VoiceAction] = []
+        var actions: [VoiceAction] = reheard.map(VoiceAction.reheard)
+        reheard = []
         let text = pendingText
         if !text.isEmpty, let lastChangeAt, now.timeIntervalSince(lastChangeAt) >= settings.pause.wait(for: text) {
             actions.append(.send(send(at: now)))
@@ -234,7 +246,9 @@ public struct VoiceSessionState: Sendable {
     }
 
     public mutating func stop(at now: Date) -> [VoiceAction] {
-        (pendingText.isEmpty ? [] : [VoiceAction.send(send(at: now))]) + [.end(.user)]
+        let notes = reheard.map(VoiceAction.reheard)
+        reheard = []
+        return notes + (pendingText.isEmpty ? [] : [VoiceAction.send(send(at: now))]) + [.end(.user)]
     }
 
     private mutating func send(at now: Date) -> String {
@@ -249,8 +263,7 @@ public struct VoiceSessionState: Sendable {
     private func unsent(_ text: String) -> String {
         guard !sentOfSegment.isEmpty else { return text }
         let n = Self.normalized(text)
-        if sentOfSegment.hasPrefix(n) { return "" }
-        guard n.hasPrefix(sentOfSegment) else { return text }
+        guard n.hasPrefix(sentOfSegment) else { return "" }
         var matched = 0
         var index = text.startIndex
         while index < text.endIndex, matched < sentOfSegment.count {
