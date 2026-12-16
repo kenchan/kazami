@@ -1,30 +1,21 @@
 import AppKit
 import SwiftUI
+import WingArt
 import WingCore
 
 struct RootView: View {
-    @State private var session: AgentSession?
-    @State private var setupError: String?
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Group {
-            if let session {
+            if let session = model.session {
                 ChatView(session: session)
             } else {
-                Text(setupError ?? "hc を探しています…").foregroundStyle(.secondary).padding()
+                Text(model.setupError ?? "hc を探しています…").foregroundStyle(.secondary).padding()
             }
         }
-        .task {
-            do {
-                let home = AgentHome(url: AgentHome.defaultURL)
-                let runtime = HCClaudeRuntime(home: home, terminalName: home.loadConfig().terminalName, hc: try HCClient.locate())
-                let s = AgentSession(home: home, runtime: runtime)
-                s.start()
-                session = s
-            } catch {
-                setupError = error.localizedDescription
-            }
-        }
+        .onAppear { model.openMainWindow = { openWindow(id: "main") } }
     }
 }
 
@@ -56,7 +47,7 @@ struct ChatView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Avatar(config: session.config, imageURL: session.home.avatarImageURL(session.config), state: session.status?.state)
+            Avatar(session: session)
             VStack(alignment: .leading, spacing: 2) {
                 Text(agentName).font(.headline)
                 HStack(spacing: 4) {
@@ -263,27 +254,18 @@ struct StatusDot: View {
 }
 
 struct Avatar: View {
-    let config: AgentConfig
-    let imageURL: URL?
-    let state: String?
+    @ObservedObject var session: AgentSession
 
     var body: some View {
-        ZStack {
-            Circle().fill(Color.accentColor.opacity(0.15))
-            if let image = imageURL.flatMap({ NSImage(contentsOf: $0) }) {
-                Image(nsImage: image).resizable().scaledToFill().clipShape(Circle())
-            } else {
-                Text(imageURL == nil ? (config.avatar ?? initial) : initial).font(.title2)
-            }
-        }
-        .frame(width: 36, height: 36)
+        Image(nsImage: CharacterLook.of(session).sprite(size: 72, mood: session.mood, phase: 0.25))
+            .resizable()
+            .frame(width: 40, height: 40)
     }
-
-    private var initial: String { String(config.name.prefix(1)).uppercased() }
 }
 
 struct SettingsSheet: View {
     @ObservedObject var session: AgentSession
+    @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var draft = AgentConfig()
 
@@ -294,6 +276,10 @@ struct SettingsSheet: View {
                 TextField("名前", text: $draft.name)
                 TextField("アバター（絵文字か画像のパス）", text: Binding(get: { draft.avatar ?? "" }, set: { draft.avatar = $0.isEmpty ? nil : $0 }))
                 TextField("あなたの呼び名", text: Binding(get: { draft.userName ?? "" }, set: { draft.userName = $0.isEmpty ? nil : $0 }))
+                Picker("キャラクターの絵", selection: Binding(get: { draft.design ?? CharacterDesign.all[0].id }, set: { draft.design = $0 })) {
+                    ForEach(CharacterDesign.all, id: \.id) { Text($0.title).tag($0.id) }
+                }
+                Toggle("デスクトップにキャラクターを出す", isOn: $model.floatingVisible)
             }
             Text("ホーム: \(session.home.url.path)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             HStack {

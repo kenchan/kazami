@@ -32,8 +32,9 @@ private func tempHome() -> AgentHome {
         try #"{"name":"ハロ","avatar":"🟢"}"#.write(to: home.url.appendingPathComponent("wing.json"), atomically: true, encoding: .utf8)
         #expect(home.loadConfig() == AgentConfig(name: "ハロ", avatar: "🟢", terminalName: "wing-agent"))
 
-        try home.saveConfig(AgentConfig(name: "x", userName: "kenchan"))
+        try home.saveConfig(AgentConfig(name: "x", userName: "kenchan", design: "paper"))
         #expect(home.loadConfig().userName == "kenchan")
+        #expect(home.loadConfig().design == "paper")
     }
 
     @Test func soulTemplateUsesConfiguredName() throws {

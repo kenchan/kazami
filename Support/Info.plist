@@ -6,6 +6,8 @@
 	<string>Wing</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.github.kenchan.wing</string>
+	<key>CFBundleIconFile</key>
+	<string>Wing</string>
 	<key>CFBundleName</key>
 	<string>wing</string>
 	<key>CFBundlePackageType</key>

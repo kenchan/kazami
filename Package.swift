@@ -6,7 +6,9 @@ let package = Package(
     platforms: [.macOS(.v14)],
     targets: [
         .target(name: "WingCore"),
-        .executableTarget(name: "Wing", dependencies: ["WingCore"]),
+        .target(name: "WingArt", dependencies: ["WingCore"]),
+        .executableTarget(name: "Wing", dependencies: ["WingCore", "WingArt"]),
+        .executableTarget(name: "wing-art", dependencies: ["WingArt"]),
         .testTarget(name: "WingCoreTests", dependencies: ["WingCore"]),
     ],
     swiftLanguageModes: [.v5]

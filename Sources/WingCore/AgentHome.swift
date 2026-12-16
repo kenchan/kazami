@@ -5,12 +5,14 @@ public struct AgentConfig: Codable, Equatable, Sendable {
     public var avatar: String?
     public var userName: String?
     public var terminalName: String
+    public var design: String?
 
-    public init(name: String = "wing", avatar: String? = nil, userName: String? = nil, terminalName: String = "wing-agent") {
+    public init(name: String = "wing", avatar: String? = nil, userName: String? = nil, terminalName: String = "wing-agent", design: String? = nil) {
         self.name = name
         self.avatar = avatar
         self.userName = userName
         self.terminalName = terminalName
+        self.design = design
     }
 
     public init(from decoder: Decoder) throws {
@@ -20,6 +22,7 @@ public struct AgentConfig: Codable, Equatable, Sendable {
         avatar = try c.decodeIfPresent(String.self, forKey: .avatar)
         userName = try c.decodeIfPresent(String.self, forKey: .userName)
         terminalName = try c.decodeIfPresent(String.self, forKey: .terminalName) ?? defaults.terminalName
+        design = try c.decodeIfPresent(String.self, forKey: .design)
     }
 }
 

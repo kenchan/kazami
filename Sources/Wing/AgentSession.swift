@@ -23,6 +23,8 @@ final class AgentSession: ObservableObject {
     private var eventsTask: Task<Void, Never>?
     private var ticks = 0
 
+    var mood: AgentMood { AgentMood(state: status?.state, exited: exited || address == nil && lastError != nil) }
+
     init(home: AgentHome, runtime: AgentRuntime) {
         self.home = home
         self.runtime = runtime
