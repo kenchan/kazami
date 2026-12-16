@@ -296,6 +296,9 @@ struct SettingsSheet: View {
                 Button("人格（soul.md）を開く") { NSWorkspace.shared.open(session.home.soulURL) }
                 Button("ホームを Finder で開く") { NSWorkspace.shared.open(session.home.url) }
             }
+            if let voice = model.voice {
+                VoiceSettingsRow(voice: voice, settings: session.config.voice)
+            }
             HStack {
                 Button("今すぐ見回る") {
                     session.sendHeartbeat(reasons: [HeartbeatPrompt.manualReason])
@@ -331,6 +334,26 @@ struct SettingsSheet: View {
         .padding(20)
         .frame(width: 420)
         .onAppear { draft = session.config }
+    }
+}
+
+struct VoiceSettingsRow: View {
+    @ObservedObject var voice: VoiceInput
+    let settings: VoiceSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let shortcut = voice.shortcutDisplay {
+                Text("声の入力: \(shortcut) で開始・終了。\(Int(settings.silenceSeconds)) 秒黙るか、デスクトップのキャラクターをクリックでも終了（wing.json の voice で変更）")
+            } else if !settings.enabled {
+                Text("声の入力: 無効（wing.json の voice.enabled）")
+            }
+            if let problem = voice.problem {
+                Text(problem).foregroundStyle(.red)
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
     }
 }
 

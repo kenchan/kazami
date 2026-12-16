@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         model.start()
+        model.voice = VoiceInput(model: model)
         statusItem = StatusItemController(model: model)
         floating = FloatingCharacterController(model: model)
         heartbeat = HeartbeatScheduler(model: model, client: try? HCClient.locate())

@@ -18,6 +18,7 @@ app:
 	cp .build/release/Wing $(APP)/Contents/MacOS/Wing
 	cp Support/Info.plist $(APP)/Contents/Info.plist
 	if [ -f Support/Wing.icns ]; then mkdir -p $(APP)/Contents/Resources && cp Support/Wing.icns $(APP)/Contents/Resources/Wing.icns; fi
+	codesign --force --sign - --identifier com.github.kenchan.wing $(APP)
 
 run: app
 	open $(APP)

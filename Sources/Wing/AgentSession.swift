@@ -33,8 +33,14 @@ final class AgentSession: ObservableObject {
 
     var displayMood: AgentMood { attention && mood == .idle ? .blocked : mood }
 
+    private(set) var lastVoiceActivity: Date?
+
     var lastUserActivity: Date? {
-        [lastLocalSend, conversation.lastUserMessageAt].compactMap { $0 }.max()
+        [lastLocalSend, conversation.lastUserMessageAt, lastVoiceActivity].compactMap { $0 }.max()
+    }
+
+    func noteVoiceActivity() {
+        lastVoiceActivity = Date()
     }
 
     func sendHeartbeat(reasons: [String], now: Date = Date()) {

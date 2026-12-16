@@ -1,0 +1,278 @@
+import AVFoundation
+import AppKit
+import Carbon.HIToolbox
+import Combine
+import Speech
+import WingCore
+
+final class GlobalHotKey {
+    private var ref: EventHotKeyRef?
+    private static var handlers: [UInt32: () -> Void] = [:]
+    private static var installed = false
+    private static var nextID: UInt32 = 1
+    private let id: UInt32
+
+    init?(_ shortcut: Shortcut, action: @escaping () -> Void) {
+        id = Self.nextID
+        Self.nextID += 1
+        Self.installIfNeeded()
+        var hotKeyRef: EventHotKeyRef?
+        let status = RegisterEventHotKey(shortcut.keyCode, shortcut.modifiers, EventHotKeyID(signature: 0x77696E67, id: id),
+                                         GetApplicationEventTarget(), 0, &hotKeyRef)
+        guard status == noErr, let hotKeyRef else { return nil }
+        ref = hotKeyRef
+        Self.handlers[id] = action
+    }
+
+    deinit {
+        if let ref { UnregisterEventHotKey(ref) }
+        Self.handlers[id] = nil
+    }
+
+    private static func installIfNeeded() {
+        guard !installed else { return }
+        installed = true
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+            var key = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+                              MemoryLayout<EventHotKeyID>.size, nil, &key)
+            GlobalHotKey.handlers[key.id]?()
+            return noErr
+        }, 1, &spec, nil, nil)
+    }
+}
+
+@MainActor
+final class VoiceInput: ObservableObject {
+    @Published private(set) var cue: VoiceCue?
+    @Published private(set) var problem: String?
+    @Published private(set) var shortcutDisplay: String?
+
+    private let model: AppModel
+    private var hotKey: GlobalHotKey?
+    private var cancellables: Set<AnyCancellable> = []
+    private var capture: AnyObject?
+    private var state: VoiceSessionState?
+    private var timer: Timer?
+    private var starting = false
+    private var stopping = false
+    var onChange: (() -> Void)?
+
+    var isActive: Bool { capture != nil || starting }
+
+    init(model: AppModel) {
+        self.model = model
+        model.$session.compactMap { $0 }
+            .flatMap { $0.$config.map(\.voice) }
+            .removeDuplicates()
+            .sink { [weak self] in self?.configure($0) }
+            .store(in: &cancellables)
+    }
+
+    private func configure(_ settings: VoiceSettings) {
+        hotKey = nil
+        shortcutDisplay = nil
+        guard settings.enabled else { return }
+        guard let shortcut = Shortcut(settings.shortcut) else {
+            problem = "voice.shortcut を読めません: \(settings.shortcut)"
+            return
+        }
+        hotKey = GlobalHotKey(shortcut) { [weak self] in
+            MainActor.assumeIsolated { self?.toggle() }
+        }
+        if hotKey == nil {
+            problem = "ショートカット \(shortcut.display) を登録できません（他のアプリが使用中かも）"
+        } else {
+            shortcutDisplay = shortcut.display
+        }
+    }
+
+    func toggle() {
+        if stopping { return }
+        if isActive { stop() } else { start() }
+    }
+
+    func start() {
+        guard !isActive, !stopping, let session = model.session else { return }
+        guard #available(macOS 26.0, *) else {
+            problem = "声の入力には macOS 26 以降が必要です"
+            return
+        }
+        starting = true
+        problem = nil
+        let settings = session.config.voice
+        Task {
+            do {
+                let c = try await SpeechCapture.start(locale: Locale(identifier: settings.locale)) { [weak self] text, isFinal in
+                    Task { @MainActor in self?.heard(text, isFinal: isFinal) }
+                }
+                guard starting else {
+                    await c.stop()
+                    return
+                }
+                starting = false
+                capture = c
+                state = VoiceSessionState(settings: settings, startedAt: Date())
+                timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.tick() }
+                }
+                refresh()
+            } catch {
+                starting = false
+                problem = error.localizedDescription
+                Notifier.post(title: "声の入力を始められません", body: error.localizedDescription)
+                refresh()
+            }
+        }
+        refresh()
+    }
+
+    func stop() {
+        if starting {
+            starting = false
+            refresh()
+            return
+        }
+        guard #available(macOS 26.0, *), let c = capture as? SpeechCapture else { return }
+        timer?.invalidate()
+        timer = nil
+        capture = nil
+        stopping = true
+        Task {
+            await c.stop()
+            stopping = false
+            finish(state?.stop(at: Date()) ?? [])
+        }
+    }
+
+    private func heard(_ text: String, isFinal: Bool) {
+        state?.heard(text, isFinal: isFinal, at: Date())
+        model.session?.noteVoiceActivity()
+    }
+
+    private var phase: CGFloat = 0
+
+    private func tick() {
+        guard var s = state else { return }
+        let actions = s.tick(at: Date())
+        state = s
+        phase = (phase + 0.05).truncatingRemainder(dividingBy: 1)
+        for action in actions {
+            switch action {
+            case .send(let text): model.session?.send(text)
+            case .end: stop()
+            }
+        }
+        refresh()
+    }
+
+    private func finish(_ actions: [VoiceAction]) {
+        for case .send(let text) in actions { model.session?.send(text) }
+        state = nil
+        refresh()
+    }
+
+    var animationPhase: CGFloat { phase }
+
+    static func describe(_ cue: VoiceCue) -> String {
+        switch cue {
+        case .listening: "聞いています（クリックかショートカットで終了）"
+        case .hearing: "聞き取り中"
+        case .sent: "送りました"
+        }
+    }
+
+    private func refresh() {
+        let next: VoiceCue? = starting ? .listening : state.map { $0.cue(at: Date()) }
+        if next != cue { cue = next }
+        onChange?()
+    }
+}
+
+@available(macOS 26.0, *)
+final class SpeechCapture: @unchecked Sendable {
+    enum Failure: LocalizedError {
+        case microphoneDenied
+        case unsupportedLocale(String)
+        case noAudioFormat
+
+        var errorDescription: String? {
+            switch self {
+            case .microphoneDenied: "マイクの使用が許可されていません（システム設定 > プライバシーとセキュリティ > マイク）"
+            case .unsupportedLocale(let id): "\(id) の音声認識が使えません"
+            case .noAudioFormat: "音声認識に渡す音声の形式を決められません"
+            }
+        }
+    }
+
+    private let engine = AVAudioEngine()
+    private let analyzer: SpeechAnalyzer
+    private let input: AsyncStream<AnalyzerInput>.Continuation
+    private let results: Task<Void, Never>
+
+    private init(analyzer: SpeechAnalyzer, input: AsyncStream<AnalyzerInput>.Continuation, results: Task<Void, Never>) {
+        self.analyzer = analyzer
+        self.input = input
+        self.results = results
+    }
+
+    static func start(locale requested: Locale, onText: @escaping @Sendable (String, Bool) -> Void) async throws -> SpeechCapture {
+        guard await AVCaptureDevice.requestAccess(for: .audio) else { throw Failure.microphoneDenied }
+        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: requested) else {
+            throw Failure.unsupportedLocale(requested.identifier)
+        }
+        let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            try await request.downloadAndInstall()
+        }
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else { throw Failure.noAudioFormat }
+        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        let results = Task {
+            do {
+                for try await r in transcriber.results {
+                    onText(String(r.text.characters), r.isFinal)
+                }
+            } catch {}
+        }
+        let capture = SpeechCapture(analyzer: analyzer, input: continuation, results: results)
+        try await analyzer.start(inputSequence: stream)
+        try capture.startEngine(to: format)
+        return capture
+    }
+
+    private func startEngine(to format: AVAudioFormat) throws {
+        let node = engine.inputNode
+        let natural = node.outputFormat(forBus: 0)
+        guard let converter = AVAudioConverter(from: natural, to: format) else { throw Failure.noAudioFormat }
+        let input = self.input
+        node.installTap(onBus: 0, bufferSize: 4096, format: natural) { buffer, _ in
+            let ratio = format.sampleRate / natural.sampleRate
+            let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 1
+            guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
+            var consumed = false
+            var error: NSError?
+            converter.convert(to: out, error: &error) { _, status in
+                if consumed {
+                    status.pointee = .noDataNow
+                    return nil
+                }
+                consumed = true
+                status.pointee = .haveData
+                return buffer
+            }
+            if error == nil, out.frameLength > 0 { input.yield(AnalyzerInput(buffer: out)) }
+        }
+        engine.prepare()
+        try engine.start()
+    }
+
+    func stop() async {
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        input.finish()
+        try? await analyzer.finalizeAndFinishThroughEndOfInput()
+        await results.value
+    }
+}

@@ -10,6 +10,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var setupError: String?
     @Published var floatingVisible = FloatingCharacterController.isEnabled
     var openMainWindow: (() -> Void)?
+    var voice: VoiceInput?
 
     func start() {
         do {
@@ -47,25 +48,32 @@ struct CharacterLook {
         image = home.avatarImageURL(config).flatMap { NSImage(contentsOf: $0) }
     }
 
-    func sprite(size: CGFloat, mood: AgentMood, phase: CGFloat) -> NSImage {
-        guard let image else { return CharacterArt.image(design, size: size, mood: mood, style: .sprite, phase: phase) }
+    func sprite(size: CGFloat, mood: AgentMood, phase: CGFloat, voice: VoiceCue? = nil) -> NSImage {
+        guard let image else { return CharacterArt.image(design, size: size, mood: mood, style: .sprite, phase: phase, voice: voice) }
         return NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
             let inset = rect.insetBy(dx: size * 0.08, dy: size * 0.08).offsetBy(dx: 0, dy: mood == .offline ? 0 : sin(phase * .pi * 2) * size * 0.025)
             NSBezierPath(ovalIn: inset).addClip()
             image.draw(in: inset, from: .zero, operation: .sourceOver, fraction: mood == .offline ? 0.45 : 1)
-            if mood == .blocked, let ctx = NSGraphicsContext.current?.cgContext {
+            if let ctx = NSGraphicsContext.current?.cgContext {
                 ctx.resetClip()
-                CharacterArt.draw(design, in: ctx, rect: rect, mood: .blocked, style: .alertOnly, tint: .black)
+                if mood == .blocked { CharacterArt.draw(design, in: ctx, rect: rect, mood: .blocked, style: .alertOnly, tint: .black) }
+                if let voice { CharacterArt.drawVoiceBadge(ctx, rect: rect, cue: voice, phase: phase) }
             }
             return true
         }
     }
 
-    func menuImage(mood: AgentMood) -> NSImage {
-        guard let image else { return CharacterArt.image(design, size: 18, mood: mood, style: .menuGlyph) }
+    func menuImage(mood: AgentMood, voice: VoiceCue? = nil) -> NSImage {
+        guard let image else { return CharacterArt.image(design, size: 18, mood: mood, style: .menuGlyph, voice: voice) }
         let small = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
             NSBezierPath(ovalIn: rect).addClip()
             image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: mood == .offline ? 0.45 : 1)
+            if let voice, let ctx = NSGraphicsContext.current?.cgContext {
+                ctx.resetClip()
+                ctx.setStrokeColor(CharacterArt.voiceColor(voice))
+                ctx.setLineWidth(2)
+                ctx.strokeEllipse(in: rect.insetBy(dx: 1, dy: 1))
+            }
             return true
         }
         return small
@@ -87,6 +95,9 @@ final class StatusItemController {
                 DispatchQueue.main.async { self.update(session) }
             }.store(in: &self.cancellables)
         }.store(in: &cancellables)
+        model.voice?.$cue.removeDuplicates().sink { [weak self, weak model] _ in
+            DispatchQueue.main.async { if let session = model?.session { self?.update(session) } }
+        }.store(in: &cancellables)
         self.model = model
     }
 
@@ -94,8 +105,9 @@ final class StatusItemController {
 
     private func update(_ session: AgentSession) {
         let look = CharacterLook.of(session)
-        item.button?.image = look.menuImage(mood: session.displayMood)
-        item.button?.toolTip = "\(session.config.name) — \(session.attention ? "見回りで気づいたことがあります" : session.mood.rawValue)"
+        let voice = model?.voice?.cue
+        item.button?.image = look.menuImage(mood: session.displayMood, voice: voice)
+        item.button?.toolTip = "\(session.config.name) — \(voice.map(VoiceInput.describe) ?? (session.attention ? "見回りで気づいたことがあります" : session.mood.rawValue))"
     }
 
     @objc private func clicked() {
@@ -118,6 +130,7 @@ final class FloatingCharacterController {
     private var cancellables: Set<AnyCancellable> = []
     private var timer: Timer?
     private weak var session: AgentSession?
+    private weak var voice: VoiceInput?
 
     init(model: AppModel) {
         let origin = Self.savedOrigin() ?? Self.defaultOrigin(size: size)
@@ -132,7 +145,11 @@ final class FloatingCharacterController {
         panel.isReleasedWhenClosed = false
         view = CharacterView(frame: NSRect(x: 0, y: 0, width: size, height: size))
         panel.contentView = view
-        view.onClick = { [weak model] in model?.showMainWindow() }
+        view.onClick = { [weak model] in
+            if let voice = model?.voice, voice.isActive { voice.stop() } else { model?.showMainWindow() }
+        }
+        self.voice = model.voice
+        model.voice?.onChange = { [weak self] in self?.draw() }
         view.onMoved = { origin in
             UserDefaults.standard.set(NSStringFromPoint(origin), forKey: Self.originKey)
         }
@@ -176,8 +193,9 @@ final class FloatingCharacterController {
         guard let session else { return }
         if session.mood == .working { phase = (phase + 0.03).truncatingRemainder(dividingBy: 1) }
         let look = CharacterLook.of(session)
-        view.image = look.sprite(size: size, mood: session.displayMood, phase: session.mood == .working ? phase : 0.25)
-        view.toolTip = "\(session.config.name) — \(session.attention ? "見回りで気づいたことがあります" : session.status?.msg ?? session.mood.rawValue)"
+        let cue = voice?.cue
+        view.image = look.sprite(size: size, mood: session.displayMood, phase: cue == .hearing ? voice?.animationPhase ?? 0 : (session.mood == .working ? phase : 0.25), voice: cue)
+        view.toolTip = "\(session.config.name) — \(cue.map(VoiceInput.describe) ?? (session.attention ? "見回りで気づいたことがあります" : session.status?.msg ?? session.mood.rawValue))"
     }
 
     private static func savedOrigin() -> NSPoint? {

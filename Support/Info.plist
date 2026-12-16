@@ -16,6 +16,10 @@
 	<string>0.1.0</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>ショートカットで始めた声の入力セッションの間だけ、声を文字にして wing に送るために使います。音声は保存しません。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>声の入力を端末内で文字に起こすために使います。文字起こしは保存しません。</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

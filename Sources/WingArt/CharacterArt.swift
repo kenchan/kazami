@@ -33,13 +33,15 @@ public enum CharacterArt {
         case alertOnly
     }
 
-    public static func image(_ design: CharacterDesign, size: CGFloat, mood: AgentMood, style: Style, phase: CGFloat = 0) -> NSImage {
+    public static func image(_ design: CharacterDesign, size: CGFloat, mood: AgentMood, style: Style, phase: CGFloat = 0, voice: VoiceCue? = nil) -> NSImage {
         let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
-            draw(design, in: ctx, rect: rect, mood: mood, style: style, phase: phase, tint: CGColor(gray: 0, alpha: 1))
+            let tint = voice.map(voiceColor) ?? CGColor(gray: 0, alpha: 1)
+            draw(design, in: ctx, rect: rect, mood: mood, style: style, phase: phase, tint: tint)
+            if let voice, style == .sprite { drawVoiceBadge(ctx, rect: rect, cue: voice, phase: phase) }
             return true
         }
-        image.isTemplate = style == .menuGlyph && mood != .blocked
+        image.isTemplate = style == .menuGlyph && mood != .blocked && voice == nil
         return image
     }
 
@@ -71,6 +73,57 @@ public enum CharacterArt {
     }
 
     static let alertColor = CGColor(red: 1.0, green: 0.58, blue: 0.08, alpha: 1)
+
+    public static func voiceColor(_ cue: VoiceCue) -> CGColor {
+        cue == .sent ? CGColor(red: 0.16, green: 0.72, blue: 0.38, alpha: 1) : CGColor(red: 0.12, green: 0.5, blue: 1.0, alpha: 1)
+    }
+
+    /// Draws the listening / heard / sent badge in the lower-left corner of a 100-unit box mapped onto `rect`.
+    public static func drawVoiceBadge(_ ctx: CGContext, rect: CGRect, cue: VoiceCue, phase: CGFloat) {
+        ctx.saveGState()
+        ctx.translateBy(x: rect.minX, y: rect.minY)
+        ctx.scaleBy(x: rect.width / 100, y: rect.height / 100)
+        let c = CGPoint(x: 19, y: 19)
+        let color = voiceColor(cue)
+        if cue == .hearing {
+            ctx.setStrokeColor(color)
+            ctx.setLineCap(.round)
+            for i in 0..<2 {
+                let grow = (phase + CGFloat(i) * 0.5).truncatingRemainder(dividingBy: 1)
+                ctx.setAlpha(1 - grow)
+                ctx.setLineWidth(2.2)
+                ctx.addEllipse(in: CGRect(x: c.x - 14 - grow * 8, y: c.y - 14 - grow * 8, width: 28 + grow * 16, height: 28 + grow * 16))
+                ctx.strokePath()
+            }
+            ctx.setAlpha(1)
+        }
+        ctx.setShadow(offset: CGSize(width: 0, height: -0.8), blur: 2, color: CGColor(gray: 0, alpha: 0.35))
+        ctx.addEllipse(in: CGRect(x: c.x - 14, y: c.y - 14, width: 28, height: 28))
+        ctx.setFillColor(color)
+        ctx.fillPath()
+        ctx.setShadow(offset: .zero, blur: 0, color: nil)
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.setStrokeColor(CGColor(gray: 1, alpha: 1))
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        if cue == .sent {
+            ctx.setLineWidth(3.4)
+            ctx.move(to: CGPoint(x: c.x - 6.5, y: c.y + 0.5))
+            ctx.addLine(to: CGPoint(x: c.x - 1.5, y: c.y - 5))
+            ctx.addLine(to: CGPoint(x: c.x + 7, y: c.y + 5.5))
+            ctx.strokePath()
+        } else {
+            ctx.addPath(CGPath(roundedRect: CGRect(x: c.x - 3.4, y: c.y - 1.5, width: 6.8, height: 11), cornerWidth: 3.4, cornerHeight: 3.4, transform: nil))
+            ctx.fillPath()
+            ctx.setLineWidth(1.8)
+            ctx.addArc(center: CGPoint(x: c.x, y: c.y + 2.5), radius: 6.2, startAngle: .pi * 1.05, endAngle: .pi * 1.95, clockwise: false)
+            ctx.strokePath()
+            ctx.move(to: CGPoint(x: c.x, y: c.y - 3.7))
+            ctx.addLine(to: CGPoint(x: c.x, y: c.y - 7))
+            ctx.strokePath()
+        }
+        ctx.restoreGState()
+    }
 
     private static func drawBackground(_ design: CharacterDesign, _ ctx: CGContext) {
         let tile = CGPath(roundedRect: CGRect(x: 10, y: 10, width: 80, height: 80), cornerWidth: 18, cornerHeight: 18, transform: nil)
