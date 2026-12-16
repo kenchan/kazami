@@ -121,8 +121,9 @@ private final class FakeHC: HCCommands, @unchecked Sendable {
         let address = try await HCClaudeRuntime(home: home, terminalName: "wing-agent", hc: hc).ensureRunning()
         #expect(address == "t99")
         let path = home.url.standardizedFileURL.path
+        let id = try #require(home.loadState().sessionID)
         #expect(hc.launched == [["run", "--bg", "--json", "--no-parent", "--keep", "--name", "wing-agent",
-                                 "--label", "wing.home=\(path)", "--cwd", path, "--", "claude"]])
+                                 "--label", "wing.home=\(path)", "--cwd", path, "--", "claude", "--session-id", id]])
     }
 
     @Test func resumesRecordedSessionOnlyWhenItsTranscriptExists() throws {
@@ -133,6 +134,6 @@ private final class FakeHC: HCCommands, @unchecked Sendable {
         let present = HCClaudeRuntime(home: home, terminalName: "w", hc: FakeHC(), transcriptExists: { _ in true })
         #expect(present.launchArguments().suffix(3) == ["claude", "--resume", "s-1"])
         let missing = HCClaudeRuntime(home: home, terminalName: "w", hc: FakeHC(), transcriptExists: { _ in false })
-        #expect(missing.launchArguments().last == "claude")
+        #expect(missing.launchArguments(newSessionID: "n-1").suffix(3) == ["claude", "--session-id", "n-1"])
     }
 }

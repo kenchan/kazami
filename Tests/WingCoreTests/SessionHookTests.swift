@@ -80,6 +80,28 @@ private func sessionStartCommands(_ s: [String: Any]) -> [String] {
         #expect(home.loadHookSession(terminal: "t43") == nil)
     }
 
+    @Test func aChildInTheSameHomeDoesNotReplaceTheAgentsRecord() throws {
+        let home = try freshHome()
+        defer { try? FileManager.default.removeItem(at: home.url) }
+        try home.ensure()
+        func runHook(terminal: String, session: String) throws {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            p.arguments = ["-c", Templates.sessionHookCommand]
+            p.environment = ["CLAUDE_PROJECT_DIR": home.url.path, "PATH": "/usr/bin:/bin", "HC_TERMINAL_ID": terminal]
+            let input = Pipe()
+            p.standardInput = input
+            try p.run()
+            input.fileHandleForWriting.write(Data(#"{"session_id":"\#(session)","transcript_path":"/tmp/\#(session).jsonl","source":"startup"}"#.utf8))
+            try input.fileHandleForWriting.close()
+            p.waitUntilExit()
+        }
+        try runHook(terminal: "t162", session: "agent")
+        try runHook(terminal: "t16g", session: "child")
+        #expect(home.loadHookSession(terminal: "t162")?.sessionID == "agent")
+        #expect(home.loadHookSession(terminal: "t16g")?.sessionID == "child")
+    }
+
     @Test func hookWritesNothingOutsideHC() throws {
         let home = try freshHome()
         defer { try? FileManager.default.removeItem(at: home.url) }

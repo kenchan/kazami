@@ -63,16 +63,25 @@ public struct HCClaudeRuntime: AgentRuntime {
             }
             return existing.address
         }
-        return try await hc.launch(launchArguments())
+        let newSession = UUID().uuidString.lowercased()
+        let arguments = launchArguments(newSessionID: newSession)
+        if arguments.contains("--session-id") {
+            var state = home.loadState()
+            state.sessionID = newSession
+            try home.saveState(state)
+        }
+        return try await hc.launch(arguments)
     }
 
-    func launchArguments() -> [String] {
+    func launchArguments(newSessionID: String = "new-session") -> [String] {
         let homePath = home.url.standardizedFileURL.path
         var claude = home.loadConfig().agentCommand
         // Why not `claude --continue`: it exits with "No conversation found" in a
         // fresh home, and it would pick whichever session ran there last.
         if let id = home.loadState().sessionID, transcriptExists(id) {
             claude += ["--resume", id]
+        } else {
+            claude += ["--session-id", newSessionID]
         }
         return ["run", "--bg", "--json", "--no-parent", "--keep",
                 "--name", terminalName, "--label", "wing.home=\(homePath)",
