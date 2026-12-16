@@ -41,8 +41,8 @@ private func at(_ hour: Int, _ minute: Int = 0) -> Date {
 @Suite struct HeartbeatPolicyTests {
     let settings = HeartbeatSettings()
 
-    func decide(now: Date = at(14), lastBeat: Date = at(13), user: Date? = nil, state: String? = "idle", triggers: [String] = []) -> HeartbeatDecision {
-        HeartbeatPolicy.decide(now: now, settings: settings, lastBeat: lastBeat, lastUserActivity: user, agentState: state, triggers: triggers, calendar: tokyo)
+    func decide(now: Date = at(14), lastBeat: Date = at(13), user: Date? = nil, running: Bool = false, triggers: [String] = []) -> HeartbeatDecision {
+        HeartbeatPolicy.decide(now: now, settings: settings, lastBeat: lastBeat, lastUserActivity: user, patrolRunning: running, triggers: triggers, calendar: tokyo)
     }
 
     @Test func beatsAfterInterval() {
@@ -50,9 +50,8 @@ private func at(_ hour: Int, _ minute: Int = 0) -> Date {
         #expect(decide(lastBeat: at(13, 30)) == .wait("次の心拍まで 15 分"))
     }
 
-    @Test func waitsWhileAgentBusyUserTalkingOrQuietHours() {
-        #expect(decide(state: "working") == .wait("エージェントが working"))
-        #expect(decide(state: nil) == .wait("エージェントが 不明"))
+    @Test func waitsWhilePatrollingUserTalkingOrQuietHours() {
+        #expect(decide(running: true) == .wait("見回り中"))
         #expect(decide(user: at(13, 55)) == .wait("リードと話している最中"))
         #expect(decide(now: at(23), lastBeat: at(21)) == .wait("静かな時間帯"))
         #expect(decide(user: at(13, 49)) == .beat(["定期"]))

@@ -88,12 +88,20 @@ public struct AgentHome: Sendable {
         try installSessionHook()
         let claudeMD = url.appendingPathComponent("CLAUDE.md")
         var current = (try? String(contentsOf: claudeMD, encoding: .utf8)) ?? ""
+        var changed = false
+        if current.contains(Templates.legacyHeartbeatMarker), let start = current.range(of: Templates.heartbeatRulesHeading) {
+            let rest = current[start.upperBound...]
+            let end = rest.range(of: "\n## ")?.lowerBound ?? current.endIndex
+            current.replaceSubrange(start.lowerBound..<end, with: Templates.heartbeatRules + "\n")
+            changed = true
+        }
         let missing = [(Templates.skillRulesHeading, Templates.skillRules), (Templates.heartbeatRulesHeading, Templates.heartbeatRules)]
             .filter { !current.contains($0.0) }
-        guard !missing.isEmpty else { return }
         for (_, section) in missing {
             current += (current.hasSuffix("\n") ? "\n" : "\n\n") + section + "\n"
+            changed = true
         }
+        guard changed else { return }
         try current.write(to: claudeMD, atomically: true, encoding: .utf8)
     }
 
@@ -247,16 +255,23 @@ enum Templates {
 
     static let heartbeatRulesHeading = "## 見回り（heartbeat）"
 
+    static let legacyHeartbeatMarker = "wing アプリが送る定期の見回りの合図"
+
     static let heartbeatRules = """
     ## 見回り（heartbeat）
-    「[wing heartbeat]」で始まるメッセージは、wing アプリが送る定期の見回りの合図で、リードの発言ではない。
-    - HEARTBEAT.md の手順で見回る。リードに伝えることが無ければ、最後の発言を `HEARTBEAT_OK` の1語だけにする（アプリは表示しない）
-    - 伝えることがあるときは、最後の発言だけがリードに届く。3行以内で「気づいたこと → 提案1つ」を書く。途中の独り言は届かないので書かなくてよい
-    - 提案は1回の見回りで最大1つ。リードはアプリの「やって」か「今はいい」で返す
-    - 見回りの間に自分で実行してよいのは読むだけの操作（ファイルを読む、ls、`hc ls`、`hc read`、`git log` や `git status` など）。書き込み・送信・`hc send`・外部サービスへの操作は提案に留め、リードの「やって」を待つ。例外は、このホームの journal/ と memory/ への書き込み
-    - 毎回 journal/<YYYY-MM-DD>.md に追記する: 時刻ときっかけ、見たもの、気づいたこと、提案（無ければ「なし」）。リードの返事（やって／今はいい）も後で追記する
-    - 「今はいい」と言われた提案は journal に「却下」と書き、同じ提案を繰り返さない（リードの判断待ちのものを半日以上あとにリマインドするのは別）
-    - 会話の文脈は /clear で消えることがある。残すべきことは journal/ と memory/ に書く。大きなファイルは末尾だけ読み、見回り1回で読む量を小さく保つ
+    見回りは、wing アプリが心拍ごとにこのホームで起動する見回り専用のエージェント（hc の端末 wing-patrol）が行う。窓口のエージェント（wing-agent）の会話には入らない。
+
+    ### 見回り役（「[wing heartbeat]」で始まる依頼を受けたとき）
+    - HEARTBEAT.md の手順で見回る。会話は見回り1回で捨てられる。残すべきことは journal/ と memory/ に書く
+    - 最後の発言だけがアプリに届き、リードには「見回り」の吹き出しで見える。伝えることが無ければ、最後の発言を `HEARTBEAT_OK` の1語だけにする（アプリは何も出さない）
+    - 提案は1回の見回りで最大1つ。3行以内で「気づいたこと → 提案」を書き、「やって」と言われたら何をするかも書く。実行するのは窓口のエージェント
+    - 自分で実行してよいのは読むだけの操作（ファイルを読む、ls、`hc ls`、`hc read`、`git log` や `git status` など）。書き込みはこのホームの journal/ と memory/ だけ。`hc send`・外部サービスへの送信・設定の変更はしない
+    - 毎回 journal/<YYYY-MM-DD>.md に追記する: 時刻ときっかけ、見たもの、気づいたこと、提案（無ければ「なし」）
+    - journal で「却下」になっている提案は繰り返さない（リードの判断待ちで半日以上止まっているもののリマインドは別）。大きなファイルは末尾だけ読む
+
+    ### 窓口のエージェント（wing-agent）
+    - リードが見回りの提案に「やって」と答えると、「[見回りの提案]」で始まる依頼でその提案が届く。リードの依頼として実行する
+    - 「今はいい」は、アプリが journal に「却下」と記録するだけで、あなたには届かない
     """
 
     static func soul(name: String) -> String {

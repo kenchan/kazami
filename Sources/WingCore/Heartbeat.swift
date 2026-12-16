@@ -51,10 +51,10 @@ public enum HeartbeatDecision: Equatable, Sendable {
 
 public enum HeartbeatPolicy {
     public static func decide(now: Date, settings: HeartbeatSettings, lastBeat: Date, lastUserActivity: Date?,
-                              agentState: String?, triggers: [String], calendar: Calendar = .current) -> HeartbeatDecision {
+                              patrolRunning: Bool, triggers: [String], calendar: Calendar = .current) -> HeartbeatDecision {
         guard settings.enabled else { return .wait("無効") }
         if settings.isQuiet(at: now, calendar: calendar) { return .wait("静かな時間帯") }
-        guard agentState == "idle" || agentState == "done" else { return .wait("エージェントが \(agentState ?? "不明")") }
+        if patrolRunning { return .wait("見回り中") }
         if let lastUserActivity, now.timeIntervalSince(lastUserActivity) < settings.userQuietMinutes * 60 {
             return .wait("リードと話している最中")
         }
@@ -79,7 +79,7 @@ public enum HeartbeatPrompt {
         f.dateFormat = "yyyy-MM-dd(E) HH:mm"
         let day = DateFormatter()
         day.dateFormat = "yyyy-MM-dd"
-        return "\(marker) \(f.string(from: now)) きっかけ: \(reasons.joined(separator: " / "))。HEARTBEAT.md を読み、「見るもの」の各項目を省かずに実際に実行して、journal/\(day.string(from: now)).md に項目ごとに見た結果を1行ずつ追記してから提案を決めて（journal を書かずに終えない）。リードの判断待ちで半日以上止まっているものは、前回と同じでもリマインドとして提案してよい。提案は最大1つ。無ければ最後の発言は \(okToken) だけにする。"
+        return "\(marker) \(f.string(from: now)) きっかけ: \(reasons.joined(separator: " / "))。あなたはこの1回の見回りのために起動された見回り役で、最後の発言だけが Wing に届く。HEARTBEAT.md を読み、「見るもの」の各項目を省かずに実際に実行して、journal/\(day.string(from: now)).md に項目ごとに見た結果を1行ずつ追記してから提案を決めて（journal を書かずに終えない）。リードの判断待ちで半日以上止まっているものは、前回と同じでもリマインドとして提案してよい。提案は最大1つ。無ければ最後の発言は \(okToken) だけにする。"
     }
 
     public static let manualReason = "手動"

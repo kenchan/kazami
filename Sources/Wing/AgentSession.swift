@@ -51,26 +51,66 @@ final class AgentSession: ObservableObject {
         lastVoiceActivity = Date()
     }
 
-    func sendHeartbeat(reasons: [String], now: Date = Date()) {
-        guard let address else { return }
+    @Published var patrolling = false
+    private var patrolFindings: [String: PatrolFinding] = [:]
+    private var patrolStore: PatrolStore { PatrolStore(home: home) }
+    var requestPatrol: (([String]) -> Void)?
+
+    func patrolStarted(reasons: [String], at now: Date) {
         var state = home.loadState()
         state.lastHeartbeat = now
         try? home.saveState(state)
+        patrolling = true
         heartbeatNote = "最後の見回り \(Self.timeFormatter.string(from: now))（\(reasons.joined(separator: " / "))）"
-        Task {
-            do {
-                try await runtime.send(address, text: HeartbeatPrompt.make(now: now, reasons: reasons))
-            } catch {
-                lastError = "見回りを送れませんでした: \(error.localizedDescription)"
-            }
+    }
+
+    func patrolFinished(_ outcome: PatrolOutcome?, reasons: [String], startedAt: Date, problem: String? = nil) {
+        patrolling = false
+        if let problem {
+            addLocalNote("見回り: \(problem)")
+            return
+        }
+        switch outcome {
+        case .finding(let text):
+            let finding = PatrolFinding(id: PatrolStore.id(for: startedAt), at: Date(), reasons: reasons, text: text)
+            try? patrolStore.save(finding)
+            show(finding)
+            attention = true
+            onFinding?(finding.message)
+        case .ok:
+            if reasons.contains(HeartbeatPrompt.manualReason) { addLocalNote("見回り完了・特になし") }
+        case nil:
+            addLocalNote("見回り: 結果を読めませんでした")
         }
     }
 
-    func respond(to finding: ChatMessage, accept: Bool) {
-        let reply = accept ? "やって" : "今はいい"
-        answered[finding.id] = reply
+    private func show(_ finding: PatrolFinding) {
+        patrolFindings[finding.message.id] = finding
+        conversation.addFinding(finding.message)
+    }
+
+    private func loadPatrolFindings() {
+        for finding in patrolStore.findings(since: Date().addingTimeInterval(-3 * 86400)) { show(finding) }
+    }
+
+    func answer(for message: ChatMessage) -> String? {
+        if let finding = patrolFindings[message.id] { return answered[message.id] ?? finding.answer }
+        return answered[message.id] ?? conversation.replyAfter(message.id)
+    }
+
+    func respond(to message: ChatMessage, accept: Bool) {
+        let reply = accept ? Patrol.acceptReply : Patrol.declineReply
+        answered[message.id] = reply
         attention = false
-        send(reply)
+        guard var finding = patrolFindings[message.id] else {
+            send(reply)
+            return
+        }
+        finding.answer = reply
+        patrolFindings[message.id] = finding
+        try? patrolStore.save(finding)
+        try? home.appendJournal(Patrol.journalLine(finding, answer: reply, at: Date()), at: Date())
+        if accept { send(Patrol.acceptMessage(finding)) }
     }
 
     private static let timeFormatter: DateFormatter = {
@@ -249,6 +289,7 @@ final class AgentSession: ObservableObject {
         state.sessionID = id
         try? home.saveState(state)
         conversation.apply(tail?.poll() ?? [])
+        loadPatrolFindings()
     }
 
     private func updateTranscriptProblem() {

@@ -91,7 +91,7 @@ struct ChatView: View {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(session.conversation.messages) { m in
                         if session.conversation.findings.contains(m.id) {
-                            FindingBubble(message: m, answer: session.answered[m.id] ?? session.conversation.replyAfter(m.id)) { accept in
+                            FindingBubble(message: m, answer: session.answer(for: m)) { accept in
                                 session.respond(to: m, accept: accept)
                             }
                         } else {
@@ -309,11 +309,11 @@ struct SettingsSheet: View {
                 VoiceSettingsRow(voice: voice, settings: session.config.voice)
             }
             HStack {
-                Button("今すぐ見回る") {
-                    session.sendHeartbeat(reasons: [HeartbeatPrompt.manualReason])
+                Button(session.patrolling ? "見回り中…" : "今すぐ見回る") {
+                    session.requestPatrol?([HeartbeatPrompt.manualReason])
                     dismiss()
                 }
-                .disabled(session.address == nil || session.mood != .idle)
+                .disabled(session.patrolling)
                 Text(session.heartbeatNote ?? "見回り: \(Int(session.config.heartbeat.intervalMinutes)) 分ごと（wing.json の heartbeat で変更）")
                     .font(.caption).foregroundStyle(.secondary)
             }

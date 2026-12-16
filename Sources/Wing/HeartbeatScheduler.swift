@@ -22,6 +22,7 @@ final class HeartbeatScheduler {
         }
         model.$session.compactMap { $0 }.sink { [weak self] session in
             session.onFinding = { finding in Notifier.post(title: session.config.name, body: finding.text) }
+            session.requestPatrol = { [weak self] reasons in self?.patrol(session, reasons: reasons) }
             self?.watch(session)
         }.store(in: &cancellables)
     }
@@ -48,13 +49,24 @@ final class HeartbeatScheduler {
             settings: session.config.heartbeat,
             lastBeat: session.home.loadState().lastHeartbeat ?? launchedAt,
             lastUserActivity: session.lastUserActivity,
-            agentState: session.status?.state,
+            patrolRunning: session.patrolling,
             triggers: triggers)
         if case .beat(let reasons) = decision {
             triggers = []
-            session.sendHeartbeat(reasons: reasons)
+            patrol(session, reasons: reasons)
         }
     }
+
+    private func patrol(_ session: AgentSession, reasons: [String]) {
+        guard let client, !session.patrolling else { return }
+        let startedAt = Date()
+        session.patrolStarted(reasons: reasons, at: startedAt)
+        Task {
+            let result = await Patrol.run(client: client, home: session.home, prompt: HeartbeatPrompt.make(now: startedAt, reasons: reasons))
+            session.patrolFinished(result.outcome, reasons: reasons, startedAt: startedAt, problem: result.problem)
+        }
+    }
+
 }
 
 enum Notifier {

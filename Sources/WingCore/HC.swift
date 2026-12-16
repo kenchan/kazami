@@ -139,6 +139,11 @@ public struct HCClient: Sendable {
         return try JSONDecoder().decode(Launched.self, from: out).address
     }
 
+    public func remove(_ terminal: String) async {
+        _ = try? await run(hcPath, ["kill", terminal])
+        _ = try? await run(hcPath, ["rm", terminal])
+    }
+
     public func send(_ terminal: String, text: String) async throws {
         _ = try await run(hcPath, ["send", "--json", terminal, text])
     }

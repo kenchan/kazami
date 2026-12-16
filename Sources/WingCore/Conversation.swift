@@ -41,6 +41,15 @@ public struct Conversation: Sendable {
         pending[i].state = .failed(reason)
     }
 
+    /// Places a patrol finding among the transcript messages by time.
+    public mutating func addFinding(_ message: ChatMessage) {
+        guard !contains(message.id) else { return }
+        let at = message.timestamp ?? Date()
+        let index = messages.lastIndex { ($0.timestamp ?? .distantPast) <= at }.map { $0 + 1 } ?? 0
+        messages.insert(message, at: index)
+        findings.insert(message.id)
+    }
+
     public mutating func addLocalNote(_ text: String, at date: Date = Date()) {
         messages.append(ChatMessage(id: "local-\(UUID().uuidString)", speaker: .note, text: text, timestamp: date))
     }
