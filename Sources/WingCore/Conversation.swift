@@ -66,26 +66,3 @@ public struct Conversation: Sendable {
         }
     }
 }
-
-public struct Persona: Codable, Equatable, Sendable {
-    public var name: String?
-    public var avatar: String?
-    public var userName: String?
-
-    public init(name: String? = nil, avatar: String? = nil, userName: String? = nil) {
-        self.name = name
-        self.avatar = avatar
-        self.userName = userName
-    }
-
-    public static var defaultURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/wing/persona.json")
-    }
-
-    public static func load(from url: URL = defaultURL) -> Persona {
-        guard let data = try? Data(contentsOf: url),
-              let persona = try? JSONDecoder().decode(Persona.self, from: data)
-        else { return Persona() }
-        return persona
-    }
-}

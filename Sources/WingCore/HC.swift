@@ -24,7 +24,6 @@ public struct TerminalSummary: Codable, Identifiable, Equatable, Sendable {
 
     public var id: String { address }
 
-    public var isClaude: Bool { agent?.hasPrefix("claude") == true }
 }
 
 public struct TerminalDetail: Codable, Equatable, Sendable {
@@ -132,6 +131,12 @@ public struct HCClient: Sendable {
     public func detail(_ terminal: String) async throws -> TerminalDetail {
         let out = try await run(hcPath, ["get", "--json", terminal])
         return try JSONDecoder().decode(TerminalDetail.self, from: out)
+    }
+
+    public func launch(_ arguments: [String]) async throws -> String {
+        struct Launched: Decodable { var address: String }
+        let out = try await run(hcPath, arguments)
+        return try JSONDecoder().decode(Launched.self, from: out).address
     }
 
     public func send(_ terminal: String, text: String) async throws {

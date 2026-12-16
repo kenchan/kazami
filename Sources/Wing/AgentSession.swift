@@ -2,13 +2,14 @@ import Foundation
 import WingCore
 
 @MainActor
-final class ChiefSession: ObservableObject {
-    let terminal: TerminalSummary
-    let client: HCClient
+final class AgentSession: ObservableObject {
+    let home: AgentHome
+    let runtime: AgentRuntime
 
+    @Published private(set) var address: String?
+    @Published private(set) var config: AgentConfig
     @Published private(set) var conversation = Conversation()
     @Published private(set) var status: AgentStatus?
-    @Published private(set) var title: String?
     @Published private(set) var transcriptPath: String?
     @Published private(set) var exited = false
     @Published var lastError: String?
@@ -22,17 +23,96 @@ final class ChiefSession: ObservableObject {
     private var eventsTask: Task<Void, Never>?
     private var ticks = 0
 
-    init(terminal: TerminalSummary, client: HCClient) {
-        self.terminal = terminal
-        self.client = client
+    init(home: AgentHome, runtime: AgentRuntime) {
+        self.home = home
+        self.runtime = runtime
+        self.config = home.loadConfig()
     }
 
-    var displayName: String { terminal.name ?? terminal.address }
-
     func start() {
-        Task { await refreshDetail() }
-        eventsTask = Task { [weak self, client, address = terminal.address] in
-            for await event in client.events(address) {
+        Task { await attach() }
+        // Why not DispatchSource/FSEvents: Claude Code appends to the jsonl and also
+        // switches to a new file on /clear; a short poll covers both with one code path.
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+    }
+
+    func restart() {
+        eventsTask?.cancel()
+        address = nil
+        exited = false
+        pid = nil
+        rootPid = nil
+        claudePid = nil
+        Task { await attach() }
+    }
+
+    func send(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let address else { return }
+        let id = conversation.addPending(trimmed)
+        Task {
+            do {
+                try await runtime.send(address, text: trimmed)
+            } catch let error as HCError {
+                conversation.markFailed(id, reason: error.isBlocked ? "確認待ちのため送れませんでした。端末で開いて答えてください" : error.localizedDescription)
+            } catch {
+                conversation.markFailed(id, reason: error.localizedDescription)
+            }
+        }
+    }
+
+    func reloadSoul() {
+        send("/clear")
+    }
+
+    func dismiss(_ id: UUID) {
+        conversation.dismiss(id)
+    }
+
+    func openInTerminal() {
+        guard let address else { return }
+        Task {
+            do {
+                try await runtime.openInTerminal(address)
+            } catch {
+                lastError = error.localizedDescription
+            }
+        }
+    }
+
+    func updateConfig(_ new: AgentConfig) {
+        do {
+            try home.saveConfig(new)
+            config = new
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    private func attach() async {
+        do {
+            try home.ensure()
+            config = home.loadConfig()
+            let address = try await runtime.ensureRunning()
+            self.address = address
+            let detail = try await runtime.detail(address)
+            status = detail.status
+            exited = detail.state != "live"
+            pid = detail.foreground?.pid
+            rootPid = detail.pid
+            resolveTranscript()
+            listen(address)
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    private func listen(_ address: String) {
+        eventsTask?.cancel()
+        eventsTask = Task { [weak self, runtime] in
+            for await event in runtime.events(address) {
                 guard let self else { return }
                 switch event {
                 case .status(let status):
@@ -47,59 +127,6 @@ final class ChiefSession: ObservableObject {
                     break
                 }
             }
-        }
-        // Why not DispatchSource/FSEvents: Claude Code appends to the jsonl and also
-        // switches to a new file on /clear; a short poll covers both with one code path.
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
-        }
-    }
-
-    func stop() {
-        pollTimer?.invalidate()
-        eventsTask?.cancel()
-    }
-
-    func send(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let id = conversation.addPending(trimmed)
-        Task {
-            do {
-                try await client.send(terminal.address, text: trimmed)
-            } catch let error as HCError {
-                conversation.markFailed(id, reason: error.isBlocked ? "確認待ちのため送れませんでした。端末で開いて答えてください" : error.localizedDescription)
-            } catch {
-                conversation.markFailed(id, reason: error.localizedDescription)
-            }
-        }
-    }
-
-    func dismiss(_ id: UUID) {
-        conversation.dismiss(id)
-    }
-
-    func openInTerminal() {
-        Task {
-            do {
-                try await client.focus(terminal.address)
-            } catch {
-                lastError = error.localizedDescription
-            }
-        }
-    }
-
-    private func refreshDetail() async {
-        do {
-            let detail = try await client.detail(terminal.address)
-            status = detail.status
-            title = detail.title
-            exited = detail.state != "live"
-            pid = detail.foreground?.pid
-            rootPid = detail.pid
-            resolveTranscript()
-        } catch {
-            lastError = error.localizedDescription
         }
     }
 
@@ -126,5 +153,6 @@ final class ChiefSession: ObservableObject {
         sessionID = id
         tail = TranscriptTail(url: url)
         transcriptPath = url.path
+        try? home.saveState(AgentState(sessionID: id))
     }
 }

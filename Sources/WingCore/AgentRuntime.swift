@@ -1,0 +1,86 @@
+import Foundation
+
+public protocol AgentRuntime: Sendable {
+    func ensureRunning() async throws -> String
+    func detail(_ address: String) async throws -> TerminalDetail
+    func send(_ address: String, text: String) async throws
+    func events(_ address: String) -> AsyncStream<HCEvent>
+    func openInTerminal(_ address: String) async throws
+}
+
+public protocol HCCommands: Sendable {
+    func listTerminals() async throws -> [TerminalSummary]
+    func launch(_ arguments: [String]) async throws -> String
+    func detail(_ terminal: String) async throws -> TerminalDetail
+    func send(_ terminal: String, text: String) async throws
+    func events(_ terminal: String) -> AsyncStream<HCEvent>
+    func focus(_ terminal: String) async throws
+}
+
+extension HCClient: HCCommands {}
+
+public enum RuntimeError: Error, LocalizedError, Equatable {
+    case nameTaken(name: String, cwd: String?)
+
+    public var errorDescription: String? {
+        switch self {
+        case .nameTaken(let name, let cwd):
+            return "hc の terminal 名 \(name) は別の場所（\(cwd ?? "不明")）で使われています。wing.json の terminalName を変えてください"
+        }
+    }
+}
+
+public struct HCClaudeRuntime: AgentRuntime {
+    public let home: AgentHome
+    public let terminalName: String
+    let hc: HCCommands
+    let transcriptExists: @Sendable (String) -> Bool
+
+    public init(home: AgentHome, terminalName: String, hc: HCCommands,
+                transcriptExists: @escaping @Sendable (String) -> Bool = { SessionLocator.transcriptURL(sessionID: $0) != nil }) {
+        self.home = home
+        self.terminalName = terminalName
+        self.hc = hc
+        self.transcriptExists = transcriptExists
+    }
+
+    public func ensureRunning() async throws -> String {
+        let homePath = home.url.standardizedFileURL.path
+        if let existing = try await hc.listTerminals().first(where: { $0.name == terminalName }) {
+            guard existing.cwd.map({ URL(fileURLWithPath: $0).standardizedFileURL.path }) == homePath else {
+                throw RuntimeError.nameTaken(name: terminalName, cwd: existing.cwd)
+            }
+            return existing.address
+        }
+        return try await hc.launch(launchArguments())
+    }
+
+    func launchArguments() -> [String] {
+        let homePath = home.url.standardizedFileURL.path
+        var claude = ["claude"]
+        // Why not `claude --continue`: it exits with "No conversation found" in a
+        // fresh home, and it would pick whichever session ran there last.
+        if let id = home.loadState().sessionID, transcriptExists(id) {
+            claude += ["--resume", id]
+        }
+        return ["run", "--bg", "--json", "--no-parent", "--keep",
+                "--name", terminalName, "--label", "wing.home=\(homePath)",
+                "--cwd", homePath, "--"] + claude
+    }
+
+    public func detail(_ address: String) async throws -> TerminalDetail {
+        try await hc.detail(address)
+    }
+
+    public func send(_ address: String, text: String) async throws {
+        try await hc.send(address, text: text)
+    }
+
+    public func events(_ address: String) -> AsyncStream<HCEvent> {
+        hc.events(address)
+    }
+
+    public func openInTerminal(_ address: String) async throws {
+        try await hc.focus(address)
+    }
+}

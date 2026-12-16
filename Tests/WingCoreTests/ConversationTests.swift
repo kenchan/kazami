@@ -74,9 +74,4 @@ import Testing
         #expect(HCEventDecoder.decode(line: line(#"{"channel":null,"seq":1,"terminals":[]}"#), terminal: "t1") == nil)
         #expect(HCEventDecoder.decode(line: line(#"{"params":{"terminal":"t1","type":"title","data":{"title":"x"}}}"#), terminal: "t1") == .other)
     }
-
-    @Test func personaFallsBackToEmptyWhenMissing() {
-        let p = Persona.load(from: URL(fileURLWithPath: "/nonexistent/persona.json"))
-        #expect(p == Persona())
-    }
 }

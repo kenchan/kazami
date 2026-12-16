@@ -3,107 +3,38 @@ import SwiftUI
 import WingCore
 
 struct RootView: View {
-    @State private var client: HCClient?
-    @State private var session: ChiefSession?
+    @State private var session: AgentSession?
     @State private var setupError: String?
-    private let persona = Persona.load()
 
     var body: some View {
         Group {
             if let session {
-                ChatView(session: session, persona: persona) { disconnect() }
-            } else if let client {
-                TerminalPicker(client: client) { connect($0) }
+                ChatView(session: session)
             } else {
                 Text(setupError ?? "hc を探しています…").foregroundStyle(.secondary).padding()
             }
         }
         .task {
             do {
-                let client = try HCClient.locate()
-                self.client = client
-                if let address = Self.launchTerminal {
-                    let list = try await client.listTerminals()
-                    if let t = list.first(where: { $0.address == address || $0.name == address }) { connect(t) }
-                }
+                let home = AgentHome(url: AgentHome.defaultURL)
+                let runtime = HCClaudeRuntime(home: home, terminalName: home.loadConfig().terminalName, hc: try HCClient.locate())
+                let s = AgentSession(home: home, runtime: runtime)
+                s.start()
+                session = s
             } catch {
                 setupError = error.localizedDescription
             }
         }
     }
-
-    private static var launchTerminal: String? {
-        let args = CommandLine.arguments
-        guard let i = args.firstIndex(of: "--terminal"), i + 1 < args.count else { return nil }
-        return args[i + 1]
-    }
-
-    private func connect(_ terminal: TerminalSummary) {
-        guard let client else { return }
-        let s = ChiefSession(terminal: terminal, client: client)
-        s.start()
-        session = s
-    }
-
-    private func disconnect() {
-        session?.stop()
-        session = nil
-    }
-}
-
-struct TerminalPicker: View {
-    let client: HCClient
-    let onPick: (TerminalSummary) -> Void
-    @State private var terminals: [TerminalSummary] = []
-    @State private var error: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("話す相手を選ぶ").font(.title3.bold())
-                Spacer()
-                Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.borderless)
-            }
-            if let error { Text(error).foregroundStyle(.red) }
-            List(terminals) { t in
-                Button { onPick(t) } label: {
-                    HStack {
-                        StatusDot(state: t.status)
-                        VStack(alignment: .leading) {
-                            Text(t.name.map { "\($0) (\(t.address))" } ?? t.address).font(.body.bold())
-                            Text(t.where ?? t.cwd ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        Spacer()
-                        Text(t.status ?? "").font(.caption).foregroundStyle(.secondary)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding()
-        .task { await load() }
-    }
-
-    private func load() async {
-        do {
-            terminals = try await client.listTerminals().filter(\.isClaude)
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
-    }
 }
 
 struct ChatView: View {
-    @ObservedObject var session: ChiefSession
-    let persona: Persona
-    let onLeave: () -> Void
+    @ObservedObject var session: AgentSession
     @State private var draft = ""
+    @State private var showingSettings = false
     @FocusState private var inputFocused: Bool
 
-    private var agentName: String { persona.name ?? session.displayName }
+    private var agentName: String { session.config.name }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -117,6 +48,7 @@ struct ChatView: View {
             input
         }
         .onAppear { inputFocused = true }
+        .sheet(isPresented: $showingSettings) { SettingsSheet(session: session) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             inputFocused = true
         }
@@ -124,7 +56,7 @@ struct ChatView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Avatar(persona: persona, fallback: agentName, state: session.status?.state)
+            Avatar(config: session.config, imageURL: session.home.avatarImageURL(session.config), state: session.status?.state)
             VStack(alignment: .leading, spacing: 2) {
                 Text(agentName).font(.headline)
                 HStack(spacing: 4) {
@@ -134,8 +66,9 @@ struct ChatView: View {
             }
             Spacer()
             Button("端末で開く") { session.openInTerminal() }
-            Button { onLeave() } label: { Image(systemName: "person.2") }
-                .help("相手を選び直す")
+                .disabled(session.address == nil)
+            Button { showingSettings = true } label: { Image(systemName: "gearshape") }
+                .help("設定")
         }
         .padding(10)
     }
@@ -143,6 +76,7 @@ struct ChatView: View {
     private var statusLine: String {
         if session.exited { return "終了しました" }
         if let error = session.lastError { return error }
+        if session.address == nil { return "起こしています…" }
         guard let status = session.status else { return session.transcriptPath == nil ? "会話ログを探しています" : "" }
         return [status.state, status.msg].compactMap { $0 }.joined(separator: " · ")
     }
@@ -152,7 +86,7 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(session.conversation.messages) { m in
-                        Bubble(message: m, agentName: agentName, userName: persona.userName)
+                        Bubble(message: m, agentName: agentName, userName: session.config.userName)
                     }
                     ForEach(session.conversation.pending) { p in
                         PendingBubble(item: p) { session.dismiss(p.id) }
@@ -329,29 +263,68 @@ struct StatusDot: View {
 }
 
 struct Avatar: View {
-    let persona: Persona
-    let fallback: String
+    let config: AgentConfig
+    let imageURL: URL?
     let state: String?
 
     var body: some View {
         ZStack {
             Circle().fill(Color.accentColor.opacity(0.15))
-            if let image {
+            if let image = imageURL.flatMap({ NSImage(contentsOf: $0) }) {
                 Image(nsImage: image).resizable().scaledToFill().clipShape(Circle())
             } else {
-                Text(emoji ?? String(fallback.prefix(1)).uppercased()).font(.title2)
+                Text(imageURL == nil ? (config.avatar ?? initial) : initial).font(.title2)
             }
         }
         .frame(width: 36, height: 36)
     }
 
-    private var emoji: String? {
-        guard let avatar = persona.avatar, !avatar.contains("/") else { return nil }
-        return avatar
-    }
+    private var initial: String { String(config.name.prefix(1)).uppercased() }
+}
 
-    private var image: NSImage? {
-        guard let path = persona.avatar, path.contains("/") else { return nil }
-        return NSImage(contentsOfFile: (path as NSString).expandingTildeInPath)
+struct SettingsSheet: View {
+    @ObservedObject var session: AgentSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = AgentConfig()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("設定").font(.title3.bold())
+            Form {
+                TextField("名前", text: $draft.name)
+                TextField("アバター（絵文字か画像のパス）", text: Binding(get: { draft.avatar ?? "" }, set: { draft.avatar = $0.isEmpty ? nil : $0 }))
+                TextField("あなたの呼び名", text: Binding(get: { draft.userName ?? "" }, set: { draft.userName = $0.isEmpty ? nil : $0 }))
+            }
+            Text("ホーム: \(session.home.url.path)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            HStack {
+                Button("人格（soul.md）を開く") { NSWorkspace.shared.open(session.home.soulURL) }
+                Button("ホームを Finder で開く") { NSWorkspace.shared.open(session.home.url) }
+            }
+            HStack {
+                Button("人格と記憶を読み直す") {
+                    session.reloadSoul()
+                    dismiss()
+                }
+                .help("/clear を送って CLAUDE.md・soul.md・記憶を読み直させます。会話はリセットされます")
+                if session.exited {
+                    Button("起こし直す") {
+                        session.restart()
+                        dismiss()
+                    }
+                }
+            }
+            HStack {
+                Spacer()
+                Button("キャンセル") { dismiss() }
+                Button("保存") {
+                    session.updateConfig(draft)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+        .onAppear { draft = session.config }
     }
 }

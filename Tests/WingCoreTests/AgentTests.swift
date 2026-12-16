@@ -1,0 +1,120 @@
+import Foundation
+import Testing
+@testable import WingCore
+
+private func tempHome() -> AgentHome {
+    AgentHome(url: FileManager.default.temporaryDirectory.appendingPathComponent("wing-agent-\(UUID().uuidString)"))
+}
+
+@Suite struct AgentHomeTests {
+    @Test func ensureCreatesTemplatesOnce() throws {
+        let home = tempHome()
+        defer { try? FileManager.default.removeItem(at: home.url) }
+        try home.ensure()
+        for path in ["CLAUDE.md", "soul.md", "wing.json", "memory/MEMORY.md", "routines", "journal"] {
+            #expect(FileManager.default.fileExists(atPath: home.url.appendingPathComponent(path).path), "\(path)")
+        }
+        let claudeMD = try String(contentsOf: home.url.appendingPathComponent("CLAUDE.md"), encoding: .utf8)
+        #expect(claudeMD.contains("@soul.md"))
+        #expect(claudeMD.contains("@memory/MEMORY.md"))
+
+        try "# 自分で書いた人格".write(to: home.soulURL, atomically: true, encoding: .utf8)
+        try home.ensure()
+        #expect(try String(contentsOf: home.soulURL, encoding: .utf8) == "# 自分で書いた人格")
+    }
+
+    @Test func configRoundTripsAndFillsDefaults() throws {
+        let home = tempHome()
+        defer { try? FileManager.default.removeItem(at: home.url) }
+        try home.ensure()
+        #expect(home.loadConfig() == AgentConfig())
+
+        try #"{"name":"ハロ","avatar":"🟢"}"#.write(to: home.url.appendingPathComponent("wing.json"), atomically: true, encoding: .utf8)
+        #expect(home.loadConfig() == AgentConfig(name: "ハロ", avatar: "🟢", terminalName: "wing-agent"))
+
+        try home.saveConfig(AgentConfig(name: "x", userName: "kenchan"))
+        #expect(home.loadConfig().userName == "kenchan")
+    }
+
+    @Test func soulTemplateUsesConfiguredName() throws {
+        let home = tempHome()
+        defer { try? FileManager.default.removeItem(at: home.url) }
+        try FileManager.default.createDirectory(at: home.url, withIntermediateDirectories: true)
+        try #"{"name":"ハロ"}"#.write(to: home.url.appendingPathComponent("wing.json"), atomically: true, encoding: .utf8)
+        try home.ensure()
+        #expect(try String(contentsOf: home.soulURL, encoding: .utf8).contains("# ハロ"))
+    }
+
+    @Test func stateRoundTrips() throws {
+        let home = tempHome()
+        defer { try? FileManager.default.removeItem(at: home.url) }
+        try home.ensure()
+        #expect(home.loadState().sessionID == nil)
+        try home.saveState(AgentState(sessionID: "s-1"))
+        #expect(home.loadState().sessionID == "s-1")
+    }
+
+    @Test func avatarImagePathResolvesAgainstHome() {
+        let home = AgentHome(url: URL(fileURLWithPath: "/h"))
+        #expect(home.avatarImageURL(AgentConfig(avatar: "avatar.png"))?.path == "/h/avatar.png")
+        #expect(home.avatarImageURL(AgentConfig(avatar: "/a/b.png"))?.path == "/a/b.png")
+        #expect(home.avatarImageURL(AgentConfig(avatar: "🟢")) == nil)
+    }
+}
+
+private final class FakeHC: HCCommands, @unchecked Sendable {
+    var terminals: [TerminalSummary] = []
+    var launched: [[String]] = []
+
+    func listTerminals() async throws -> [TerminalSummary] { terminals }
+    func launch(_ arguments: [String]) async throws -> String {
+        launched.append(arguments)
+        return "t99"
+    }
+    func detail(_ terminal: String) async throws -> TerminalDetail { fatalError() }
+    func send(_ terminal: String, text: String) async throws {}
+    func events(_ terminal: String) -> AsyncStream<HCEvent> { AsyncStream { $0.finish() } }
+    func focus(_ terminal: String) async throws {}
+}
+
+@Suite struct HCClaudeRuntimeTests {
+    @Test func reusesLiveTerminalWithSameNameAndHome() async throws {
+        let home = AgentHome(url: URL(fileURLWithPath: "/h/wing"))
+        let hc = FakeHC()
+        hc.terminals = [TerminalSummary(address: "t5", name: "wing-agent", agent: "claude-code", cwd: "/h/wing/")]
+        let address = try await HCClaudeRuntime(home: home, terminalName: "wing-agent", hc: hc).ensureRunning()
+        #expect(address == "t5")
+        #expect(hc.launched.isEmpty)
+    }
+
+    @Test func refusesNameUsedElsewhere() async {
+        let hc = FakeHC()
+        hc.terminals = [TerminalSummary(address: "t5", name: "wing-agent", cwd: "/elsewhere")]
+        await #expect(throws: RuntimeError.nameTaken(name: "wing-agent", cwd: "/elsewhere")) {
+            try await HCClaudeRuntime(home: AgentHome(url: URL(fileURLWithPath: "/h/wing")), terminalName: "wing-agent", hc: hc).ensureRunning()
+        }
+    }
+
+    @Test func launchesDetachedKeptClaudeInHome() async throws {
+        let home = tempHome()
+        defer { try? FileManager.default.removeItem(at: home.url) }
+        try home.ensure()
+        let hc = FakeHC()
+        let address = try await HCClaudeRuntime(home: home, terminalName: "wing-agent", hc: hc).ensureRunning()
+        #expect(address == "t99")
+        let path = home.url.standardizedFileURL.path
+        #expect(hc.launched == [["run", "--bg", "--json", "--no-parent", "--keep", "--name", "wing-agent",
+                                 "--label", "wing.home=\(path)", "--cwd", path, "--", "claude"]])
+    }
+
+    @Test func resumesRecordedSessionOnlyWhenItsTranscriptExists() throws {
+        let home = tempHome()
+        defer { try? FileManager.default.removeItem(at: home.url) }
+        try home.ensure()
+        try home.saveState(AgentState(sessionID: "s-1"))
+        let present = HCClaudeRuntime(home: home, terminalName: "w", hc: FakeHC(), transcriptExists: { _ in true })
+        #expect(present.launchArguments().suffix(3) == ["claude", "--resume", "s-1"])
+        let missing = HCClaudeRuntime(home: home, terminalName: "w", hc: FakeHC(), transcriptExists: { _ in false })
+        #expect(missing.launchArguments().last == "claude")
+    }
+}
