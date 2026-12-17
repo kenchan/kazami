@@ -170,9 +170,12 @@ private func at(_ hour: Int, _ minute: Int = 0) -> Date {
         #expect(claude.contains("HEARTBEAT_OK"))
         #expect(claude.components(separatedBy: "## スキル").count == 2)
         #expect(claude.contains("hc run --bg --name"))
-        let hb = try String(contentsOf: home.url.appendingPathComponent("HEARTBEAT.md"), encoding: .utf8)
-        #expect(hb.contains("SKILL.md"))
-        #expect(hb.contains("1つだけ"))
+        let actions = try String(contentsOf: home.url.appendingPathComponent("PATROL-ACTIONS.md"), encoding: .utf8)
+        let improve = try String(contentsOf: home.url.appendingPathComponent("PATROL-IMPROVE.md"), encoding: .utf8)
+        #expect(actions.contains("hc ls --table") && actions.contains("patrol-log/actions.md") && !actions.contains("SKILL.md"))
+        #expect(improve.contains("SKILL.md") && improve.contains("claude mcp list") && improve.contains("patrol-log/improve.md"))
+        #expect(improve.contains("~/.codex/history.jsonl") && improve.contains("antigravity-cli/history.jsonl"))
+        #expect(!FileManager.default.fileExists(atPath: home.url.appendingPathComponent("HEARTBEAT.md").path))
     }
 
     @Test func freshTemplateCarriesEachSectionOnce() throws {
@@ -205,5 +208,30 @@ private func at(_ hour: Int, _ minute: Int = 0) -> Date {
         }
         #expect(f.consume(.status(address: "t81", state: "blocked"), now: now) == "web が確認待ち")
         #expect(f.consume(.finished(address: "t81"), now: now) == "web が終了")
+    }
+
+    @Test func improvePatrolRunsOncePerSlot() {
+        var s = HeartbeatSettings()
+        s.improveTimes = ["11:00", "17:00"]
+        s.userQuietMinutes = 0
+        func due(_ now: Date, last: Date, running: Bool = false) -> Bool {
+            HeartbeatPolicy.improveDue(now: now, settings: s, lastImprove: last, lastUserActivity: nil, patrolRunning: running, calendar: tokyo)
+        }
+        #expect(!due(at(10), last: at(9)))
+        #expect(due(at(11), last: at(9)))
+        #expect(!due(at(12), last: at(11)))
+        #expect(!due(at(12), last: at(9), running: true))
+        #expect(due(at(18), last: at(12)))
+        #expect(!due(at(23), last: at(12)))
+        s.improveTimes = []
+        #expect(!due(at(18), last: at(9)))
+    }
+
+    @Test func promptNamesTheKindAndItsFiles() {
+        let p = HeartbeatPrompt.make(kind: .improve, now: at(11), reasons: ["定時"])
+        #expect(HeartbeatPrompt.isPrompt(p))
+        #expect(p.contains("効率化の巡回") && p.contains("PATROL-IMPROVE.md") && p.contains("patrol-log/improve.md"))
+        #expect(!p.contains("リマインド"))
+        #expect(HeartbeatPrompt.make(kind: .actions, now: at(11), reasons: ["定期"]).contains("PATROL-ACTIONS.md"))
     }
 }

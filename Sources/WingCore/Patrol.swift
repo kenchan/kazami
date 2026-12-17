@@ -1,19 +1,44 @@
 import Foundation
 
+public enum PatrolKind: String, Codable, CaseIterable, Sendable {
+    /// Things waiting on the lead: replies, approvals, blocked or stalled agents.
+    case actions
+    /// Ways to make the lead's own work lighter: skills, MCP, scheduled runs.
+    case improve
+
+    public var title: String { self == .actions ? "待ちの巡回" : "効率化の巡回" }
+    public var procedureFile: String { self == .actions ? "PATROL-ACTIONS.md" : "PATROL-IMPROVE.md" }
+    public var logPath: String { "patrol-log/\(rawValue).md" }
+    public var terminalName: String { "\(Patrol.terminalPrefix)-\(rawValue)" }
+    public var timeLimit: TimeInterval { self == .actions ? 15 * 60 : 25 * 60 }
+}
+
 /// One heartbeat's suggestion, kept by Wing so it survives restarts and can be answered.
 public struct PatrolFinding: Codable, Equatable, Identifiable, Sendable {
     public let id: String
+    public let kind: PatrolKind
     public let at: Date
     public let reasons: [String]
     public let text: String
     public var answer: String?
 
-    public init(id: String, at: Date, reasons: [String], text: String, answer: String? = nil) {
+    public init(id: String, kind: PatrolKind = .actions, at: Date, reasons: [String], text: String, answer: String? = nil) {
         self.id = id
+        self.kind = kind
         self.at = at
         self.reasons = reasons
         self.text = text
         self.answer = answer
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = try c.decodeIfPresent(PatrolKind.self, forKey: .kind) ?? .actions
+        at = try c.decode(Date.self, forKey: .at)
+        reasons = try c.decode([String].self, forKey: .reasons)
+        text = try c.decode(String.self, forKey: .text)
+        answer = try c.decodeIfPresent(String.self, forKey: .answer)
     }
 
     public var message: ChatMessage {
@@ -27,7 +52,7 @@ public enum PatrolOutcome: Equatable, Sendable {
 }
 
 public enum Patrol {
-    public static let terminalName = "wing-patrol"
+    public static let terminalPrefix = "wing-patrol"
     public static let acceptReply = "やって"
     public static let declineReply = "今はいい"
 
@@ -42,21 +67,41 @@ public enum Patrol {
         return .finding(last.text)
     }
 
-    public static func launchArguments(home: AgentHome, prompt: String) -> [String] {
+    public static func launchArguments(kind: PatrolKind, home: AgentHome, prompt: String) -> [String] {
         let path = home.url.standardizedFileURL.path
-        return ["run", "--bg", "--json", "--no-parent", "--name", terminalName, "--label", "wing.patrol=\(path)",
+        return ["run", "--bg", "--json", "--no-parent", "--name", kind.terminalName, "--label", "wing.patrol=\(path)",
                 "--cwd", path, "--"] + home.loadConfig().agentCommand + [prompt]
     }
 
     public static func acceptMessage(_ finding: PatrolFinding) -> String {
-        "[見回りの提案] 見回り（\(terminalName)）の提案に、リードが「\(acceptReply)」と答えた。実行して。\n\n\(finding.text)"
+        "[見回りの提案] \(finding.kind.title)（\(finding.kind.terminalName)）の提案に、リードが「\(acceptReply)」と答えた。実行して。\n\n\(finding.text)"
+    }
+
+    private static func summary(_ finding: PatrolFinding) -> String {
+        finding.text.split(separator: "\n").first.map(String.init) ?? finding.text
     }
 
     public static func journalLine(_ finding: PatrolFinding, answer: String, at date: Date) -> String {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
-        let summary = finding.text.split(separator: "\n").first.map(String.init) ?? finding.text
-        return "- \(f.string(from: date)) リードの返事: \(answer)（\(f.string(from: finding.at)) の提案「\(summary)」）"
+        return "- \(f.string(from: date)) リードの返事（\(finding.kind.title)）: \(answer)（\(f.string(from: finding.at)) の提案「\(summary(finding))」）"
+            + (answer == declineReply ? " → 却下。同じ提案を繰り返さない" : "")
+    }
+
+    private static let stamp: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return f
+    }()
+
+    public static func logLine(suggested finding: PatrolFinding) -> String {
+        "- \(stamp.string(from: finding.at)) 提案（\(finding.reasons.joined(separator: " / "))）: "
+            + finding.text.split(separator: "\n").joined(separator: " ")
+    }
+
+    public static func logLine(answered finding: PatrolFinding, answer: String, at date: Date) -> String {
+        "- \(stamp.string(from: date)) 返事「\(answer)」: \(stamp.string(from: finding.at)) の提案「\(summary(finding))」"
             + (answer == declineReply ? " → 却下。同じ提案を繰り返さない" : "")
     }
 }
@@ -64,14 +109,14 @@ public enum Patrol {
 extension Patrol {
     /// Runs one patrol in its own hc terminal and reads its answer from that terminal's
     /// own session record, so nothing of it reaches wing-agent's conversation.
-    public static func run(client: HCClient, home: AgentHome, prompt: String) async -> (outcome: PatrolOutcome?, problem: String?) {
+    public static func run(kind: PatrolKind, client: HCClient, home: AgentHome, prompt: String) async -> (outcome: PatrolOutcome?, problem: String?) {
         let path = home.url.standardizedFileURL.path
-        for leftover in (try? await client.listTerminals()) ?? [] where leftover.name == terminalName && leftover.cwd == path {
+        for leftover in (try? await client.listTerminals()) ?? [] where leftover.name == kind.terminalName && leftover.cwd == path {
             await client.remove(leftover.address)
         }
         let address: String
         do {
-            address = try await client.launch(Patrol.launchArguments(home: home, prompt: prompt))
+            address = try await client.launch(Patrol.launchArguments(kind: kind, home: home, prompt: prompt))
         } catch {
             return (nil, "見回りのエージェントを起動できません: \(error.localizedDescription)")
         }
@@ -81,7 +126,7 @@ extension Patrol {
         }
         var tail: TranscriptTail?
         var entries: [TranscriptEntry] = []
-        let deadline = Date().addingTimeInterval(15 * 60)
+        let deadline = Date().addingTimeInterval(kind.timeLimit)
         while Date() < deadline {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             if tail == nil, let hook = home.loadHookSession(terminal: address) {
@@ -95,7 +140,7 @@ extension Patrol {
                 return (nil, "見回りのエージェントが確認待ちで止まったので終了しました（\(detail.status?.msg ?? "")）")
             }
         }
-        return (nil, "見回りが 15 分で終わらなかったので終了しました")
+        return (nil, "見回りが \(Int(kind.timeLimit / 60)) 分で終わらなかったので終了しました")
     }
 }
 
@@ -143,6 +188,13 @@ public struct PatrolStore: Sendable {
 }
 
 extension AgentHome {
+    public func appendPatrolLog(_ line: String, kind: PatrolKind) throws {
+        let file = url.appendingPathComponent(kind.logPath)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let existing = (try? String(contentsOf: file, encoding: .utf8)) ?? "# \(kind.title)の提案とリードの返事（Wing が書く）\n"
+        try (existing + (existing.hasSuffix("\n") ? "" : "\n") + line + "\n").write(to: file, atomically: true, encoding: .utf8)
+    }
+
     public func appendJournal(_ line: String, at date: Date) throws {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")

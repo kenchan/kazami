@@ -53,13 +53,23 @@ banner above the conversation.
 
 ## Heartbeat (見回り)
 
-Each heartbeat runs in its own short-lived agent, not in wing-agent: Wing starts
-`wing-patrol` (an hc terminal in `~/wing`, using `agentCommand`) with the
-heartbeat prompt, reads that terminal's own session record when its turn ends,
-and then removes the terminal. The patrol follows `HEARTBEAT.md` and writes
-`journal/`. A suggestion is saved to `~/wing/.wing/patrol/<time>.json` and shown
-as a 見回り bubble; `HEARTBEAT_OK` shows nothing. Only 「やって」 sends the
-suggestion to wing-agent; 「今はいい」 is just written to the journal.
+Patrols run in their own short-lived agents, not in wing-agent, and come in two
+kinds:
+
+- 待ちの巡回 (`wing-patrol-actions`, follows `PATROL-ACTIONS.md`): every
+  `intervalMinutes` and on events from other agents; looks for things waiting on
+  you (replies, approvals, blocked or stalled agents).
+- 効率化の巡回 (`wing-patrol-improve`, follows `PATROL-IMPROVE.md`): at
+  `improveTimes`; looks through past Claude Code, Codex and Antigravity CLI
+  sessions for repeated manual work that a skill, an MCP server or a scheduled
+  run could take over.
+
+Wing starts the patrol in `~/wing` with `agentCommand`, reads that terminal's own
+session record when its turn ends, and then removes the terminal. A suggestion
+is saved to `~/wing/.wing/patrol/<time>-<kind>.json`, logged to
+`~/wing/patrol-log/<kind>.md`, and shown as a bubble labelled with its kind;
+`HEARTBEAT_OK` shows nothing. Only 「やって」 sends the suggestion to wing-agent;
+「今はいい」 is only logged, so that kind does not suggest it again.
 
 ## Settings (`~/wing/wing.json`)
 
@@ -70,7 +80,7 @@ suggestion to wing-agent; 「今はいい」 is just written to the journal.
 | `terminalName` | `"wing-agent"` | hc terminal name |
 | `agentCommand` | `["claude"]` | Command started in the terminal, e.g. `["claude", "--model", "opus"]`. Wing appends `--resume <id>` when resuming, or `--session-id <new id>` otherwise. |
 | `design` / `avatar` | `"orb"` / – | Character design, or an image path that replaces it |
-| `heartbeat` | every 45 min, quiet 22:00–08:00 | `enabled`, `intervalMinutes`, `userQuietMinutes`, `quietHours`, `events`, `eventCooldownMinutes`, `longTaskMinutes` |
+| `heartbeat` | every 45 min, quiet 22:00–08:00 | `enabled`, `intervalMinutes`, `userQuietMinutes`, `quietHours`, `events`, `eventCooldownMinutes`, `longTaskMinutes` (待ちの巡回), `improveTimes` (効率化の巡回, default `["11:00", "17:00"]`, `[]` turns it off) |
 | `voice` | ⌃⌥W, 90 s silence | `enabled`, `shortcut`, `silenceSeconds`, `locale`, `pause` |
 | `voice.pause` | 1.0 / 4.0 / 2.0 s | When to send an utterance, judged from how the Japanese transcript ends: `closedSeconds` (a finished sentence or request), `openSeconds` (a connective such as けど・から, a comma or a filler), `unclearSeconds`; the word lists `closedEndings`, `openEndings`, `ambiguousEndings` (て・で, closed only when followed by 。), `fillers`, and the punctuation lists `closedPunctuation`, `openPunctuation`, `periods` |
 

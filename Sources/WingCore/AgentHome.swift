@@ -41,8 +41,10 @@ public struct AgentConfig: Codable, Equatable, Sendable {
 public struct AgentState: Codable, Equatable, Sendable {
     public var sessionID: String?
     public var lastHeartbeat: Date?
+    public var lastImprove: Date?
 
-    public init(sessionID: String? = nil, lastHeartbeat: Date? = nil) {
+    public init(sessionID: String? = nil, lastHeartbeat: Date? = nil, lastImprove: Date? = nil) {
+        self.lastImprove = lastImprove
         self.sessionID = sessionID
         self.lastHeartbeat = lastHeartbeat
     }
@@ -77,7 +79,8 @@ public struct AgentHome: Sendable {
             ("CLAUDE.md", Templates.claudeMD),
             ("soul.md", Templates.soul(name: config.name)),
             ("memory/MEMORY.md", Templates.memoryIndex),
-            ("HEARTBEAT.md", Templates.heartbeat),
+            ("PATROL-ACTIONS.md", Templates.patrolActions),
+            ("PATROL-IMPROVE.md", Templates.patrolImprove),
         ]
         for (path, content) in files {
             let file = url.appendingPathComponent(path)
@@ -89,7 +92,7 @@ public struct AgentHome: Sendable {
         let claudeMD = url.appendingPathComponent("CLAUDE.md")
         var current = (try? String(contentsOf: claudeMD, encoding: .utf8)) ?? ""
         var changed = false
-        if current.contains(Templates.legacyHeartbeatMarker), let start = current.range(of: Templates.heartbeatRulesHeading) {
+        if Templates.legacyHeartbeatMarkers.contains(where: current.contains), let start = current.range(of: Templates.heartbeatRulesHeading) {
             let rest = current[start.upperBound...]
             let end = rest.range(of: "\n## ")?.lowerBound ?? current.endIndex
             current.replaceSubrange(start.lowerBound..<end, with: Templates.heartbeatRules + "\n")
@@ -255,23 +258,25 @@ enum Templates {
 
     static let heartbeatRulesHeading = "## 見回り（heartbeat）"
 
-    static let legacyHeartbeatMarker = "wing アプリが送る定期の見回りの合図"
+    static let legacyHeartbeatMarkers = ["wing アプリが送る定期の見回りの合図", "HEARTBEAT.md の手順で見回る。会話は見回り1回で捨てられる"]
 
     static let heartbeatRules = """
     ## 見回り（heartbeat）
-    見回りは、wing アプリが心拍ごとにこのホームで起動する見回り専用のエージェント（hc の端末 wing-patrol）が行う。窓口のエージェント（wing-agent）の会話には入らない。
+    見回りは、wing アプリがこのホームで起動する見回り専用のエージェントが行う。窓口のエージェント（wing-agent）の会話には入らない。種類は2つ:
+    - 待ちの巡回（端末 wing-patrol-actions、手順は PATROL-ACTIONS.md）: 定期的に（既定 15 分ごと）と、他のエージェントの動きをきっかけに。リードの返事待ち・承認待ち・blocked・止まっているものを拾う
+    - 効率化の巡回（端末 wing-patrol-improve、手順は PATROL-IMPROVE.md）: 1日に1〜2回。繰り返している手作業、スキル化・MCP の活用・定期実行化できるものを探す
 
     ### 見回り役（「[wing heartbeat]」で始まる依頼を受けたとき）
-    - HEARTBEAT.md の手順で見回る。会話は見回り1回で捨てられる。残すべきことは journal/ と memory/ に書く
-    - 最後の発言だけがアプリに届き、リードには「見回り」の吹き出しで見える。伝えることが無ければ、最後の発言を `HEARTBEAT_OK` の1語だけにする（アプリは何も出さない）
+    - 依頼に書かれた種類の手順ファイルで見回る。会話は見回り1回で捨てられる。残すべきことは journal/ と memory/ に書く
+    - 最後の発言だけがアプリに届き、リードには種類つきの「見回り」の吹き出しで見える。伝えることが無ければ、最後の発言を `HEARTBEAT_OK` の1語だけにする（アプリは何も出さない）
     - 提案は1回の見回りで最大1つ。3行以内で「気づいたこと → 提案」を書き、「やって」と言われたら何をするかも書く。実行するのは窓口のエージェント
-    - 自分で実行してよいのは読むだけの操作（ファイルを読む、ls、`hc ls`、`hc read`、`git log` や `git status` など）。書き込みはこのホームの journal/ と memory/ だけ。`hc send`・外部サービスへの送信・設定の変更はしない
-    - 毎回 journal/<YYYY-MM-DD>.md に追記する: 時刻ときっかけ、見たもの、気づいたこと、提案（無ければ「なし」）
-    - journal で「却下」になっている提案は繰り返さない（リードの判断待ちで半日以上止まっているもののリマインドは別）。大きなファイルは末尾だけ読む
+    - 自分で実行してよいのは読むだけの操作（ファイルを読む、ls、`hc ls`、`hc read`、`git log` や `git status` など）。書き込みはこのホームの journal/ と memory/ だけ。patrol-log/ は Wing が書くので書かない。`hc send`・外部サービスへの送信・設定の変更はしない
+    - 毎回 journal/<YYYY-MM-DD>.md に「## HH:MM <種類>」の見出しで追記する: きっかけ、見たもの、気づいたこと、提案（無ければ「なし」）
+    - 自分の種類の patrol-log/<actions|improve>.md で、前に出した提案と却下された提案を確かめ、同じ提案を繰り返さない（待ちの巡回で、リードの判断待ちが半日以上止まっているもののリマインドは別）
 
     ### 窓口のエージェント（wing-agent）
     - リードが見回りの提案に「やって」と答えると、「[見回りの提案]」で始まる依頼でその提案が届く。リードの依頼として実行する
-    - 「今はいい」は、アプリが journal に「却下」と記録するだけで、あなたには届かない
+    - 「今はいい」は、アプリが patrol-log/ と journal に記録するだけで、あなたには届かない
     """
 
     static func soul(name: String) -> String {
@@ -312,32 +317,60 @@ enum Templates {
         """
     }
 
-    static let heartbeat = """
-    # 見回りの手順（HEARTBEAT.md）
+    static let patrolActions = """
+    # 待ちの巡回の手順（PATROL-ACTIONS.md）
 
-    wing アプリが心拍ごとに送る「[wing heartbeat]」で、この手順を上から順に行う。読むだけで済ませ、1回あたり数分で終える。
+    wing アプリが定期的に（既定 15 分ごと）、また他のエージェントの動きをきっかけに起動する「待ちの巡回」の手順。リードの返事待ち・承認待ち・blocked・止まっているものを拾う。読むだけで済ませ、数分で終える。
 
     ## 見るもの
-    1. **リードが最近何をしていたか**: `ls -t ~/.claude/projects/*/*.jsonl | head -5` で最近更新された Claude Code の会話を探し、それぞれ `tail -c 20000` で末尾だけ読む。何を進めていて、どこで止まっているかを拾う
-    2. **他のエージェント**: `hc ls --table` で、blocked のまま・長く done のまま放置されているものを探す。必要なら `hc read --lines 40 <t>` で画面を見る（送信はしない）
-    3. **自分の記録**: memory/MEMORY.md と、journal/ の直近2日分。前に出した提案と、却下された提案を確かめる
-    4. **スキル一覧**: `~/.claude/skills/*/SKILL.md` と `~/.claude/plugins/cache/*/*/*/skills/*/SKILL.md` の先頭（name と description）。リード専用のワークフローのカタログとして使う
-    5. **MCP 一覧**: このセッションで使える MCP サーバーとツールの名前・説明（ツール一覧と `claude mcp list`）。「リードが何をできる環境にいるか」のカタログとして使う（例: 会計・勤怠・Notion・Slack などがあるなら、それで片づく作業）。MCP を呼んで中身を読むことはしない
-    6. **日付**: 月初・週初・週末・月末など、決まった時期にやる作業が無いか
+    1. **他のエージェント**: `hc ls --table` で、blocked のまま・質問で止まったまま・長く done や idle のまま放置されているものを探す。必要なら `hc read --lines 40 <t>` で画面を見る（送信はしない）
+    2. **最近のセッション**: `ls -t ~/.claude/projects/*/*.jsonl | head -5` で最近更新された Claude Code の会話を探し、それぞれ `tail -c 20000` で末尾だけ読む。リードへの質問・承認や確認の依頼・下書きの確認待ちで終わっているもの、途中で止まっている作業を拾う
+    3. **自分の記録**: patrol-log/actions.md（これまでの提案とリードの返事。Wing が書く）と、journal/ の直近2日分
+    4. **日付**: 月初・週初・週末・月末など、決まった時期にやる作業の期限が近づいていないか
 
     ## 提案の選び方
-    - 上で見たことから、今やるとよさそうなことを **1つだけ** 選ぶ。途中で止まっている作業の再開、スキルや MCP を使えば片づく作業、時期的にやる作業など。会話の中でリードが手でやっていた作業に、使える MCP やスキルがあれば、それを使うことを提案する
-    - 何度も手でやっている作業を見つけたら、スキル化か定期実行化を提案する
-    - journal で却下済みの提案、前回と同じ提案は出さない。ただし、リードの判断待ちで止まっているもの（blocked・質問待ち・レビュー待ち・下書きの確認待ちなど）は、前回から変わっていなくても、半日以上経っていればリマインドとして出してよい
+    - 上で見たことから、リードの返事・承認・判断が要るもの、止まって進まないものを **1つだけ** 選ぶ。急ぐもの、待たせている相手がいるものを優先する
+    - patrol-log/actions.md で却下された提案、前回と同じ提案は出さない。ただし、リードの判断待ちで止まっているもの（blocked・質問待ち・レビュー待ち・下書きの確認待ちなど）は、前回から変わっていなくても、半日以上経っていればリマインドとして出してよい
+    - 効率化の提案（スキル化・MCP の活用・定期実行化）はここでは出さない。それは効率化の巡回が受け持つ
     - リードの邪魔になるだけのものは出さない
 
     ## journal の書き方
-    - 見るもの 1〜6 を毎回すべて実際に実行し、journal/<YYYY-MM-DD>.md に項目ごとに見た結果を1行ずつ書く。そのあとで提案を決める
+    - 見るもの 1〜4 を毎回すべて実際に実行し、journal/<YYYY-MM-DD>.md に「## HH:MM 待ちの巡回（きっかけ）」の見出しで、項目ごとに見た結果を1行ずつ書く。そのあとで提案を決める
     - journal を書かずに `HEARTBEAT_OK` を返さない
 
     ## 返し方
     - 提案が無い: `HEARTBEAT_OK` だけ
     - 提案がある: 「気づいたこと」1行 →「提案」1〜2行。実行に書き込みや送信が要るなら、「やって」と言われたら何をするかを書く
+    """
+
+    static let patrolImprove = """
+    # 効率化の巡回の手順（PATROL-IMPROVE.md）
+
+    wing アプリが1日に1〜2回起動する「効率化の巡回」の手順。リードの仕事そのものを効率化できるもの（繰り返している手作業、スキル化・MCP の活用・定期実行化できるもの）を探す。読むだけで済ませる。セッションの記録は大きいので、リードの発言だけを抜き出して読む。
+
+    ## 見るもの
+    1. **Claude Code の過去のセッション**: `ls -t ~/.claude/projects/*/*.jsonl | head -20` の直近数日分。リードの発言だけを抜く: `jq -r 'select(.type=="user" and (.message.content|type)=="string") | .message.content' <file> | grep -v '^<' | head -50`
+    2. **Codex の過去のセッション**: `~/.codex/history.jsonl`（リードの入力。1行に `session_id`・`ts`（秒）・`text`）。必要なら `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`（`type` が `response_item` で `payload.type` が `message` の行。`payload.role` が user / assistant）
+    3. **Antigravity CLI（agy）の過去のセッション**: `~/.gemini/antigravity-cli/history.jsonl`（リードの入力。1行に `display`・`timestamp`（ミリ秒）・`workspace`・`conversationId`）と、`sqlite3 ~/.gemini/antigravity-cli/conversation_summaries.db 'select title, preview, workspace_uris, last_modified_time from conversation_summaries order by last_modified_time desc limit 20'`。conversations/*.db の steps は protobuf なので読まない
+    4. **スキル一覧**: `~/.claude/skills/*/SKILL.md` と `~/.claude/plugins/cache/*/*/*/skills/*/SKILL.md` の先頭（name と description）。リード専用のワークフローのカタログとして使う
+    5. **MCP 一覧**: このセッションで使える MCP サーバーとツールの名前・説明（ツール一覧と `claude mcp list`）。「リードが何をできる環境にいるか」のカタログとして使う（例: 会計・勤怠・Notion・Slack などがあるなら、それで片づく作業）。MCP を呼んで中身を読むことはしない
+    6. **自分の記録**: patrol-log/improve.md（これまでの提案とリードの返事。Wing が書く）の全部と、memory/MEMORY.md
+
+    ## 提案の選び方
+    - 何度も手でやっている作業を見つけたら、スキル化か定期実行化を提案する
+    - 会話の中でリードが手でやっていた作業に、使える MCP やスキルがあれば、それを使うことを提案する
+    - 提案は **1つだけ**。どのツールの、どのセッションで、何回見たかを添えて具体的に書く
+    - patrol-log/improve.md で却下された提案、前に出した提案は、期間に関係なく出さない
+    - 待ち・承認待ちのリマインドはここでは出さない。それは待ちの巡回が受け持つ
+    - 確信が持てないもの、リードの邪魔になるだけのものは出さない。迷ったら `HEARTBEAT_OK`
+
+    ## journal の書き方
+    - 見るもの 1〜6 を毎回すべて実際に実行し、journal/<YYYY-MM-DD>.md に「## HH:MM 効率化の巡回」の見出しで、項目ごとに見た結果を1行ずつ書く。そのあとで提案を決める
+    - journal を書かずに `HEARTBEAT_OK` を返さない
+
+    ## 返し方
+    - 提案が無い: `HEARTBEAT_OK` だけ
+    - 提案がある: 「気づいたこと」1行 →「提案」1〜2行。「やって」と言われたら窓口のエージェントが何をするか（スキルの下書きを作る、定期実行を設定する案を出すなど）を書く
     """
 
     static let memoryIndex = """

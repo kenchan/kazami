@@ -8,9 +8,12 @@ public struct HeartbeatSettings: Codable, Equatable, Sendable {
     public var events: Bool
     public var eventCooldownMinutes: Double
     public var longTaskMinutes: Double
+    /// Times of day ("HH:mm") for the efficiency patrol; empty turns it off.
+    public var improveTimes: [String]
 
     public init(enabled: Bool = true, intervalMinutes: Double = 45, userQuietMinutes: Double = 10, quietHours: String? = "22:00-08:00",
-                events: Bool = true, eventCooldownMinutes: Double = 30, longTaskMinutes: Double = 3) {
+                events: Bool = true, eventCooldownMinutes: Double = 30, longTaskMinutes: Double = 3, improveTimes: [String] = ["11:00", "17:00"]) {
+        self.improveTimes = improveTimes
         self.enabled = enabled
         self.intervalMinutes = intervalMinutes
         self.userQuietMinutes = userQuietMinutes
@@ -30,6 +33,20 @@ public struct HeartbeatSettings: Codable, Equatable, Sendable {
         events = try c.decodeIfPresent(Bool.self, forKey: .events) ?? d.events
         eventCooldownMinutes = try c.decodeIfPresent(Double.self, forKey: .eventCooldownMinutes) ?? d.eventCooldownMinutes
         longTaskMinutes = try c.decodeIfPresent(Double.self, forKey: .longTaskMinutes) ?? d.longTaskMinutes
+        improveTimes = try c.decodeIfPresent([String].self, forKey: .improveTimes) ?? d.improveTimes
+    }
+
+    /// The most recent scheduled efficiency patrol at or before `date`, looking back one day.
+    public func lastImproveSlot(before date: Date, calendar: Calendar = .current) -> Date? {
+        let start = calendar.startOfDay(for: date)
+        return [-1, 0].flatMap { day -> [Date] in
+            guard let base = calendar.date(byAdding: .day, value: day, to: start) else { return [] }
+            return improveTimes.compactMap { t in
+                let p = t.split(separator: ":").compactMap { Int($0) }
+                guard p.count == 2 else { return nil }
+                return calendar.date(bySettingHour: p[0], minute: p[1], second: 0, of: base)
+            }
+        }.filter { $0 <= date }.max()
     }
 
     public func isQuiet(at date: Date, calendar: Calendar = .current) -> Bool {
@@ -67,19 +84,27 @@ public enum HeartbeatPolicy {
         }
         return .wait("次の心拍まで \(Int((settings.intervalMinutes * 60 - sinceBeat) / 60)) 分")
     }
+
+    public static func improveDue(now: Date, settings: HeartbeatSettings, lastImprove: Date, lastUserActivity: Date?,
+                                  patrolRunning: Bool, calendar: Calendar = .current) -> Bool {
+        guard settings.enabled, !patrolRunning, !settings.isQuiet(at: now, calendar: calendar) else { return false }
+        if let lastUserActivity, now.timeIntervalSince(lastUserActivity) < settings.userQuietMinutes * 60 { return false }
+        guard let slot = settings.lastImproveSlot(before: now, calendar: calendar) else { return false }
+        return lastImprove < slot
+    }
 }
 
 public enum HeartbeatPrompt {
     public static let marker = "[wing heartbeat]"
     public static let okToken = "HEARTBEAT_OK"
 
-    public static func make(now: Date, reasons: [String]) -> String {
+    public static func make(kind: PatrolKind = .actions, now: Date, reasons: [String]) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "ja_JP")
         f.dateFormat = "yyyy-MM-dd(E) HH:mm"
         let day = DateFormatter()
         day.dateFormat = "yyyy-MM-dd"
-        return "\(marker) \(f.string(from: now)) きっかけ: \(reasons.joined(separator: " / "))。あなたはこの1回の見回りのために起動された見回り役で、最後の発言だけが Wing に届く。HEARTBEAT.md を読み、「見るもの」の各項目を省かずに実際に実行して、journal/\(day.string(from: now)).md に項目ごとに見た結果を1行ずつ追記してから提案を決めて（journal を書かずに終えない）。リードの判断待ちで半日以上止まっているものは、前回と同じでもリマインドとして提案してよい。提案は最大1つ。無ければ最後の発言は \(okToken) だけにする。"
+        return "\(marker) \(kind.title) \(f.string(from: now)) きっかけ: \(reasons.joined(separator: " / "))。あなたはこの1回の\(kind.title)のために起動された見回り役で、最後の発言だけが Wing に届く。\(kind.procedureFile) と \(kind.logPath) を読み、「見るもの」の各項目を省かずに実際に実行して、journal/\(day.string(from: now)).md に「## HH:MM \(kind.title)」の見出しで項目ごとに見た結果を1行ずつ追記してから提案を決めて（journal を書かずに終えない）。\(kind == .actions ? "リードの判断待ちで半日以上止まっているものは、前回と同じでもリマインドとして提案してよい。" : "")提案は最大1つ。無ければ最後の発言は \(okToken) だけにする。"
     }
 
     public static let manualReason = "手動"
@@ -132,7 +157,7 @@ public enum WatchDecoder {
         let labels = t["labels"] as? [String: Any]
         let label = (t["name"] as? String) ?? (labels?["where"] as? String) ?? address
         let state = (t["status"] as? [String: Any])?["state"] as? String
-        let wing = labels?.keys.contains { $0.hasPrefix("wing.") } == true || t["name"] as? String == Patrol.terminalName
+        let wing = labels?.keys.contains { $0.hasPrefix("wing.") } == true || (t["name"] as? String)?.hasPrefix(Patrol.terminalPrefix) == true
         return .known(address: address, label: label, state: state, parent: t["parent"] as? String, wing: wing)
     }
 }

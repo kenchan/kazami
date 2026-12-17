@@ -51,37 +51,45 @@ final class AgentSession: ObservableObject {
         lastVoiceActivity = Date()
     }
 
-    @Published var patrolling = false
+    @Published private(set) var patrolling: Set<PatrolKind> = []
     private var patrolFindings: [String: PatrolFinding] = [:]
     private var patrolStore: PatrolStore { PatrolStore(home: home) }
-    var requestPatrol: (([String]) -> Void)?
+    var requestPatrol: ((PatrolKind, [String]) -> Void)?
 
-    func patrolStarted(reasons: [String], at now: Date) {
+    func patrolStarted(_ kind: PatrolKind, reasons: [String], at now: Date) {
         var state = home.loadState()
-        state.lastHeartbeat = now
+        switch kind {
+        case .actions: state.lastHeartbeat = now
+        case .improve: state.lastImprove = now
+        }
         try? home.saveState(state)
-        patrolling = true
-        heartbeatNote = "最後の見回り \(Self.timeFormatter.string(from: now))（\(reasons.joined(separator: " / "))）"
+        patrolling.insert(kind)
+        heartbeatNote = "最後の見回り \(Self.timeFormatter.string(from: now)) \(kind.title)（\(reasons.joined(separator: " / "))）"
     }
 
-    func patrolFinished(_ outcome: PatrolOutcome?, reasons: [String], startedAt: Date, problem: String? = nil) {
-        patrolling = false
+    func patrolFinished(_ kind: PatrolKind, _ outcome: PatrolOutcome?, reasons: [String], startedAt: Date, problem: String? = nil) {
+        patrolling.remove(kind)
         if let problem {
-            addLocalNote("見回り: \(problem)")
+            addLocalNote("\(kind.title): \(problem)")
             return
         }
         switch outcome {
         case .finding(let text):
-            let finding = PatrolFinding(id: PatrolStore.id(for: startedAt), at: Date(), reasons: reasons, text: text)
+            let finding = PatrolFinding(id: "\(PatrolStore.id(for: startedAt))-\(kind.rawValue)", kind: kind, at: Date(), reasons: reasons, text: text)
             try? patrolStore.save(finding)
+            try? home.appendPatrolLog(Patrol.logLine(suggested: finding), kind: kind)
             show(finding)
             attention = true
             onFinding?(finding.message)
         case .ok:
-            if reasons.contains(HeartbeatPrompt.manualReason) { addLocalNote("見回り完了・特になし") }
+            if reasons.contains(HeartbeatPrompt.manualReason) { addLocalNote("\(kind.title)完了・特になし") }
         case nil:
-            addLocalNote("見回り: 結果を読めませんでした")
+            addLocalNote("\(kind.title): 結果を読めませんでした")
         }
+    }
+
+    func patrolKind(of message: ChatMessage) -> PatrolKind? {
+        patrolFindings[message.id]?.kind
     }
 
     private func show(_ finding: PatrolFinding) {
@@ -110,6 +118,7 @@ final class AgentSession: ObservableObject {
         patrolFindings[message.id] = finding
         try? patrolStore.save(finding)
         try? home.appendJournal(Patrol.journalLine(finding, answer: reply, at: Date()), at: Date())
+        try? home.appendPatrolLog(Patrol.logLine(answered: finding, answer: reply, at: Date()), kind: finding.kind)
         if accept { send(Patrol.acceptMessage(finding)) }
     }
 

@@ -91,7 +91,7 @@ struct ChatView: View {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(session.conversation.messages) { m in
                         if session.conversation.findings.contains(m.id) {
-                            FindingBubble(message: m, answer: session.answer(for: m)) { accept in
+                            FindingBubble(message: m, kind: session.patrolKind(of: m), answer: session.answer(for: m)) { accept in
                                 session.respond(to: m, accept: accept)
                             }
                         } else {
@@ -309,12 +309,14 @@ struct SettingsSheet: View {
                 VoiceSettingsRow(voice: voice, settings: session.config.voice)
             }
             HStack {
-                Button(session.patrolling ? "見回り中…" : "今すぐ見回る") {
-                    session.requestPatrol?([HeartbeatPrompt.manualReason])
-                    dismiss()
+                ForEach(PatrolKind.allCases, id: \.self) { kind in
+                    Button(session.patrolling.contains(kind) ? "\(kind.title)中…" : "今すぐ\(kind.title)") {
+                        session.requestPatrol?(kind, [HeartbeatPrompt.manualReason])
+                        dismiss()
+                    }
+                    .disabled(session.patrolling.contains(kind))
                 }
-                .disabled(session.patrolling)
-                Text(session.heartbeatNote ?? "見回り: \(Int(session.config.heartbeat.intervalMinutes)) 分ごと（wing.json の heartbeat で変更）")
+                Text(session.heartbeatNote ?? "待ち: \(Int(session.config.heartbeat.intervalMinutes)) 分ごと・効率化: \(session.config.heartbeat.improveTimes.joined(separator: " / "))（wing.json の heartbeat で変更）")
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack {
@@ -370,13 +372,15 @@ struct VoiceSettingsRow: View {
 
 struct FindingBubble: View {
     let message: ChatMessage
+    var kind: PatrolKind? = nil
     let answer: String?
     let onAnswer: (Bool) -> Void
 
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
-                Label("見回り", systemImage: "binoculars").font(.caption2).foregroundStyle(.secondary)
+                Label(kind.map { "見回り・\($0.title)" } ?? "見回り", systemImage: kind == .improve ? "wand.and.stars" : "binoculars")
+                    .font(.caption2).foregroundStyle(.secondary)
                 Text(Bubble.render(message.text)).textSelection(.enabled)
                 if let answer {
                     Text("→ \(answer)").font(.caption).foregroundStyle(.secondary)
