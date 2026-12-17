@@ -21,6 +21,18 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
     }
 }
 
+extension ChatMessage {
+    /// The first line to show while the message is folded, or nil when it is short enough
+    /// to show whole.
+    public func foldedPreview(maxCharacters: Int = 80) -> String? {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard let first = lines.first else { return nil }
+        if lines.count == 1, first.count <= maxCharacters { return nil }
+        return first.count <= maxCharacters ? first : String(first.prefix(maxCharacters)) + "…"
+    }
+}
+
 public enum TranscriptEntry: Equatable, Sendable {
     case message(ChatMessage)
     case queued(String)

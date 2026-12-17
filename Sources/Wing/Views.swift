@@ -160,6 +160,7 @@ struct Bubble: View {
     let agentName: String
     let userName: String?
     @Environment(\.openURL) private var openURL
+    @State private var expanded = false
 
     var body: some View {
         switch message.speaker {
@@ -195,8 +196,27 @@ struct Bubble: View {
                     Text(label).font(.caption2).foregroundStyle(foreground.opacity(0.7))
                 }
             }
-            MessageText(text: message.text)
-                .foregroundStyle(foreground)
+            if case .peer = message.speaker, !expanded, let preview = message.foldedPreview() {
+                // Why not fold the agent's replies too: they are the conversation; a child's
+                // report is relayed by the agent anyway and is read only when needed.
+                Button { expanded = true } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(preview).lineLimit(1).foregroundStyle(foreground)
+                        Text("全文 \(Image(systemName: "chevron.down"))").font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("押すと全文を開きます")
+            } else {
+                MessageText(text: message.text)
+                    .foregroundStyle(foreground)
+                if case .peer = message.speaker, message.foldedPreview() != nil {
+                    Button { expanded = false } label: {
+                        Text("畳む \(Image(systemName: "chevron.up"))").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

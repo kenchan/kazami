@@ -178,3 +178,19 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         #expect(c.messages.last?.speaker == .peer("t16n child"))
     }
 }
+
+@Suite struct FoldedPreviewTests {
+    func preview(_ text: String) -> String? {
+        ChatMessage(id: "m", speaker: .peer("t1 x"), text: text).foldedPreview(maxCharacters: 10)
+    }
+
+    @Test func shortReportIsShownWhole() {
+        #expect(preview("終わった") == nil)
+    }
+
+    @Test func longReportShowsItsFirstLine() {
+        #expect(preview("\n【完了】直した\n\n詳細はこう") == "【完了】直した")
+        #expect(preview("結論: 通った\n- ci pass") == "結論: 通った")
+        #expect(preview("一行だけど長すぎる報告です") == "一行だけど長すぎる報…")
+    }
+}
