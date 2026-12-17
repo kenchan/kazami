@@ -62,3 +62,24 @@ import Testing
         #expect(Linkify.focusTerminal(of: URL(string: "https://example.com/?terminal=t1")!) == nil)
     }
 }
+
+@Suite struct LinkKindTests {
+    func kind(_ s: String, dirs: Set<String> = []) -> LinkKind? {
+        LinkKind.of(URL(string: s)!, isDirectory: dirs.contains)
+    }
+
+    @Test func linksAreSortedByWhereTheyLead() {
+        #expect(kind("wing://focus?terminal=t180") == .terminal)
+        #expect(kind("file:///Users/k/wing/shared/a.md") == .file)
+        #expect(kind("file:///Users/k/wing/shared", dirs: ["/Users/k/wing/shared"]) == .folder)
+        #expect(kind("https://example.slack.com/archives/C0000000000/p1700000000000000") == .slack)
+        #expect(kind("https://github.com/kenchan/wing/pull/3") == .code)
+        #expect(kind("https://git.example.com/team/repo/issues/1") == .code)
+        #expect(kind("https://docs.google.com/document/d/x/edit") == .googleDocument)
+        #expect(kind("https://docs.google.com/spreadsheets/d/x/edit") == .googleSheet)
+        #expect(kind("https://docs.google.com/presentation/d/x/edit") == .googleSlides)
+        #expect(kind("https://drive.google.com/file/d/x") == .googleDrive)
+        #expect(kind("https://script.google.com/a/macros/example.com/s/x/exec") == .web)
+        #expect(kind("mailto:a@example.com") == nil)
+    }
+}

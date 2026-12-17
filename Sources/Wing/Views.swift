@@ -188,7 +188,8 @@ struct Bubble: View {
         VStack(alignment: .leading, spacing: 2) {
             if let label {
                 if let link {
-                    Text(label).font(.caption2).foregroundStyle(Color.accentColor).onTapGesture { openURL(link) }
+                    Text("\(label)  \(Image(systemName: LinkKind.terminal.symbol)) Herdr で開く").font(.caption2).foregroundStyle(Color.orange)
+                        .onTapGesture { openURL(link) }
                         .help("Herdr でこの端末を前に出す")
                 } else {
                     Text(label).font(.caption2).foregroundStyle(foreground.opacity(0.7))
@@ -234,7 +235,7 @@ struct MessageText: View {
         // textSelectionsInteractingAtPoint). Such text stays a plain Text, whose links open
         // without NSTextView, and the context menu copies it instead.
         if rendered.runs.contains(where: { $0.link != nil }) {
-            Text(rendered)
+            Self.marked(rendered)
                 .contextMenu {
                     Button("テキストをコピー") {
                         NSPasteboard.general.clearContents()
@@ -245,6 +246,43 @@ struct MessageText: View {
             Text(rendered).textSelection(.enabled)
         }
     }
+
+    /// The text with an icon before each link that says where it leads.
+    static func marked(_ attributed: AttributedString) -> Text {
+        var result = Text("")
+        var previous: URL?
+        for run in attributed.runs {
+            var piece = AttributedString(attributed[run.range])
+            if let link = run.link, let kind = LinkKind.of(link) {
+                if link != previous {
+                    result = result + Text(Image(systemName: kind.symbol)).foregroundColor(kind.color)
+                }
+                if kind == .terminal { piece.font = .system(.body, design: .monospaced) }
+            }
+            previous = run.link
+            result = result + Text(piece)
+        }
+        return result
+    }
+}
+
+extension LinkKind {
+    var symbol: String {
+        switch self {
+        case .terminal: "rectangle.on.rectangle"
+        case .file: "doc"
+        case .folder: "folder"
+        case .slack: "number"
+        case .code: "chevron.left.forwardslash.chevron.right"
+        case .googleDocument: "doc.text"
+        case .googleSheet: "tablecells"
+        case .googleSlides: "play.rectangle"
+        case .googleDrive: "externaldrive"
+        case .web: "globe"
+        }
+    }
+
+    var color: Color { self == .terminal ? .orange : .accentColor }
 }
 
 struct PendingBubble: View {

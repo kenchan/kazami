@@ -95,3 +95,27 @@ public enum Linkify {
         }
     }
 }
+
+/// What a link in the chat leads to, so Wing can mark it with an icon.
+public enum LinkKind: Equatable, Sendable {
+    case terminal, file, folder, slack, code, googleDocument, googleSheet, googleSlides, googleDrive, web
+
+    public static func of(_ url: URL, isDirectory: (String) -> Bool = { path in
+        var dir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &dir) && dir.boolValue
+    }) -> LinkKind? {
+        if Linkify.focusTerminal(of: url) != nil { return .terminal }
+        if url.isFileURL { return isDirectory(url.path) ? .folder : .file }
+        guard url.scheme == "http" || url.scheme == "https", let host = url.host?.lowercased() else { return nil }
+        let path = url.path
+        if host == "slack.com" || host.hasSuffix(".slack.com") { return .slack }
+        if host == "github.com" || host.hasSuffix(".github.com") || host.hasPrefix("git.") || host.hasPrefix("github.") { return .code }
+        if host == "docs.google.com" {
+            if path.hasPrefix("/spreadsheets") { return .googleSheet }
+            if path.hasPrefix("/presentation") { return .googleSlides }
+            return .googleDocument
+        }
+        if host == "drive.google.com" { return .googleDrive }
+        return .web
+    }
+}
