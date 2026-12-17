@@ -47,7 +47,8 @@ public enum TranscriptDecoder {
             let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
             // Why not show a queued report as pending: pending reads as the lead's own
             // unsent message; the report shows as the child's once the agent takes it.
-            if HCTag.unwrapFrom(HCTag.unwrapPasted(trimmed)) != nil || ReloadPrompt.isPrompt(trimmed) { return [] }
+            let unwrapped = HCTag.unwrapPasted(trimmed)
+            if HCTag.unwrapFrom(unwrapped) != nil || ReloadPrompt.isPrompt(unwrapped) { return [] }
             return [.queued(HCTag.splitNotes(trimmed).0)]
         case "user":
             guard let message = obj["message"] as? [String: Any] else { return [] }
@@ -98,12 +99,16 @@ public enum TranscriptDecoder {
             return [ChatMessage(id: id, speaker: .note, text: command, timestamp: timestamp)]
         }
         if hiddenPrefixes.contains(where: trimmed.hasPrefix) { return [] }
+        let unwrapped = HCTag.unwrapPasted(trimmed)
+        if ReloadPrompt.isPrompt(unwrapped) {
+            return [ChatMessage(id: id, speaker: .user, text: unwrapped, timestamp: timestamp)]
+        }
 
         if trimmed.hasPrefix("[Request interrupted") {
             return [ChatMessage(id: id, speaker: .note, text: trimmed, timestamp: timestamp)]
         }
 
-        if let (from, body) = HCTag.unwrapFrom(HCTag.unwrapPasted(trimmed)) {
+        if let (from, body) = HCTag.unwrapFrom(unwrapped) {
             return [ChatMessage(id: id, speaker: .peer(from), text: body, timestamp: timestamp)]
         }
 

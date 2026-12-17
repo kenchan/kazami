@@ -52,6 +52,18 @@ import Testing
         #expect(!text.contains("## 今日の journal"))
     }
 
+    @Test func resumeWrappedAsPastedContentIsStillANote() {
+        let resume = ReloadPrompt.resume(handoff: "- 子 x\n- 返事待ち y", timeline: ["- 13:57 z"])
+        let wrapped = "\n\n<pasted_content id=\"ab12\">\n\(resume)\n</pasted_content id=\"ab12\">\n"
+        let user = try! JSONSerialization.data(withJSONObject: ["type": "user", "uuid": "u", "message": ["role": "user", "content": wrapped]])
+        let queued = try! JSONSerialization.data(withJSONObject: ["type": "queue-operation", "operation": "enqueue", "content": wrapped])
+        var c = Conversation()
+        c.apply(TranscriptDecoder.decode(line: queued) + TranscriptDecoder.decode(line: user))
+        #expect(c.pending.isEmpty)
+        #expect(c.lastUserMessageAt == nil)
+        #expect(c.messages.map(\.text) == ["読み直して、引き継ぎを渡しました"])
+    }
+
     @Test func chatShowsANoteInsteadOfThePrompts() {
         var c = Conversation()
         c.apply([
@@ -96,5 +108,12 @@ import Testing
         _ = flow.step(now: t0 + 10, handoffModified: t0 + 9, agentIdle: true, sessionID: nil)
         #expect(flow.step(now: t0 + 29, handoffModified: nil, agentIdle: true, sessionID: nil) == nil)
         #expect(flow.step(now: t0 + 30, handoffModified: nil, agentIdle: true, sessionID: nil) == .resume)
+    }
+
+    @Test func doesNotResumeIntoABusyAgentAndGivesUpAtLast() {
+        var flow = ReloadFlow(requestedAt: t0, sessionBefore: "old")
+        _ = flow.step(now: t0 + 180, handoffModified: nil, agentIdle: false, sessionID: "old")
+        #expect(flow.step(now: t0 + 400, handoffModified: nil, agentIdle: false, sessionID: "old") == nil)
+        #expect(flow.step(now: t0 + 480, handoffModified: nil, agentIdle: false, sessionID: "old") == .giveUp)
     }
 }

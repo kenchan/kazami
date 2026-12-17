@@ -255,6 +255,9 @@ final class AgentSession: ObservableObject {
             let journal = (try? String(contentsOf: home.journalURL(for: Date()), encoding: .utf8)) ?? ""
             guard let address else { return }
             sendQuietly(ReloadPrompt.resume(handoff: handoff, timeline: ReloadPrompt.timeline(fromJournal: journal)), to: address)
+        case .giveUp:
+            reload = nil
+            addLocalNote("読み直しのあと、エージェントが落ち着かないので引き継ぎを渡せませんでした（\(handoffURL.path) に残っています）")
         case nil:
             break
         }
@@ -263,7 +266,6 @@ final class AgentSession: ObservableObject {
     // Why not send(): it shows the text as the lead's pending bubble until the transcript
     // has it, and these prompts are shown as a note instead.
     private func sendQuietly(_ text: String, to address: String) {
-        lastLocalSend = Date()
         Task {
             do {
                 try await runtime.send(address, text: text)

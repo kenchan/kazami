@@ -67,10 +67,12 @@ public struct ReloadFlow: Equatable, Sendable {
     public enum Action: Equatable, Sendable {
         case clear(handoffWritten: Bool)
         case resume
+        case giveUp
     }
 
     public static let handoffTimeout: TimeInterval = 180
     public static let sessionTimeout: TimeInterval = 20
+    public static let giveUpAfter: TimeInterval = 300
 
     public private(set) var phase: Phase
     let requestedAt: Date
@@ -87,7 +89,7 @@ public struct ReloadFlow: Equatable, Sendable {
         (handoffModified ?? .distantPast) > requestedAt
     }
 
-    /// Advances the flow. `nil` while waiting; the flow is over after `.resume`.
+    /// Advances the flow. `nil` while waiting; the flow is over after `.resume` or `.giveUp`.
     // Why not wait for the handoff with no limit: this button is also how the lead recovers
     // an agent whose SessionStart hook never ran, so every wait ends in a clear.
     public mutating func step(now: Date, handoffModified: Date?, agentIdle: Bool, sessionID: String?) -> Action? {
@@ -99,8 +101,10 @@ public struct ReloadFlow: Equatable, Sendable {
             return .clear(handoffWritten: written)
         case .clearing(let since):
             let switched = sessionID != nil && sessionID != sessionBefore
-            guard switched && agentIdle || now.timeIntervalSince(since) >= Self.sessionTimeout else { return nil }
-            return .resume
+            // Why not resume on a timeout while the agent is busy: a /clear sent mid-turn
+            // waits in the queue, and the handoff would land in the old conversation.
+            if agentIdle && (switched || now.timeIntervalSince(since) >= Self.sessionTimeout) { return .resume }
+            return now.timeIntervalSince(since) >= Self.giveUpAfter ? .giveUp : nil
         }
     }
 }
