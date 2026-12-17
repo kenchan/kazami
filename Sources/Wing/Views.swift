@@ -176,12 +176,24 @@ struct Bubble: View {
                 bubble(fill: Color(nsColor: .controlBackgroundColor), foreground: .primary, label: nil)
                 Spacer(minLength: 40)
             }
+        case .app:
+            HStack {
+                bubble(fill: Color.secondary.opacity(0.12), foreground: .primary, label: "Wing からエージェントへの依頼")
+                Spacer(minLength: 40)
+            }
         case .peer(let from):
             HStack {
                 bubble(fill: Color.orange.opacity(0.15), foreground: .primary, label: from,
                        link: from.split(separator: " ").first.map { Linkify.focusURL(terminal: String($0)) })
                 Spacer(minLength: 40)
             }
+        }
+    }
+
+    private var folds: Bool {
+        switch message.speaker {
+        case .peer, .app: true
+        default: false
         }
     }
 
@@ -196,9 +208,9 @@ struct Bubble: View {
                     Text(label).font(.caption2).foregroundStyle(foreground.opacity(0.7))
                 }
             }
-            if case .peer = message.speaker, !expanded, let preview = message.foldedPreview() {
+            if folds, !expanded, let preview = message.foldedPreview() {
                 // Why not fold the agent's replies too: they are the conversation; a child's
-                // report is relayed by the agent anyway and is read only when needed.
+                // report or Wing's request is relayed or acted on by the agent anyway.
                 Button { expanded = true } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(preview).lineLimit(1).foregroundStyle(foreground)
@@ -210,7 +222,7 @@ struct Bubble: View {
             } else {
                 MessageText(text: message.text)
                     .foregroundStyle(foreground)
-                if case .peer = message.speaker, message.foldedPreview() != nil {
+                if folds, message.foldedPreview() != nil {
                     Button { expanded = false } label: {
                         Text("畳む \(Image(systemName: "chevron.up"))").font(.caption2).foregroundStyle(.secondary)
                     }

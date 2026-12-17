@@ -4,6 +4,8 @@ public enum Speaker: Equatable, Sendable {
     case user
     case agent
     case peer(String)
+    /// A request Wing sent to the agent on the lead's behalf, such as an accepted patrol suggestion.
+    case app
     case note
 }
 
@@ -59,11 +61,11 @@ public enum TranscriptDecoder {
             let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
             // Why not show a queued report as pending: pending reads as the lead's own
             // unsent message; the report shows as the child's once the agent takes it.
-            let unwrapped = HCTag.unwrapPasted(trimmed)
-            if HCTag.unwrapFrom(unwrapped) != nil || ReloadPrompt.isPrompt(unwrapped) { return [] }
+            let unwrapped = HCTag.stripPasted(trimmed)
+            if HCTag.unwrapFrom(unwrapped) != nil || ReloadPrompt.isPrompt(unwrapped) || Patrol.isAcceptMessage(unwrapped) { return [] }
             // A queued hc notice ("<hc>t1 is blocked…</hc>") has no text of the lead's; its
             // later user line holds only the notice, so an empty pending would never clear.
-            let body = HCTag.splitNotes(trimmed).0
+            let body = HCTag.splitNotes(unwrapped).0
             return body.isEmpty ? [] : [.queued(body)]
         case "user":
             guard let message = obj["message"] as? [String: Any] else { return [] }
@@ -114,9 +116,12 @@ public enum TranscriptDecoder {
             return [ChatMessage(id: id, speaker: .note, text: command, timestamp: timestamp)]
         }
         if hiddenPrefixes.contains(where: trimmed.hasPrefix) { return [] }
-        let unwrapped = HCTag.unwrapPasted(trimmed)
+        let unwrapped = HCTag.stripPasted(trimmed)
         if ReloadPrompt.isPrompt(unwrapped) {
             return [ChatMessage(id: id, speaker: .user, text: unwrapped, timestamp: timestamp)]
+        }
+        if Patrol.isAcceptMessage(unwrapped) {
+            return [ChatMessage(id: id, speaker: .app, text: unwrapped, timestamp: timestamp)]
         }
 
         if trimmed.hasPrefix("[Request interrupted") {
@@ -127,7 +132,7 @@ public enum TranscriptDecoder {
             return [ChatMessage(id: id, speaker: .peer(from), text: body, timestamp: timestamp)]
         }
 
-        let (body, notes) = HCTag.splitNotes(trimmed)
+        let (body, notes) = HCTag.splitNotes(unwrapped)
         var result: [ChatMessage] = []
         if !body.isEmpty {
             result.append(ChatMessage(id: id, speaker: .user, text: body, timestamp: timestamp))
@@ -155,19 +160,14 @@ enum HCTag {
         return (from, body.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    /// The inside of a message that is a single `<pasted_content id="…">` block, which is
-    /// how Claude Code records a long `hc send`; anything else is returned as is.
-    static func unwrapPasted(_ s: String) -> String {
-        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard t.hasPrefix("<pasted_content"), t.hasSuffix(">"),
-              let openEnd = t.range(of: ">"),
-              let close = t.range(of: "</pasted_content", options: .backwards),
-              openEnd.upperBound <= close.lowerBound,
-              !t[close.upperBound...].dropLast().contains(">")
-        else { return s }
-        let inner = t[openEnd.upperBound..<close.lowerBound]
-        guard !inner.contains("<pasted_content") else { return s }
-        return inner.trimmingCharacters(in: .whitespacesAndNewlines)
+    private static let pastedTag = try! NSRegularExpression(pattern: #"</?pasted_content(?:\s[^>]*)?>"#)
+
+    /// The text without the `<pasted_content id="…">` tags Claude Code wraps around long
+    /// input, such as a long `hc send`, a long message Wing sent, or a paste of the lead's.
+    static func stripPasted(_ s: String) -> String {
+        let ns = s as NSString
+        return pastedTag.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: ns.length), withTemplate: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func splitNotes(_ s: String) -> (String, [String]) {

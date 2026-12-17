@@ -85,6 +85,29 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         #expect(entries == [.message(ChatMessage(id: "u", speaker: .peer("t17v review-bot"), text: "【提案】\n■ 流れ"))])
     }
 
+    @Test func acceptedPatrolSuggestionIsWingsRequestNotTheLeads() {
+        let wrapped = "\n\n<pasted_content id=\"9c00\">\n[見回りの提案] 会議の前の準備の提案に、リードが「やって」と答えた。実行して。\n\n16:00 から定例\n</pasted_content id=\"9c00\">\n"
+        let user = try! JSONSerialization.data(withJSONObject: ["type": "user", "uuid": "u", "message": ["role": "user", "content": wrapped]])
+        let queued = try! JSONSerialization.data(withJSONObject: ["type": "queue-operation", "operation": "enqueue", "content": wrapped])
+        #expect(TranscriptDecoder.decode(line: queued).isEmpty)
+        let entries = TranscriptDecoder.decode(line: user)
+        #expect(entries == [.message(ChatMessage(id: "u", speaker: .app, text: "[見回りの提案] 会議の前の準備の提案に、リードが「やって」と答えた。実行して。\n\n16:00 から定例"))])
+        var c = Conversation()
+        c.apply(entries)
+        #expect(c.lastUserMessageAt == nil)
+    }
+
+    @Test func leadsLongMessageWrappedAsPastedContentClearsItsPending() {
+        var c = Conversation()
+        c.addPending("1行目\n2行目\n3行目")
+        let wrapped = "\n\n<pasted_content id=\"ab\">\n1行目\n2行目\n3行目\n</pasted_content id=\"ab\">\n"
+        let user = try! JSONSerialization.data(withJSONObject: ["type": "user", "uuid": "u", "message": ["role": "user", "content": wrapped]])
+        c.apply(TranscriptDecoder.decode(line: user))
+        #expect(c.pending.isEmpty)
+        #expect(c.messages.map(\.text) == ["1行目\n2行目\n3行目"])
+        #expect(c.messages.map(\.speaker) == [.user])
+    }
+
     @Test func leadTextAroundAPastedReportStaysTheLeadsMessage() {
         let entries = TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"content":"これ見て <pasted_content id=\"1\"><hc from=\"t1 x\">報告</hc></pasted_content id=\"1\">"}}"#))
         #expect(entries.count == 1)

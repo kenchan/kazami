@@ -118,8 +118,14 @@ public enum Patrol {
                 "--cwd", path, "--"] + home.loadConfig().agentCommand + [prompt]
     }
 
+    static let acceptMarker = "[見回りの提案]"
+
+    public static func isAcceptMessage(_ text: String) -> Bool {
+        text.hasPrefix(acceptMarker)
+    }
+
     public static func acceptMessage(_ finding: PatrolFinding) -> String {
-        "[見回りの提案] \(finding.displayTitle)の提案に、リードが「\(acceptReply)」と答えた。実行して。\n\n\(finding.text)"
+        "\(acceptMarker) \(finding.displayTitle)の提案に、リードが「\(acceptReply)」と答えた。実行して。\n\n\(finding.text)"
     }
 
     private static func summary(_ finding: PatrolFinding) -> String {

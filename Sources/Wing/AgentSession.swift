@@ -171,7 +171,7 @@ final class AgentSession: ObservableObject {
         try? patrolStore.save(finding)
         try? home.appendJournal(Patrol.journalLine(finding, answer: reply, at: Date()), at: Date())
         try? home.appendPatrolLog(Patrol.logLine(answered: finding, answer: reply, at: Date()), path: finding.log, title: finding.displayTitle)
-        if accept { send(Patrol.acceptMessage(finding)) }
+        if accept, let address { sendQuietly(Patrol.acceptMessage(finding), to: address) }
     }
 
     private static let timeFormatter: DateFormatter = {
@@ -267,13 +267,13 @@ final class AgentSession: ObservableObject {
     }
 
     // Why not send(): it shows the text as the lead's pending bubble until the transcript
-    // has it, and these prompts are shown as a note instead.
+    // has it, and Wing's own requests are shown apart from the lead's words.
     private func sendQuietly(_ text: String, to address: String) {
         Task {
             do {
                 try await runtime.send(address, text: text)
             } catch {
-                addLocalNote("読み直しのメッセージを送れませんでした: \(error.localizedDescription)")
+                addLocalNote("Wing からエージェントへの依頼を送れませんでした: \(error.localizedDescription)")
             }
         }
     }
