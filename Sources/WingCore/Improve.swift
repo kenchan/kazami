@@ -4,6 +4,32 @@ public enum ImproveTrigger: String, Codable, CaseIterable, Sendable {
     case times, idle, endOfDay, sessionCount, catalogChange, weekly
 }
 
+/// How far back an efficiency patrol reads sessions.
+public enum ImproveScope: String, CaseIterable, Sendable {
+    case yesterday, today, week
+
+    public var reason: String {
+        switch self {
+        case .yesterday: return "昨日の分"
+        case .today: return "今日の分"
+        case .week: return ImprovePolicy.weeklyReason
+        }
+    }
+
+    var instruction: String {
+        switch self {
+        case .yesterday: return "今回の材料は昨日（前の日の 0:00〜24:00）のセッションに限る。"
+        case .today: return "今回の材料は今日（0:00 から今まで）のセッションに限る。"
+        case .week: return "今回は週1回の深い振り返りなので、材料の範囲を直近1週間に広げる。"
+        }
+    }
+
+    /// The scope a set of trigger reasons asks for, if any.
+    public static func of(_ reasons: [String]) -> ImproveScope? {
+        allCases.first { scope in reasons.contains { $0.contains(scope.reason) } }
+    }
+}
+
 /// When the efficiency patrol runs. Every trigger counts toward `maxPerDay` and `minGapHours`.
 public struct ImproveSettings: Codable, Equatable, Sendable {
     public var triggers: [ImproveTrigger]
@@ -15,7 +41,8 @@ public struct ImproveSettings: Codable, Equatable, Sendable {
     public var maxPerDay: Int
     public var minGapHours: Double
 
-    public init(triggers: [ImproveTrigger] = [.idle, .catalogChange, .weekly], times: [String] = ["11:00", "17:00"],
+    /// Each entry is "HH:MM" with an optional scope, e.g. "11:30 yesterday".
+    public init(triggers: [ImproveTrigger] = [.times], times: [String] = ["11:30 yesterday", "18:30 today"],
                 idleMinutes: Double = 30, endOfDay: String = "18:30", sessionCount: Int = 20, weekly: String = "fri 16:00",
                 maxPerDay: Int = 2, minGapHours: Double = 3) {
         self.triggers = triggers
@@ -44,7 +71,11 @@ public struct ImproveSettings: Codable, Equatable, Sendable {
     public var summary: String {
         triggers.map { t -> String in
             switch t {
-            case .times: return times.joined(separator: "/")
+            case .times:
+                return times.map { t in
+                    let (time, scope) = Self.parse(t)
+                    return time + (scope.map { "（\($0.reason)）" } ?? "")
+                }.joined(separator: "・")
             case .idle: return "手が空いて\(Int(idleMinutes))分"
             case .endOfDay: return "\(endOfDay)以降の区切り"
             case .sessionCount: return "新しいセッション\(sessionCount)件"
@@ -52,6 +83,11 @@ public struct ImproveSettings: Codable, Equatable, Sendable {
             case .weekly: return "週1回（\(weekly)）"
             }
         }.joined(separator: "・") + "（1日\(maxPerDay)回まで）"
+    }
+
+    static func parse(_ entry: String) -> (time: String, scope: ImproveScope?) {
+        let parts = entry.split(separator: " ").map(String.init)
+        return (parts.first ?? entry, parts.count > 1 ? ImproveScope(rawValue: parts[1].lowercased()) : nil)
     }
 }
 
@@ -91,9 +127,12 @@ public enum ImprovePolicy {
                     reasons.append("道具が増えた: \(signals.catalogAdded.prefix(5).joined(separator: ", "))")
                 }
             case .times:
-                if let slot = s.times.compactMap({ Schedule.lastSlot(of: "daily \($0)", before: now, calendar: calendar) }).max(),
-                   lastImprove < slot {
-                    reasons.append("定時")
+                let slots = s.times.compactMap { entry -> (Date, ImproveScope?)? in
+                    let (time, scope) = ImproveSettings.parse(entry)
+                    return Schedule.lastSlot(of: "daily \(time)", before: now, calendar: calendar).map { ($0, scope) }
+                }
+                if let (slot, scope) = slots.max(by: { $0.0 < $1.0 }), lastImprove < slot {
+                    reasons.append("定時" + (scope.map { "・\($0.reason)" } ?? ""))
                 }
             case .endOfDay:
                 if let slot = Schedule.lastSlot(of: "daily \(s.endOfDay)", before: now, calendar: calendar),

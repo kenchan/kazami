@@ -70,7 +70,7 @@ private func at(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
 
     @Test func defaultsAreQuietAndOldTimesStillWork() throws {
         let d = HeartbeatSettings().improve
-        #expect(d.triggers == [.idle, .catalogChange, .weekly])
+        #expect(d.triggers == [.times] && d.times == ["11:30 yesterday", "18:30 today"])
         #expect(d.maxPerDay == 2)
         let old = try JSONDecoder().decode(HeartbeatSettings.self, from: Data(#"{"improveTimes":["10:00"]}"#.utf8))
         #expect(old.improve.triggers == [.times] && old.improve.times == ["10:00"])
@@ -78,6 +78,24 @@ private func at(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
         #expect(new.improve.triggers == [.sessionCount] && new.improve.maxPerDay == 1 && new.improve.idleMinutes == 30)
         let round = try JSONDecoder().decode(HeartbeatSettings.self, from: JSONEncoder().encode(old))
         #expect(round == old)
+    }
+
+    @Test func eachTimeCarriesItsScope() {
+        var h = HeartbeatSettings()
+        h.improve.minGapHours = 3
+        func reasons(_ now: Date, last: Date) -> [String]? {
+            ImprovePolicy.decide(now: now, heartbeat: h, lastImprove: last, runsToday: 0, signals: ImproveSignals(), running: false, calendar: tokyo)
+        }
+        #expect(reasons(at(16, 11), last: at(15, 19)) == nil)
+        let noon = reasons(at(16, 11, 31), last: at(15, 19))
+        #expect(noon == ["定時・昨日の分"])
+        #expect(reasons(at(16, 18, 31), last: at(16, 11, 31)) == ["定時・今日の分"])
+        #expect(reasons(at(16, 19), last: at(16, 18, 31)) == nil)
+        let prompt = HeartbeatPrompt.make(kind: .improve, now: at(16, 11, 31), reasons: noon ?? [])
+        #expect(prompt.contains("昨日（前の日の 0:00〜24:00）のセッションに限る"))
+        #expect(HeartbeatPrompt.make(kind: .improve, now: at(16, 18, 31), reasons: ["定時・今日の分"]).contains("今日（0:00 から今まで）"))
+        #expect(!HeartbeatPrompt.make(kind: .actions, now: at(16, 18, 31), reasons: ["定時・今日の分"]).contains("今日（0:00"))
+        #expect(h.improve.summary == "11:30（昨日の分）・18:30（今日の分）（1日2回まで）")
     }
 
     @Test func weeklyWidensThePromptRange() {

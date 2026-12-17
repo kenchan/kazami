@@ -75,15 +75,16 @@ is saved to `~/wing/.wing/patrol/<time>-<kind>.json`, logged to
 
 | Trigger | Fires when |
 |---|---|
-| `times` | at each of `times` |
+| `times` | at each of `times`; an entry may name how far back to read, e.g. `"11:30 yesterday"`, `"18:30 today"` (or `week`) |
 | `idle` | you have not typed into Wing, Claude Code, Codex or Antigravity CLI for `idleMinutes` (once per break) |
 | `endOfDay` | after `endOfDay`, once you have stopped for 15 minutes |
 | `sessionCount` | `sessionCount` new sessions have piled up since the last run |
 | `catalogChange` | a skill or MCP server was added |
 | `weekly` | at `weekly` (e.g. `fri 16:00`); this run looks back over the whole week |
 
-The default is `idle`, `catalogChange` and `weekly`, at most `maxPerDay` (2) runs
-a day and `minGapHours` (3) apart.
+The default is `times` alone, twice a day: `"11:30 yesterday"` (yesterday's
+sessions) and `"18:30 today"` (today's), at most `maxPerDay` (2) runs a day and
+`minGapHours` (3) apart.
 
 ## Routines and the first briefing
 

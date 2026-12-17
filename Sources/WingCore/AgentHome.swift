@@ -359,7 +359,8 @@ enum Templates {
     wing アプリが1日に1〜2回起動する「効率化の巡回」の手順。リードの仕事そのものを効率化できるもの（繰り返している手作業、スキル化・MCP の活用・定期実行化できるもの）を探す。読むだけで済ませる。セッションの記録は大きいので、リードの発言だけを抜き出して読む。
 
     ## 見るもの
-    1. **Claude Code の過去のセッション**: `ls -t ~/.claude/projects/*/*.jsonl | head -20` の直近数日分。リードの発言だけを抜く: `jq -r 'select(.type=="user" and (.message.content|type)=="string") | .message.content' <file> | grep -v '^<' | head -50`
+    0. **材料の範囲**: 依頼文に範囲（昨日の分・今日の分・直近1週間）があれば、以下のどの材料もその期間のものだけを見る。無ければ直近数日分
+    1. **Claude Code の過去のセッション**: `ls -t ~/.claude/projects/*/*.jsonl | head -20` から範囲に入るもの。リードの発言だけを抜く: `jq -r 'select(.type=="user" and (.message.content|type)=="string") | .message.content' <file> | grep -v '^<' | head -50`
     2. **Codex の過去のセッション**: `~/.codex/history.jsonl`（リードの入力。1行に `session_id`・`ts`（秒）・`text`）。必要なら `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`（`type` が `response_item` で `payload.type` が `message` の行。`payload.role` が user / assistant）
     3. **Antigravity CLI（agy）の過去のセッション**: `~/.gemini/antigravity-cli/history.jsonl`（リードの入力。1行に `display`・`timestamp`（ミリ秒）・`workspace`・`conversationId`）と、`sqlite3 ~/.gemini/antigravity-cli/conversation_summaries.db 'select title, preview, workspace_uris, last_modified_time from conversation_summaries order by last_modified_time desc limit 20'`。conversations/*.db の steps は protobuf なので読まない
     4. **スキル一覧**: `~/.claude/skills/*/SKILL.md` と `~/.claude/plugins/cache/*/*/*/skills/*/SKILL.md` の先頭（name と description）。リード専用のワークフローのカタログとして使う
