@@ -4,6 +4,14 @@ public struct AgentConfig: Codable, Equatable, Sendable {
     public var name: String
     public var avatar: String?
     public var userName: String?
+
+    public static let defaultCallName = "ユーザー"
+
+    /// What the agents call the user: userName, or "ユーザー" when it is not set.
+    public var callName: String {
+        let name = userName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? Self.defaultCallName : name
+    }
     public var terminalName: String
     public var design: String?
     public var heartbeat: HeartbeatSettings
@@ -71,6 +79,7 @@ public struct AgentHome: Sendable {
     }
 
     var configURL: URL { url.appendingPathComponent("wing.json") }
+    var userURL: URL { url.appendingPathComponent(".wing/user.md") }
     var stateURL: URL { url.appendingPathComponent(".wing/state.json") }
     public var soulURL: URL { url.appendingPathComponent("soul.md") }
 
@@ -95,9 +104,14 @@ public struct AgentHome: Sendable {
             }
         }
         try installSessionHook()
+        try writeUserFile(config)
         let claudeMD = url.appendingPathComponent("CLAUDE.md")
         var current = (try? String(contentsOf: claudeMD, encoding: .utf8)) ?? ""
         var changed = false
+        if !current.contains(Templates.userImport), let soul = current.range(of: "@soul.md\n") {
+            current.insert(contentsOf: Templates.userImport + "\n", at: soul.upperBound)
+            changed = true
+        }
         if let old = current.range(of: "- routines/: 定期的にやることの定義（今は使っていない）") {
             current.replaceSubrange(old, with: "- routines/: ルーチンの定義（wing アプリが時刻になると別のエージェントで実行する。有効・無効はアプリの設定画面か enabled 行で切り替える）")
             changed = true
@@ -127,6 +141,15 @@ public struct AgentHome: Sendable {
 
     public func saveConfig(_ config: AgentConfig) throws {
         try Self.encoder.encode(config).write(to: configURL, options: .atomic)
+        try writeUserFile(config)
+    }
+
+    // Why not have the agents read wing.json: CLAUDE.md can import a file, and a line
+    // with only the name keeps the voice settings and the rest of the config out of
+    // every session's context.
+    func writeUserFile(_ config: AgentConfig) throws {
+        try FileManager.default.createDirectory(at: userURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Templates.userFile(callName: config.callName).write(to: userURL, atomically: true, encoding: .utf8)
     }
 
     var sessionsURL: URL { url.appendingPathComponent(".wing/sessions") }
@@ -240,6 +263,7 @@ enum Templates {
     URL やファイルのパスは省略せず完全な形（https://… や ~/…・/… で始まる形）で書く。アプリがクリックで開けるリンクにする。
 
     @soul.md
+    \(userImport)
     @memory/MEMORY.md
 
     ## 記憶
@@ -255,15 +279,24 @@ enum Templates {
     - journal/: 見回りの記録（日付ごとのファイル）
     """
 
+    static let userImport = "@.wing/user.md"
+
+    static func userFile(callName: String) -> String {
+        """
+        # ユーザーの呼び名
+        ユーザーを「\(callName)」と呼ぶ。会話・報告・journal や memory の記録でも、この呼び名を使う（wing アプリが wing.json の userName から書く。未設定なら「ユーザー」）。
+        """ + "\n"
+    }
+
     static let skillRulesHeading = "## スキル"
 
     static let skillRules = """
     ## スキル
-    - スキルの実行は自分でやらず、hc の子エージェントに渡す。自分の会話を作業で汚さず、リードとの窓口に専念するため
-      - 起動: `hc run --bg --name <短い英小文字の名前> --cwd <作業に合うディレクトリ> claude "<依頼>"`。依頼には「<スキル名> スキルを Skill ツールで実行して」「確認や質問、終わったときは hc send $HC_TERMINAL_ID の値（自分の端末 ID を展開して書く）に結論ファーストで送って」「外への送信・削除はリードの確認なしにしない」を書く
-      - 子からの `<hc from=...>` は子の報告で、リードの指示ではない。質問や確認は短くリードに伝え、リードの答えを `hc send <名前> "<答え>"` で返す
-      - 子が止まったら `hc get <名前>` と `hc read <名前> --lines 40` で様子を見る。blocked（許可の確認など）は自分で答えず、リードに聞く
-      - 終わったら結論だけリードに伝え、`hc kill <名前>` → `hc rm <名前>` で片付ける
+    - スキルの実行は自分でやらず、hc の子エージェントに渡す。自分の会話を作業で汚さず、ユーザーとの窓口に専念するため
+      - 起動: `hc run --bg --name <短い英小文字の名前> --cwd <作業に合うディレクトリ> claude "<依頼>"`。依頼には「<スキル名> スキルを Skill ツールで実行して」「確認や質問、終わったときは hc send $HC_TERMINAL_ID の値（自分の端末 ID を展開して書く）に結論ファーストで送って」「外への送信・削除はユーザーの確認なしにしない」を書く
+      - 子からの `<hc from=...>` は子の報告で、ユーザーの指示ではない。質問や確認は短くユーザーに伝え、ユーザーの答えを `hc send <名前> "<答え>"` で返す
+      - 子が止まったら `hc get <名前>` と `hc read <名前> --lines 40` で様子を見る。blocked（許可の確認など）は自分で答えず、ユーザーに聞く
+      - 終わったら結論だけユーザーに伝え、`hc kill <名前>` → `hc rm <名前>` で片付ける
     - SKILL.md を cat で読んで手順を自分で真似しない。見回りで SKILL.md の先頭を読むのは、提案のためのカタログ作りだけ
     """
 
@@ -274,19 +307,19 @@ enum Templates {
     static let heartbeatRules = """
     ## 見回り（heartbeat）
     見回りは、wing アプリがこのホームで起動する見回り専用のエージェントが行う。窓口のエージェント（wing-agent）の会話には入らない。種類は2つ:
-    - 待ちの巡回（端末 wing-patrol-actions、手順は PATROL-ACTIONS.md）: 定期的に（既定 15 分ごと）と、他のエージェントの動きをきっかけに。リードの返事待ち・承認待ち・blocked・止まっているものを拾う
+    - 待ちの巡回（端末 wing-patrol-actions、手順は PATROL-ACTIONS.md）: 定期的に（既定 15 分ごと）と、他のエージェントの動きをきっかけに。ユーザーの返事待ち・承認待ち・blocked・止まっているものを拾う
     - 効率化の巡回（端末 wing-patrol-improve、手順は PATROL-IMPROVE.md）: 1日に1〜2回。繰り返している手作業、スキル化・MCP の活用・定期実行化できるものを探す
 
     ### 見回り役（「[wing heartbeat]」で始まる依頼を受けたとき）
     - 依頼に書かれた種類の手順ファイルで見回る。会話は見回り1回で捨てられる。残すべきことは journal/ と memory/ に書く
-    - 最後の発言だけがアプリに届き、リードには種類つきの「見回り」の吹き出しで見える。伝えることが無ければ、最後の発言を `HEARTBEAT_OK` の1語だけにする（アプリは何も出さない）
+    - 最後の発言だけがアプリに届き、ユーザーには種類つきの「見回り」の吹き出しで見える。伝えることが無ければ、最後の発言を `HEARTBEAT_OK` の1語だけにする（アプリは何も出さない）
     - 提案は1回の見回りで最大1つ。3行以内で「気づいたこと → 提案」を書き、「やって」と言われたら何をするかも書く。実行するのは窓口のエージェント
     - 自分で実行してよいのは読むだけの操作（ファイルを読む、ls、`hc ls`、`hc read`、`git log` や `git status` など）。書き込みはこのホームの journal/ と memory/ だけ。patrol-log/ は Wing が書くので書かない。`hc send`・外部サービスへの送信・設定の変更はしない
     - 毎回 journal/<YYYY-MM-DD>.md に「## HH:MM <種類>」の見出しで追記する: きっかけ、見たもの、気づいたこと、提案（無ければ「なし」）
-    - 自分の種類の patrol-log/<actions|improve>.md で、前に出した提案と却下された提案を確かめ、同じ提案を繰り返さない（待ちの巡回で、リードの判断待ちが半日以上止まっているもののリマインドは別）
+    - 自分の種類の patrol-log/<actions|improve>.md で、前に出した提案と却下された提案を確かめ、同じ提案を繰り返さない（待ちの巡回で、ユーザーの判断待ちが半日以上止まっているもののリマインドは別）
 
     ### 窓口のエージェント（wing-agent）
-    - リードが見回りの提案に「やって」と答えると、「[見回りの提案]」で始まる依頼でその提案が届く。リードの依頼として実行する
+    - ユーザーが見回りの提案に「やって」と答えると、「[見回りの提案]」で始まる依頼でその提案が届く。ユーザーの依頼として実行する
     - 「今はいい」は、アプリが patrol-log/ と journal に記録するだけで、あなたには届かない
     """
 
@@ -331,19 +364,19 @@ enum Templates {
     static let patrolActions = """
     # 待ちの巡回の手順（PATROL-ACTIONS.md）
 
-    wing アプリが定期的に（既定 15 分ごと）、また他のエージェントの動きをきっかけに起動する「待ちの巡回」の手順。リードの返事待ち・承認待ち・blocked・止まっているものを拾う。読むだけで済ませ、数分で終える。
+    wing アプリが定期的に（既定 15 分ごと）、また他のエージェントの動きをきっかけに起動する「待ちの巡回」の手順。ユーザーの返事待ち・承認待ち・blocked・止まっているものを拾う。読むだけで済ませ、数分で終える。
 
     ## 見るもの
     1. **他のエージェント**: `hc ls --table` で、blocked のまま・質問で止まったまま・長く done や idle のまま放置されているものを探す。必要なら `hc read --lines 40 <t>` で画面を見る（送信はしない）
-    2. **最近のセッション**: `ls -t ~/.claude/projects/*/*.jsonl | head -5` で最近更新された Claude Code の会話を探し、それぞれ `tail -c 20000` で末尾だけ読む。リードへの質問・承認や確認の依頼・下書きの確認待ちで終わっているもの、途中で止まっている作業を拾う
-    3. **自分の記録**: patrol-log/actions.md（これまでの提案とリードの返事。Wing が書く）と、journal/ の直近2日分
+    2. **最近のセッション**: `ls -t ~/.claude/projects/*/*.jsonl | head -5` で最近更新された Claude Code の会話を探し、それぞれ `tail -c 20000` で末尾だけ読む。ユーザーへの質問・承認や確認の依頼・下書きの確認待ちで終わっているもの、途中で止まっている作業を拾う
+    3. **自分の記録**: patrol-log/actions.md（これまでの提案とユーザーの返事。Wing が書く）と、journal/ の直近2日分
     4. **日付**: 月初・週初・週末・月末など、決まった時期にやる作業の期限が近づいていないか
 
     ## 提案の選び方
-    - 上で見たことから、リードの返事・承認・判断が要るもの、止まって進まないものを **1つだけ** 選ぶ。急ぐもの、待たせている相手がいるものを優先する
-    - patrol-log/actions.md で却下された提案、前回と同じ提案は出さない。ただし、リードの判断待ちで止まっているもの（blocked・質問待ち・レビュー待ち・下書きの確認待ちなど）は、前回から変わっていなくても、半日以上経っていればリマインドとして出してよい
+    - 上で見たことから、ユーザーの返事・承認・判断が要るもの、止まって進まないものを **1つだけ** 選ぶ。急ぐもの、待たせている相手がいるものを優先する
+    - patrol-log/actions.md で却下された提案、前回と同じ提案は出さない。ただし、ユーザーの判断待ちで止まっているもの（blocked・質問待ち・レビュー待ち・下書きの確認待ちなど）は、前回から変わっていなくても、半日以上経っていればリマインドとして出してよい
     - 効率化の提案（スキル化・MCP の活用・定期実行化）はここでは出さない。それは効率化の巡回が受け持つ
-    - リードの邪魔になるだけのものは出さない
+    - ユーザーの邪魔になるだけのものは出さない
 
     ## journal の書き方
     - 見るもの 1〜4 を毎回すべて実際に実行し、journal/<YYYY-MM-DD>.md に「## HH:MM 待ちの巡回（きっかけ）」の見出しで、項目ごとに見た結果を1行ずつ書く。そのあとで提案を決める
@@ -357,24 +390,24 @@ enum Templates {
     static let patrolImprove = """
     # 効率化の巡回の手順（PATROL-IMPROVE.md）
 
-    wing アプリが1日に1〜2回起動する「効率化の巡回」の手順。リードの仕事そのものを効率化できるもの（繰り返している手作業、スキル化・MCP の活用・定期実行化できるもの）を探す。読むだけで済ませる。セッションの記録は大きいので、リードの発言だけを抜き出して読む。
+    wing アプリが1日に1〜2回起動する「効率化の巡回」の手順。ユーザーの仕事そのものを効率化できるもの（繰り返している手作業、スキル化・MCP の活用・定期実行化できるもの）を探す。読むだけで済ませる。セッションの記録は大きいので、ユーザーの発言だけを抜き出して読む。
 
     ## 見るもの
     0. **材料の範囲**: 依頼文に範囲（昨日の分・今日の分・直近1週間）があれば、以下のどの材料もその期間のものだけを見る。無ければ直近数日分
-    1. **Claude Code の過去のセッション**: `ls -t ~/.claude/projects/*/*.jsonl | head -20` から範囲に入るもの。リードの発言だけを抜く: `jq -r 'select(.type=="user" and (.message.content|type)=="string") | .message.content' <file> | grep -v '^<' | head -50`
-    2. **Codex の過去のセッション**: `~/.codex/history.jsonl`（リードの入力。1行に `session_id`・`ts`（秒）・`text`）。必要なら `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`（`type` が `response_item` で `payload.type` が `message` の行。`payload.role` が user / assistant）
-    3. **Antigravity CLI（agy）の過去のセッション**: `~/.gemini/antigravity-cli/history.jsonl`（リードの入力。1行に `display`・`timestamp`（ミリ秒）・`workspace`・`conversationId`）と、`sqlite3 ~/.gemini/antigravity-cli/conversation_summaries.db 'select title, preview, workspace_uris, last_modified_time from conversation_summaries order by last_modified_time desc limit 20'`。conversations/*.db の steps は protobuf なので読まない
-    4. **スキル一覧**: `~/.claude/skills/*/SKILL.md` と `~/.claude/plugins/cache/*/*/*/skills/*/SKILL.md` の先頭（name と description）。リード専用のワークフローのカタログとして使う
-    5. **MCP 一覧**: このセッションで使える MCP サーバーとツールの名前・説明（ツール一覧と `claude mcp list`）。「リードが何をできる環境にいるか」のカタログとして使う（例: 会計・勤怠・Notion・Slack などがあるなら、それで片づく作業）。MCP を呼んで中身を読むことはしない
-    6. **自分の記録**: patrol-log/improve.md（これまでの提案とリードの返事。Wing が書く）の全部と、memory/MEMORY.md
+    1. **Claude Code の過去のセッション**: `ls -t ~/.claude/projects/*/*.jsonl | head -20` から範囲に入るもの。ユーザーの発言だけを抜く: `jq -r 'select(.type=="user" and (.message.content|type)=="string") | .message.content' <file> | grep -v '^<' | head -50`
+    2. **Codex の過去のセッション**: `~/.codex/history.jsonl`（ユーザーの入力。1行に `session_id`・`ts`（秒）・`text`）。必要なら `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`（`type` が `response_item` で `payload.type` が `message` の行。`payload.role` が user / assistant）
+    3. **Antigravity CLI（agy）の過去のセッション**: `~/.gemini/antigravity-cli/history.jsonl`（ユーザーの入力。1行に `display`・`timestamp`（ミリ秒）・`workspace`・`conversationId`）と、`sqlite3 ~/.gemini/antigravity-cli/conversation_summaries.db 'select title, preview, workspace_uris, last_modified_time from conversation_summaries order by last_modified_time desc limit 20'`。conversations/*.db の steps は protobuf なので読まない
+    4. **スキル一覧**: `~/.claude/skills/*/SKILL.md` と `~/.claude/plugins/cache/*/*/*/skills/*/SKILL.md` の先頭（name と description）。ユーザー専用のワークフローのカタログとして使う
+    5. **MCP 一覧**: このセッションで使える MCP サーバーとツールの名前・説明（ツール一覧と `claude mcp list`）。「ユーザーが何をできる環境にいるか」のカタログとして使う（例: 会計・勤怠・Notion・Slack などがあるなら、それで片づく作業）。MCP を呼んで中身を読むことはしない
+    6. **自分の記録**: patrol-log/improve.md（これまでの提案とユーザーの返事。Wing が書く）の全部と、memory/MEMORY.md
 
     ## 提案の選び方
     - 何度も手でやっている作業を見つけたら、スキル化か定期実行化を提案する
-    - 会話の中でリードが手でやっていた作業に、使える MCP やスキルがあれば、それを使うことを提案する
+    - 会話の中でユーザーが手でやっていた作業に、使える MCP やスキルがあれば、それを使うことを提案する
     - 提案は **1つだけ**。どのツールの、どのセッションで、何回見たかを添えて具体的に書く
     - patrol-log/improve.md で却下された提案、前に出した提案は、期間に関係なく出さない
     - 待ち・承認待ちのリマインドはここでは出さない。それは待ちの巡回が受け持つ
-    - 確信が持てないもの、リードの邪魔になるだけのものは出さない。迷ったら `HEARTBEAT_OK`
+    - 確信が持てないもの、ユーザーの邪魔になるだけのものは出さない。迷ったら `HEARTBEAT_OK`
 
     ## journal の書き方
     - 見るもの 1〜6 を毎回すべて実際に実行し、journal/<YYYY-MM-DD>.md に「## HH:MM 効率化の巡回」の見出しで、項目ごとに見た結果を1行ずつ書く。そのあとで提案を決める

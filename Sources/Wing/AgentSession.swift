@@ -133,7 +133,7 @@ final class AgentSession: ObservableObject {
         finding.answer = reply
         patrolFindings[message.id] = finding
         try? patrolStore.save(finding)
-        try? home.appendJournal(Patrol.journalLine(finding, answer: reply, at: Date()), at: Date())
+        try? home.appendJournal(Patrol.journalLine(finding, answer: reply, at: Date(), user: config.callName), at: Date())
         try? home.appendPatrolLog(Patrol.logLine(answered: finding, answer: reply, at: Date()), path: finding.log, title: finding.displayTitle)
         objectWillChange.send()
     }
@@ -169,9 +169,9 @@ final class AgentSession: ObservableObject {
         finding.answer = reply
         patrolFindings[message.id] = finding
         try? patrolStore.save(finding)
-        try? home.appendJournal(Patrol.journalLine(finding, answer: reply, at: Date()), at: Date())
+        try? home.appendJournal(Patrol.journalLine(finding, answer: reply, at: Date(), user: config.callName), at: Date())
         try? home.appendPatrolLog(Patrol.logLine(answered: finding, answer: reply, at: Date()), path: finding.log, title: finding.displayTitle)
-        if accept, let address { sendQuietly(Patrol.acceptMessage(finding), to: address) }
+        if accept, let address { sendQuietly(Patrol.acceptMessage(finding, user: config.callName), to: address) }
     }
 
     private static let timeFormatter: DateFormatter = {
@@ -239,7 +239,7 @@ final class AgentSession: ObservableObject {
         }
         let now = Date()
         reload = ReloadFlow(requestedAt: now, sessionBefore: sessionID)
-        sendQuietly(ReloadPrompt.handoffRequest(path: handoffURL.path), to: address)
+        sendQuietly(ReloadPrompt.handoffRequest(path: handoffURL.path, user: config.callName), to: address)
     }
 
     private func stepReload() {
@@ -257,7 +257,7 @@ final class AgentSession: ObservableObject {
             let handoff = flow.isFresh(handoffModified: modified) ? try? String(contentsOf: handoffURL, encoding: .utf8) : nil
             let journal = (try? String(contentsOf: home.journalURL(for: Date()), encoding: .utf8)) ?? ""
             guard let address else { return }
-            sendQuietly(ReloadPrompt.resume(handoff: handoff, timeline: ReloadPrompt.timeline(fromJournal: journal)), to: address)
+            sendQuietly(ReloadPrompt.resume(handoff: handoff, timeline: ReloadPrompt.timeline(fromJournal: journal), user: config.callName), to: address)
         case .giveUp:
             reload = nil
             addLocalNote("読み直しのあと、エージェントが落ち着かないので引き継ぎを渡せませんでした（\(handoffURL.path) に残っています）")

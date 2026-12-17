@@ -117,3 +117,51 @@ import Testing
         #expect(flow.step(now: t0 + 480, handoffModified: nil, agentIdle: false, sessionID: "old") == .giveUp)
     }
 }
+
+@Suite struct CallNameTests {
+    @Test func promptsCallTheUserByUserName() {
+        #expect(ReloadPrompt.handoffRequest(path: "/h", user: "ハルさん").contains("ハルさんが「人格と記憶を読み直す」を押した"))
+        #expect(ReloadPrompt.resume(handoff: nil, timeline: [], user: "ハルさん").contains("ハルさんが「人格と記憶を読み直す」"))
+        #expect(HeartbeatPrompt.make(kind: .actions, now: Date(), reasons: ["定期"], user: "ハルさん").contains("ハルさんの判断待ち"))
+        #expect(RoutinePrompt.briefing(now: Date(), user: "ハルさん").contains("ハルさんと初めて会う"))
+        #expect(RoutinePrompt.routine(Routine(template: RoutineCatalog.all[0], enabled: true), now: Date(), user: "ハルさん").contains("ハルさんに届く"))
+    }
+
+    @Test func callNameFallsBackToユーザー() {
+        #expect(AgentConfig(userName: "ハルさん").callName == "ハルさん")
+        #expect(AgentConfig(userName: nil).callName == "ユーザー")
+        #expect(AgentConfig(userName: "  ").callName == "ユーザー")
+    }
+
+    @Test func noTemplateOrPromptSaysリード() {
+        let texts = [Templates.claudeMD, Templates.patrolActions, Templates.patrolImprove, Templates.soul(name: "wing"),
+                     ReloadPrompt.handoffRequest(path: "/h"), ReloadPrompt.resume(handoff: nil, timeline: []),
+                     HeartbeatPrompt.make(kind: .actions, now: Date(), reasons: ["定期"]),
+                     HeartbeatPrompt.make(kind: .improve, now: Date(), reasons: ["定時"]),
+                     RoutinePrompt.briefing(now: Date())] + RoutineCatalog.all.map { RoutinePrompt.routine(Routine(template: $0, enabled: true), now: Date()) }
+        for t in texts { #expect(!t.contains("リード")) }
+    }
+
+    @Test func homeWritesTheCallNameAndKeepsItCurrent() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let home = AgentHome(url: dir)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try home.saveConfig(AgentConfig(userName: "ハルさん"))
+        try home.ensure()
+        #expect(try String(contentsOf: dir.appendingPathComponent("CLAUDE.md"), encoding: .utf8).contains("@soul.md\n@.wing/user.md\n"))
+        #expect(try String(contentsOf: dir.appendingPathComponent(".wing/user.md"), encoding: .utf8).contains("「ハルさん」と呼ぶ"))
+        try home.saveConfig(AgentConfig(userName: nil))
+        #expect(try String(contentsOf: dir.appendingPathComponent(".wing/user.md"), encoding: .utf8).contains("「ユーザー」と呼ぶ"))
+    }
+
+    @Test func anOlderCLAUDEmdGetsTheImport() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try "# wing\n\n@soul.md\n@memory/MEMORY.md\n".write(to: dir.appendingPathComponent("CLAUDE.md"), atomically: true, encoding: .utf8)
+        try AgentHome(url: dir).ensure()
+        let md = try String(contentsOf: dir.appendingPathComponent("CLAUDE.md"), encoding: .utf8)
+        #expect(md.hasPrefix("# wing\n\n@soul.md\n@.wing/user.md\n@memory/MEMORY.md\n"))
+    }
+}

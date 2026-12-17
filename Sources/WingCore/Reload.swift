@@ -7,12 +7,12 @@ public enum ReloadPrompt {
     public static let marker = "[wing 読み直し]"
     static let resumeHeading = "読み直す前の引き継ぎ"
 
-    public static func handoffRequest(path: String) -> String {
-        "\(marker) リードが「人格と記憶を読み直す」を押した。このあと Wing が /clear を送り、会話は消える。読み直したあとの自分が続きから話せるように、\(path) に引き継ぎを上書きで書いて: 続いている話、動かしている子（名前・端末 ID・何を頼んだか）、リードの返事待ち、今日決めたこと。20行以内、1行1件。書いたら最後の発言は「引き継ぎを書いた」だけにする。"
+    public static func handoffRequest(path: String, user: String = AgentConfig.defaultCallName) -> String {
+        "\(marker) \(user)が「人格と記憶を読み直す」を押した。このあと Wing が /clear を送り、会話は消える。読み直したあとの自分が続きから話せるように、\(path) に引き継ぎを上書きで書いて: 続いている話、動かしている子（名前・端末 ID・何を頼んだか）、\(user)の返事待ち、今日決めたこと。20行以内、1行1件。書いたら最後の発言は「引き継ぎを書いた」だけにする。"
     }
 
-    public static func resume(handoff: String?, timeline: [String]) -> String {
-        var parts = ["\(marker) \(resumeHeading)。リードが「人格と記憶を読み直す」を押したので、Wing が /clear した。読み直す前の自分が残した引き継ぎと、今日の journal の時刻つきの行を渡す。これを踏まえて続きから話す（返事は「読み直した」と、続いている話を1〜2行で）。"]
+    public static func resume(handoff: String?, timeline: [String], user: String = AgentConfig.defaultCallName) -> String {
+        var parts = ["\(marker) \(resumeHeading)。\(user)が「人格と記憶を読み直す」を押したので、Wing が /clear した。読み直す前の自分が残した引き継ぎと、今日の journal の時刻つきの行を渡す。これを踏まえて続きから話す（返事は「読み直した」と、続いている話を1〜2行で）。"]
         if let handoff = handoff?.trimmingCharacters(in: .whitespacesAndNewlines), !handoff.isEmpty {
             parts.append("## 引き継ぎ\n\(handoff)")
         } else {

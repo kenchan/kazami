@@ -26,10 +26,10 @@ public enum RoutineCatalog {
             summary: "今日の予定・期限・止まっているものを朝にまとめる",
             schedule: "weekdays 09:00",
             steps: """
-            Give the lead a short start-of-day briefing.
+            Give the user a short start-of-day briefing.
             1. Today's schedule: if a calendar tool (an MCP server or connector for a calendar) is available, list today's meetings with times. If none is available, say so in one line.
             2. Deadlines: look for due dates mentioned in recent sessions (Claude Code, Codex and other agent CLIs whose history exists on this machine), memory/ and journal/ of this home.
-            3. Stalled work: agents that are blocked or waiting for the lead (`hc ls --table`), and sessions that ended on a question to the lead.
+            3. Stalled work: agents that are blocked or waiting for the user (`hc ls --table`), and sessions that ended on a question to the user.
             Reply with at most 8 lines: meetings, deadlines, stalled items, then at most one suggestion for the first thing to do.
             """,
             builtIn: false),
@@ -38,8 +38,8 @@ public enum RoutineCatalog {
             summary: "今日やったことと、明日に持ち越すものを夕方にまとめる",
             schedule: "weekdays 18:00",
             steps: """
-            Give the lead a short end-of-day wrap-up.
-            1. What the lead worked on today: read today's prompts the lead typed in the session histories that exist on this machine (Claude Code, Codex and other agent CLIs), and today's journal/.
+            Give the user a short end-of-day wrap-up.
+            1. What the user worked on today: read today's prompts the user typed in the session histories that exist on this machine (Claude Code, Codex and other agent CLIs), and today's journal/.
             2. What is left open: unfinished threads, questions still waiting for an answer, agents still running or blocked.
             3. Tomorrow: if a calendar tool is available, tomorrow's first meetings.
             Reply with at most 8 lines: done today, carried over, tomorrow, and at most one suggestion for what to queue for tomorrow.
@@ -50,7 +50,7 @@ public enum RoutineCatalog {
             summary: "会議が近づいたら、資料や関連する話をそろえる",
             schedule: "every 30m 08:30-18:30",
             steps: """
-            Prepare the lead for their next meeting.
+            Prepare the user for their next meeting.
             1. If no calendar tool is available, reply HEARTBEAT_OK.
             2. Find a meeting that starts within the next 45 minutes. If there is none, or journal/ already has prep for it today, reply HEARTBEAT_OK.
             3. Gather what helps: the event's description and attachments, related documents or threads you can read with the tools available (docs, chat, mail search), and earlier sessions or memory/ that mention its topic or attendees.
@@ -62,9 +62,9 @@ public enum RoutineCatalog {
             summary: "1週間の成果・止まったこと・来週の優先を週末にまとめる",
             schedule: "fri 17:00",
             steps: """
-            Give the lead a weekly review.
-            1. This week's work: the prompts the lead typed over the last 7 days in the session histories on this machine, and journal/ of the week.
-            2. Done, stalled, and recurring: what was finished, what stopped and why, and work the lead repeated by hand.
+            Give the user a weekly review.
+            1. This week's work: the prompts the user typed over the last 7 days in the session histories on this machine, and journal/ of the week.
+            2. Done, stalled, and recurring: what was finished, what stopped and why, and work the user repeated by hand.
             3. Next week: if a calendar tool is available, notable meetings next week.
             Reply with at most 10 lines, ending with at most one suggestion for next week's priority.
             """,
@@ -143,7 +143,7 @@ public struct RoutineStore: Sendable {
         return routines().first { $0.id == id }?.enabled ?? false
     }
 
-    /// Turns a routine on or off, creating its file from the catalog the first time; edits the lead made are kept.
+    /// Turns a routine on or off, creating its file from the catalog the first time; edits the user made are kept.
     public func setEnabled(_ id: String, _ enabled: Bool) throws {
         if id == RoutineCatalog.waitingReminderID {
             var config = home.loadConfig()
@@ -188,18 +188,18 @@ public enum RoutinePrompt {
         return f.string(from: now)
     }
 
-    static let rules = "読むだけで済ませる: ファイルを読む、`hc ls`・`hc read`、MCP やコネクタで予定・文書・メッセージを読むのはよい。送信・投稿・作成・変更・削除はしない（このホームの journal/ と memory/ への書き込みだけは可）。返事はリードの言葉（CLAUDE.md・soul.md）で書く。"
+    static let rules = "読むだけで済ませる: ファイルを読む、`hc ls`・`hc read`、MCP やコネクタで予定・文書・メッセージを読むのはよい。送信・投稿・作成・変更・削除はしない（このホームの journal/ と memory/ への書き込みだけは可）。返事は CLAUDE.md・soul.md の言葉で書く。"
 
-    public static func routine(_ r: Routine, now: Date) -> String {
-        "\(routineMarker) \(r.title) \(stamp(now))。あなたはルーチン「\(r.title)」を1回実行するために wing アプリが起動したエージェントで、最後の発言だけが Wing の吹き出しでリードに届く。routines/\(r.id).md の手順を行い、journal/\(day(now)).md に「## HH:MM \(r.title)」の見出しで見たことを数行書いてから答える。\(rules)手順に使える道具が無い項目は、そう一言書いて飛ばす。伝えることが無ければ、最後の発言は \(HeartbeatPrompt.okToken) だけにする。提案は最大1つで、「やって」と言われたら窓口のエージェント（wing-agent）が何をするかを書く。"
+    public static func routine(_ r: Routine, now: Date, user: String = AgentConfig.defaultCallName) -> String {
+        "\(routineMarker) \(r.title) \(stamp(now))。あなたはルーチン「\(r.title)」を1回実行するために wing アプリが起動したエージェントで、最後の発言だけが Wing の吹き出しで\(user)に届く。routines/\(r.id).md の手順を行い、journal/\(day(now)).md に「## HH:MM \(r.title)」の見出しで見たことを数行書いてから答える。\(rules)手順に使える道具が無い項目は、そう一言書いて飛ばす。伝えることが無ければ、最後の発言は \(HeartbeatPrompt.okToken) だけにする。提案は最大1つで、「やって」と言われたら窓口のエージェント（wing-agent）が何をするかを書く。"
     }
 
-    public static func briefing(now: Date, catalog: [RoutineTemplate] = RoutineCatalog.all) -> String {
+    public static func briefing(now: Date, user: String = AgentConfig.defaultCallName, catalog: [RoutineTemplate] = RoutineCatalog.all) -> String {
         let list = catalog.map { "- \($0.id): \($0.title) — \($0.summary)" }.joined(separator: "\n")
         return """
-        \(briefingMarker) \(stamp(now))。あなたはこのホームの wing（CLAUDE.md・soul.md の人格）で、リードと初めて会う。wing アプリが初回のブリーフィングのために起動したエージェントで、最後の発言だけが Wing の吹き出しでリードに届く。
-        1. この環境をざっと見る: 使えるスキル（`~/.claude/skills/*/SKILL.md` と `~/.claude/plugins/cache/*/*/*/skills/*/SKILL.md` の先頭）、MCP サーバーとツール（ツール一覧と `claude mcp list`）、最近1週間のセッションの傾向（Claude Code の `~/.claude/history.jsonl`、ほかのエージェント CLI の履歴があればそれも。リードが打った発言だけ）、`hc ls --table`
-        2. 次の定番ルーチンから、この環境とリードの仕事に合うものを3〜5個選ぶ。それぞれ、この環境のどの道具で中身を合わせるかを一言添える:
+        \(briefingMarker) \(stamp(now))。あなたはこのホームの wing（CLAUDE.md・soul.md の人格）で、\(user)と初めて会う。wing アプリが初回のブリーフィングのために起動したエージェントで、最後の発言だけが Wing の吹き出しで\(user)に届く。
+        1. この環境をざっと見る: 使えるスキル（`~/.claude/skills/*/SKILL.md` と `~/.claude/plugins/cache/*/*/*/skills/*/SKILL.md` の先頭）、MCP サーバーとツール（ツール一覧と `claude mcp list`）、最近1週間のセッションの傾向（Claude Code の `~/.claude/history.jsonl`、ほかのエージェント CLI の履歴があればそれも。\(user)が打った発言だけ）、`hc ls --table`
+        2. 次の定番ルーチンから、この環境と\(user)の仕事に合うものを3〜5個選ぶ。それぞれ、この環境のどの道具で中身を合わせるかを一言添える:
         \(list)
         3. journal/\(day(now)).md に「## HH:MM 初回のブリーフィング」の見出しで、見たことを数行書く
         最後の発言は、短い自己紹介（2行）→ 環境で気づいたこと（3行まで）→ おすすめのルーチンを1行ずつ（理由つき）→ 「どれを有効にする？」の順に書き、最後の行は必ず `\(routinesLine) <id>, <id>, ...`（選んだ id をカンマ区切り）にする。\(rules)

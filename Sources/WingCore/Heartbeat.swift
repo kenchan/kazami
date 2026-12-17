@@ -83,7 +83,7 @@ public enum HeartbeatPolicy {
         if settings.isQuiet(at: now, calendar: calendar) { return .wait("静かな時間帯") }
         if patrolRunning { return .wait("見回り中") }
         if let lastUserActivity, now.timeIntervalSince(lastUserActivity) < settings.userQuietMinutes * 60 {
-            return .wait("リードと話している最中")
+            return .wait("ユーザーと話している最中")
         }
         let sinceBeat = now.timeIntervalSince(lastBeat)
         if settings.events, !triggers.isEmpty, sinceBeat >= settings.eventCooldownMinutes * 60 {
@@ -101,13 +101,13 @@ public enum HeartbeatPrompt {
     public static let marker = "[wing heartbeat]"
     public static let okToken = "HEARTBEAT_OK"
 
-    public static func make(kind: PatrolKind = .actions, now: Date, reasons: [String]) -> String {
+    public static func make(kind: PatrolKind = .actions, now: Date, reasons: [String], user: String = AgentConfig.defaultCallName) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "ja_JP")
         f.dateFormat = "yyyy-MM-dd(E) HH:mm"
         let day = DateFormatter()
         day.dateFormat = "yyyy-MM-dd"
-        return "\(marker) \(kind.title) \(f.string(from: now)) きっかけ: \(reasons.joined(separator: " / "))。あなたはこの1回の\(kind.title)のために起動された見回り役で、最後の発言だけが Wing に届く。\(kind.procedureFile) と \(kind.logPath) を読み、「見るもの」の各項目を省かずに実際に実行して、journal/\(day.string(from: now)).md に「## HH:MM \(kind.title)」の見出しで項目ごとに見た結果を1行ずつ追記してから提案を決めて（journal を書かずに終えない）。\(kind == .actions ? "リードの判断待ちで半日以上止まっているものは、前回と同じでもリマインドとして提案してよい。" : "")\(kind == .improve ? ImproveScope.of(reasons)?.instruction ?? "" : "")提案は最大1つ。無ければ最後の発言は \(okToken) だけにする。"
+        return "\(marker) \(kind.title) \(f.string(from: now)) きっかけ: \(reasons.joined(separator: " / "))。あなたはこの1回の\(kind.title)のために起動された見回り役で、最後の発言だけが Wing に届く。\(kind.procedureFile) と \(kind.logPath) を読み、「見るもの」の各項目を省かずに実際に実行して、journal/\(day.string(from: now)).md に「## HH:MM \(kind.title)」の見出しで項目ごとに見た結果を1行ずつ追記してから提案を決めて（journal を書かずに終えない）。\(kind == .actions ? "\(user)の判断待ちで半日以上止まっているものは、前回と同じでもリマインドとして提案してよい。" : "")\(kind == .improve ? ImproveScope.of(reasons)?.instruction ?? "" : "")提案は最大1つ。無ければ最後の発言は \(okToken) だけにする。"
     }
 
     public static let manualReason = "手動"

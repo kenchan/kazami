@@ -52,7 +52,7 @@ private func at(_ hour: Int, _ minute: Int = 0) -> Date {
 
     @Test func waitsWhilePatrollingUserTalkingOrQuietHours() {
         #expect(decide(running: true) == .wait("見回り中"))
-        #expect(decide(user: at(13, 55)) == .wait("リードと話している最中"))
+        #expect(decide(user: at(13, 55)) == .wait("ユーザーと話している最中"))
         #expect(decide(now: at(23), lastBeat: at(21)) == .wait("静かな時間帯"))
         #expect(decide(user: at(13, 49)) == .beat(["定期"]))
     }

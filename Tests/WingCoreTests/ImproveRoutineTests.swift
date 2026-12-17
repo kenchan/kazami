@@ -42,7 +42,7 @@ private func at(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
 
     @Test func eachTriggerFires() {
         #expect(decide(at(16, 11, 5), last: at(16, 8), triggers: [.times]) == ["定時"])
-        #expect(decide(at(16, 12), last: at(16, 8), ImproveSignals(lastActivity: at(16, 11, 20)), triggers: [.idle]) == ["リードの手が空いた（40分）"])
+        #expect(decide(at(16, 12), last: at(16, 8), ImproveSignals(lastActivity: at(16, 11, 20)), triggers: [.idle]) == ["ユーザーの手が空いた（40分）"])
         #expect(decide(at(16, 19), last: at(16, 12), ImproveSignals(lastActivity: at(16, 18, 40)), triggers: [.endOfDay]) == ["一日の区切り"])
         #expect(decide(at(16, 13), last: at(16, 8), ImproveSignals(newSessions: 12), triggers: [.sessionCount]) == ["新しいセッションが12件"])
         #expect(decide(at(16, 13), last: at(16, 8), ImproveSignals(catalogAdded: ["skill:x"]), triggers: [.catalogChange]) == ["道具が増えた: skill:x"])

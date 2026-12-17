@@ -61,7 +61,7 @@ final class HeartbeatScheduler {
             triggers: triggers)
         if case .beat(let reasons) = decision {
             triggers = []
-            run(.patrol(.actions), session, reasons: reasons, prompt: HeartbeatPrompt.make(kind: .actions, now: now, reasons: reasons))
+            run(.patrol(.actions), session, reasons: reasons, prompt: HeartbeatPrompt.make(kind: .actions, now: now, reasons: reasons, user: session.config.callName))
         }
 
         if ticks % 10 == 0 { refreshSignals(session, state: &state) }
@@ -73,7 +73,7 @@ final class HeartbeatScheduler {
             try? session.home.saveState(state)
             signals.catalogAdded = []
             signals.newSessions = 0
-            run(.patrol(.improve), session, reasons: reasons, prompt: HeartbeatPrompt.make(kind: .improve, now: now, reasons: reasons))
+            run(.patrol(.improve), session, reasons: reasons, prompt: HeartbeatPrompt.make(kind: .improve, now: now, reasons: reasons, user: session.config.callName))
         }
 
         for (routine, _) in session.routineStore.due(now: now, lastRuns: state.routineRuns ?? [:], since: .distantPast) {
@@ -82,7 +82,7 @@ final class HeartbeatScheduler {
 
         if config.briefedAt == nil, !briefingTried {
             briefingTried = true
-            run(.briefing, session, reasons: ["初回"], prompt: RoutinePrompt.briefing(now: now))
+            run(.briefing, session, reasons: ["初回"], prompt: RoutinePrompt.briefing(now: now, user: session.config.callName))
         }
     }
 
@@ -100,11 +100,11 @@ final class HeartbeatScheduler {
     }
 
     private func runRoutine(_ routine: Routine, _ session: AgentSession) {
-        run(.routine(routine), session, reasons: [routine.schedule], prompt: RoutinePrompt.routine(routine, now: Date()))
+        run(.routine(routine), session, reasons: [routine.schedule], prompt: RoutinePrompt.routine(routine, now: Date(), user: session.config.callName))
     }
 
     private func patrol(_ kind: PatrolKind, _ session: AgentSession, reasons: [String]) {
-        run(.patrol(kind), session, reasons: reasons, prompt: HeartbeatPrompt.make(kind: kind, now: Date(), reasons: reasons))
+        run(.patrol(kind), session, reasons: reasons, prompt: HeartbeatPrompt.make(kind: kind, now: Date(), reasons: reasons, user: session.config.callName))
     }
 
     private func run(_ job: PatrolJob, _ session: AgentSession, reasons: [String], prompt: String) {

@@ -49,12 +49,14 @@ private func home() throws -> AgentHome {
         let at = cal.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 14, minute: 5))!
         let f = PatrolFinding(id: "x", at: at, reasons: ["定期"], text: "done が15件残ってる。\n片づける？")
         let line = Patrol.journalLine(f, answer: "今はいい", at: at.addingTimeInterval(600))
-        #expect(line == "- 14:15 リードの返事（待ちの巡回）: 今はいい（14:05 の提案「done が15件残ってる。」） → 却下。同じ提案を繰り返さない")
+        #expect(line == "- 14:15 ユーザーの返事（待ちの巡回）: 今はいい（14:05 の提案「done が15件残ってる。」） → 却下。同じ提案を繰り返さない")
         try h.appendJournal(line, at: at)
         try h.appendJournal("- 2行目", at: at)
         let journal = try String(contentsOf: h.url.appendingPathComponent("journal/2026-12-16.md"), encoding: .utf8)
         #expect(journal == "# 2026-12-16\n\(line)\n- 2行目\n")
         #expect(Patrol.acceptMessage(f).hasPrefix("[見回りの提案]"))
+        #expect(Patrol.acceptMessage(f, user: "ハルさん").contains("ハルさんが「やって」と答えた"))
+        #expect(Patrol.journalLine(f, answer: "今はいい", at: at, user: "ハルさん").contains(" ハルさんの返事（"))
     }
 
     @Test func findingsSitAmongMessagesByTime() {

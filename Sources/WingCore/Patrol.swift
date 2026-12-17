@@ -124,18 +124,18 @@ public enum Patrol {
         text.hasPrefix(acceptMarker)
     }
 
-    public static func acceptMessage(_ finding: PatrolFinding) -> String {
-        "\(acceptMarker) \(finding.displayTitle)の提案に、リードが「\(acceptReply)」と答えた。実行して。\n\n\(finding.text)"
+    public static func acceptMessage(_ finding: PatrolFinding, user: String = AgentConfig.defaultCallName) -> String {
+        "\(acceptMarker) \(finding.displayTitle)の提案に、\(user)が「\(acceptReply)」と答えた。実行して。\n\n\(finding.text)"
     }
 
     private static func summary(_ finding: PatrolFinding) -> String {
         finding.text.split(separator: "\n").first.map(String.init) ?? finding.text
     }
 
-    public static func journalLine(_ finding: PatrolFinding, answer: String, at date: Date) -> String {
+    public static func journalLine(_ finding: PatrolFinding, answer: String, at date: Date, user: String = AgentConfig.defaultCallName) -> String {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
-        return "- \(f.string(from: date)) リードの返事（\(finding.displayTitle)）: \(answer)（\(f.string(from: finding.at)) の提案「\(summary(finding))」）"
+        return "- \(f.string(from: date)) \(user)の返事（\(finding.displayTitle)）: \(answer)（\(f.string(from: finding.at)) の提案「\(summary(finding))」）"
             + (answer == declineReply ? " → 却下。同じ提案を繰り返さない" : "")
     }
 
@@ -250,7 +250,7 @@ extension AgentHome {
     public func appendPatrolLog(_ line: String, path: String, title: String) throws {
         let file = url.appendingPathComponent(path)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let existing = (try? String(contentsOf: file, encoding: .utf8)) ?? "# \(title)の提案とリードの返事（Wing が書く）\n"
+        let existing = (try? String(contentsOf: file, encoding: .utf8)) ?? "# \(title)の提案とユーザーの返事（Wing が書く）\n"
         try (existing + (existing.hasSuffix("\n") ? "" : "\n") + line + "\n").write(to: file, atomically: true, encoding: .utf8)
     }
 

@@ -145,7 +145,7 @@ public enum ImprovePolicy {
                 }
             case .idle:
                 if let last = signals.lastActivity, let idleFor, idleFor >= s.idleMinutes * 60, lastImprove < last {
-                    reasons.append("リードの手が空いた（\(Int(idleFor / 60))分）")
+                    reasons.append("ユーザーの手が空いた（\(Int(idleFor / 60))分）")
                 }
             }
         }
