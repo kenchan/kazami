@@ -160,6 +160,12 @@ public struct HCClient: Sendable {
         _ = try await run("/usr/bin/open", ["-a", "Terminal", commandFile.path])
     }
 
+    public func focusInHerdr(_ terminal: String) async throws {
+        guard let herdr = herdrAppPath else { throw HCError.notFound("herdr-app") }
+        _ = try await run(herdr, ["do", "agent.focus", "--terminal", terminal])
+        _ = try await run("/usr/bin/open", ["-b", "dev.herdr.app"])
+    }
+
     private func showInHerdr(_ herdr: String, terminal: String, spaceName: String, folder: String) async throws {
         let layout = try JSONDecoder().decode(HerdrLayout.self, from: try await run(herdr, ["ls"]))
         if let viewer = layout.viewer(spaceName: spaceName) {

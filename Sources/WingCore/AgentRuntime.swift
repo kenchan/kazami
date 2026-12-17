@@ -6,6 +6,8 @@ public protocol AgentRuntime: Sendable {
     func send(_ address: String, text: String) async throws
     func events(_ address: String) -> AsyncStream<HCEvent>
     func openInTerminal(_ address: String) async throws
+    func terminals() async throws -> [TerminalSummary]
+    func focus(_ terminal: String) async throws
 }
 
 public protocol HCCommands: Sendable {
@@ -15,6 +17,11 @@ public protocol HCCommands: Sendable {
     func send(_ terminal: String, text: String) async throws
     func events(_ terminal: String) -> AsyncStream<HCEvent>
     func openViewer(_ terminal: String, spaceName: String, folder: String, commandFile: URL) async throws
+    func focusInHerdr(_ terminal: String) async throws
+}
+
+extension HCCommands {
+    public func focusInHerdr(_ terminal: String) async throws { throw HCError.notFound("herdr-app") }
 }
 
 extension HCClient: HCCommands {}
@@ -103,5 +110,16 @@ public struct HCClaudeRuntime: AgentRuntime {
     public func openInTerminal(_ address: String) async throws {
         try await hc.openViewer(address, spaceName: terminalName, folder: home.url.standardizedFileURL.path,
                                 commandFile: home.url.appendingPathComponent(".wing/attach.command"))
+    }
+
+    public func terminals() async throws -> [TerminalSummary] {
+        try await hc.listTerminals()
+    }
+
+    /// Brings a terminal's Herdr pane forward, or opens a viewer when it has none.
+    public func focus(_ terminal: String) async throws {
+        if (try? await hc.focusInHerdr(terminal)) != nil { return }
+        try await hc.openViewer(terminal, spaceName: terminal, folder: home.url.standardizedFileURL.path,
+                                commandFile: home.url.appendingPathComponent(".wing/attach-\(terminal).command"))
     }
 }

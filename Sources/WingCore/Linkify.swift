@@ -15,8 +15,32 @@ public enum Linkify {
     private static let pathPattern = try! NSRegularExpression(pattern: #"(?<![\w/.:~-])(?:~/|/)[^\s<>"'`「」『』（）、。，*]*"#)
     private static let trailing = CharacterSet(charactersIn: ".,:;!?)]}>")
 
+    /// Links Wing opens itself: `wing://focus?terminal=<id>` brings that hc terminal forward.
+    public static func focusURL(terminal: String) -> URL {
+        var c = URLComponents()
+        c.scheme = "wing"
+        c.host = "focus"
+        c.queryItems = [URLQueryItem(name: "terminal", value: terminal)]
+        return c.url!
+    }
+
+    public static func focusTerminal(of url: URL) -> String? {
+        guard url.scheme == "wing", url.host == "focus" else { return nil }
+        return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "terminal" }?.value
+    }
+
+    /// The words that name a running hc terminal, its ID and its name, mapped to the ID.
+    public static func terminalWords(_ terminals: [TerminalSummary]) -> [String: String] {
+        var words: [String: String] = [:]
+        for t in terminals {
+            words[t.address] = t.address
+            if let name = t.name, !name.isEmpty { words[name] = t.address }
+        }
+        return words
+    }
+
     public static func matches(in text: String, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
-                               home: String = NSHomeDirectory()) -> [Match] {
+                               home: String = NSHomeDirectory(), terminals: [String: String] = [:]) -> [Match] {
         let ns = text as NSString
         var found: [(NSRange, URL)] = []
         for m in urlPattern.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
@@ -35,6 +59,15 @@ public enum Linkify {
             guard exists(full) else { continue }
             found.append((NSRange(location: m.range.location, length: (raw as NSString).length), URL(fileURLWithPath: full)))
         }
+        // Longer words first, so "fix-login-2" is not linked as "fix-login".
+        for (word, id) in terminals.sorted(by: { $0.key.count > $1.key.count }) {
+            let escaped = NSRegularExpression.escapedPattern(for: word)
+            guard let regex = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9_./-])"# + escaped + #"(?![A-Za-z0-9_/-])"#) else { continue }
+            for m in regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+            where !found.contains(where: { NSIntersectionRange($0.0, m.range).length > 0 }) {
+                found.append((m.range, focusURL(terminal: id)))
+            }
+        }
         return found.sorted { $0.0.location < $1.0.location }.compactMap { range, url in
             guard let r = Range(range, in: text) else { return nil }
             return Match(start: text.distance(from: text.startIndex, to: r.lowerBound), length: text[r].count, url: url)
@@ -51,9 +84,10 @@ public enum Linkify {
     }
 
     /// Links the matches in an attributed string, leaving links it already has (Markdown) alone.
-    public static func apply(to attributed: inout AttributedString, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) {
+    public static func apply(to attributed: inout AttributedString, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+                             terminals: [String: String] = [:]) {
         let text = String(attributed.characters)
-        for m in matches(in: text, exists: exists) {
+        for m in matches(in: text, exists: exists, terminals: terminals) {
             let start = attributed.characters.index(attributed.startIndex, offsetBy: m.start)
             let end = attributed.characters.index(start, offsetBy: m.length)
             if attributed[start..<end].runs.contains(where: { $0.link != nil }) { continue }

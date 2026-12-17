@@ -36,4 +36,29 @@ import Testing
         #expect(linked.map(\.1.absoluteString).first == "https://github.com/o/r/pull/1")
         #expect(linked.last?.1.isFileURL == true)
     }
+
+    @Test func runningTerminalsAreLinkedByIDAndName() {
+        let words = Linkify.terminalWords([
+            TerminalSummary(address: "t180", name: "fix-login"),
+            TerminalSummary(address: "t181", name: "fix-login-2"),
+            TerminalSummary(address: "t17x", name: nil),
+        ])
+        func focus(_ text: String) -> [String] {
+            Linkify.matches(in: text, exists: existing.contains, home: "/Users/k", terminals: words).map { m in
+                let s = text.index(text.startIndex, offsetBy: m.start)
+                return "\(text[s..<text.index(s, offsetBy: m.length)]) → \(Linkify.focusTerminal(of: m.url) ?? m.url.absoluteString)"
+            }
+        }
+        #expect(focus("子の fix-login（t180）を起こした。fix-login-2 と t17x も") ==
+                ["fix-login → t180", "t180 → t180", "fix-login-2 → t181", "t17x → t17x"])
+        #expect(focus("t1800 や xfix-login、/tmp/fix-login、fix-login_old はそのまま") == [])
+        #expect(focus("終わった: fix-login.") == ["fix-login → t180"])
+    }
+
+    @Test func focusURLRoundTrips() {
+        let url = Linkify.focusURL(terminal: "t180")
+        #expect(url.absoluteString == "wing://focus?terminal=t180")
+        #expect(Linkify.focusTerminal(of: url) == "t180")
+        #expect(Linkify.focusTerminal(of: URL(string: "https://example.com/?terminal=t1")!) == nil)
+    }
 }

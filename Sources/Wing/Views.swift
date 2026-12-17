@@ -48,6 +48,8 @@ struct ChatView: View {
             Divider()
             input
         }
+        .environment(\.terminalWords, session.terminalWords)
+        .environment(\.openURL, OpenURLAction { session.open($0) })
         .onAppear { inputFocused = true }
         .sheet(isPresented: $showingSettings) { SettingsSheet(session: session) }
         .sheet(isPresented: $showingJournal) { JournalSheet(home: session.home) }
@@ -157,6 +159,7 @@ struct Bubble: View {
     let message: ChatMessage
     let agentName: String
     let userName: String?
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         switch message.speaker {
@@ -174,15 +177,23 @@ struct Bubble: View {
             }
         case .peer(let from):
             HStack {
-                bubble(fill: Color.orange.opacity(0.15), foreground: .primary, label: from)
+                bubble(fill: Color.orange.opacity(0.15), foreground: .primary, label: from,
+                       link: from.split(separator: " ").first.map { Linkify.focusURL(terminal: String($0)) })
                 Spacer(minLength: 40)
             }
         }
     }
 
-    private func bubble(fill: Color, foreground: Color, label: String?) -> some View {
+    private func bubble(fill: Color, foreground: Color, label: String?, link: URL? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            if let label { Text(label).font(.caption2).foregroundStyle(foreground.opacity(0.7)) }
+            if let label {
+                if let link {
+                    Text(label).font(.caption2).foregroundStyle(Color.accentColor).onTapGesture { openURL(link) }
+                        .help("Herdr でこの端末を前に出す")
+                } else {
+                    Text(label).font(.caption2).foregroundStyle(foreground.opacity(0.7))
+                }
+            }
             MessageText(text: message.text)
                 .foregroundStyle(foreground)
         }
@@ -191,20 +202,33 @@ struct Bubble: View {
         .background(RoundedRectangle(cornerRadius: 14).fill(fill))
     }
 
-    static func render(_ text: String) -> AttributedString {
+    static func render(_ text: String, terminals: [String: String] = [:]) -> AttributedString {
         var attributed = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
-        Linkify.apply(to: &attributed)
+        Linkify.apply(to: &attributed, terminals: terminals)
         return attributed
+    }
+}
+
+private struct TerminalWordsKey: EnvironmentKey {
+    static let defaultValue: [String: String] = [:]
+}
+
+extension EnvironmentValues {
+    /// Running hc terminals' IDs and names, mapped to the ID, for linking them in messages.
+    var terminalWords: [String: String] {
+        get { self[TerminalWordsKey.self] }
+        set { self[TerminalWordsKey.self] = newValue }
     }
 }
 
 /// A message body. Text with links is not made selectable.
 struct MessageText: View {
     let text: String
+    @Environment(\.terminalWords) private var terminals
 
     var body: some View {
-        let rendered = Bubble.render(text)
+        let rendered = Bubble.render(text, terminals: terminals)
         // Why not .textSelection(.enabled) on linked text: clicking a link in a selectable
         // SwiftUI Text spins forever inside NSTextView's link tracking (TextKit 2,
         // textSelectionsInteractingAtPoint). Such text stays a plain Text, whose links open

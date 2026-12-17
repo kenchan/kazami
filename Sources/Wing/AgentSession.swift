@@ -1,4 +1,7 @@
+import AppKit
 import Foundation
+import OSLog
+import SwiftUI
 import WingCore
 
 @MainActor
@@ -275,6 +278,42 @@ final class AgentSession: ObservableObject {
         }
     }
 
+    @Published private(set) var terminalWords: [String: String] = [:]
+    private static let linkLog = Logger(subsystem: "com.github.kenchan.wing", category: "links")
+
+    private func refreshTerminals() {
+        Task {
+            guard let list = try? await runtime.terminals() else { return }
+            let words = Linkify.terminalWords(list)
+            if words != terminalWords { terminalWords = words }
+        }
+    }
+
+    /// Opens a link clicked in the chat: a terminal comes forward in Herdr, a file opens in its app.
+    // Why not leave file links to SwiftUI's default action: a clicked local path did not open,
+    // and handling it here leaves a log line that shows whether the click arrived.
+    func open(_ url: URL) -> OpenURLAction.Result {
+        Self.linkLog.notice("open \(url.absoluteString, privacy: .public)")
+        if let terminal = Linkify.focusTerminal(of: url) {
+            Task {
+                do {
+                    try await runtime.focus(terminal)
+                } catch {
+                    addLocalNote("\(terminal) を前に出せませんでした: \(error.localizedDescription)")
+                }
+            }
+            return .handled
+        }
+        if url.isFileURL {
+            if !NSWorkspace.shared.open(url) {
+                Self.linkLog.error("NSWorkspace could not open \(url.path, privacy: .public)")
+                addLocalNote("開けませんでした: \(url.path)")
+            }
+            return .handled
+        }
+        return .systemAction
+    }
+
     func dismiss(_ id: UUID) {
         conversation.dismiss(id)
     }
@@ -342,6 +381,7 @@ final class AgentSession: ObservableObject {
     private func tick() {
         ticks += 1
         if ticks % 10 == 0 { resolveTranscript() }
+        if ticks % 50 == 1 { refreshTerminals() }
         if reload != nil, ticks % 5 == 0 { stepReload() }
         guard let tail else { return }
         var entries = tail.poll()
