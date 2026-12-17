@@ -59,8 +59,8 @@ kinds:
 - 待ちの巡回 (`wing-patrol-actions`, follows `PATROL-ACTIONS.md`): every
   `intervalMinutes` and on events from other agents; looks for things waiting on
   you (replies, approvals, blocked or stalled agents).
-- 効率化の巡回 (`wing-patrol-improve`, follows `PATROL-IMPROVE.md`): at
-  `improveTimes`; looks through past Claude Code, Codex and Antigravity CLI
+- 効率化の巡回 (`wing-patrol-improve`, follows `PATROL-IMPROVE.md`): on the
+  triggers in `heartbeat.improve`; looks through past Claude Code, Codex and Antigravity CLI
   sessions for repeated manual work that a skill, an MCP server or a scheduled
   run could take over.
 
@@ -71,6 +71,34 @@ is saved to `~/wing/.wing/patrol/<time>-<kind>.json`, logged to
 `HEARTBEAT_OK` shows nothing. Only 「やって」 sends the suggestion to wing-agent;
 「今はいい」 is only logged, so that kind does not suggest it again.
 
+`heartbeat.improve.triggers` picks any of:
+
+| Trigger | Fires when |
+|---|---|
+| `times` | at each of `times` |
+| `idle` | you have not typed into Wing, Claude Code, Codex or Antigravity CLI for `idleMinutes` (once per break) |
+| `endOfDay` | after `endOfDay`, once you have stopped for 15 minutes |
+| `sessionCount` | `sessionCount` new sessions have piled up since the last run |
+| `catalogChange` | a skill or MCP server was added |
+| `weekly` | at `weekly` (e.g. `fri 16:00`); this run looks back over the whole week |
+
+The default is `idle`, `catalogChange` and `weekly`, at most `maxPerDay` (2) runs
+a day and `minGapHours` (3) apart.
+
+## Routines and the first briefing
+
+The first time Wing runs for a home (no `briefedAt` in `wing.json`), it starts
+`wing-patrol-briefing`: the agent introduces itself, looks over the skills, MCP
+servers and recent sessions, and recommends 3–5 routines from Wing's catalog
+(morning briefing, evening wrap-up, meeting prep, weekly review, waiting-on-you
+reminders). Pick them in the bubble; you can switch them later in Settings.
+
+An enabled routine is a file in `~/wing/routines/<id>.md` (front matter with
+`schedule` and `enabled`, then the steps), which you can edit. At its time Wing
+runs it in its own agent (`wing-patrol-r-<id>`) and shows the result as a bubble.
+Routines only read and suggest; they never send anything. Schedules are
+`daily HH:MM`, `weekdays HH:MM`, `<mon…sun> HH:MM` or `every <N>m HH:MM-HH:MM`.
+
 ## Settings (`~/wing/wing.json`)
 
 | Key | Default | Meaning |
@@ -80,7 +108,7 @@ is saved to `~/wing/.wing/patrol/<time>-<kind>.json`, logged to
 | `terminalName` | `"wing-agent"` | hc terminal name |
 | `agentCommand` | `["claude"]` | Command started in the terminal, e.g. `["claude", "--model", "opus"]`. Wing appends `--resume <id>` when resuming, or `--session-id <new id>` otherwise. |
 | `design` / `avatar` | `"orb"` / – | Character design, or an image path that replaces it |
-| `heartbeat` | every 45 min, quiet 22:00–08:00 | `enabled`, `intervalMinutes`, `userQuietMinutes`, `quietHours`, `events`, `eventCooldownMinutes`, `longTaskMinutes` (待ちの巡回), `improveTimes` (効率化の巡回, default `["11:00", "17:00"]`, `[]` turns it off) |
+| `heartbeat` | every 45 min, quiet 22:00–08:00 | `enabled`, `intervalMinutes`, `userQuietMinutes`, `quietHours`, `events`, `eventCooldownMinutes`, `longTaskMinutes` (待ちの巡回), `improve` (効率化の巡回: `triggers`, `times`, `idleMinutes`, `endOfDay`, `sessionCount`, `weekly`, `maxPerDay`, `minGapHours`) |
 | `voice` | ⌃⌥W, 90 s silence | `enabled`, `shortcut`, `silenceSeconds`, `locale`, `pause` |
 | `voice.pause` | 1.0 / 4.0 / 2.0 s | When to send an utterance, judged from how the Japanese transcript ends: `closedSeconds` (a finished sentence or request), `openSeconds` (a connective such as けど・から, a comma or a filler), `unclearSeconds`; the word lists `closedEndings`, `openEndings`, `ambiguousEndings` (て・で, closed only when followed by 。), `fillers`, and the punctuation lists `closedPunctuation`, `openPunctuation`, `periods` |
 

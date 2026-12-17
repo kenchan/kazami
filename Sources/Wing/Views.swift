@@ -90,8 +90,12 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(session.conversation.messages) { m in
-                        if session.conversation.findings.contains(m.id) {
-                            FindingBubble(message: m, kind: session.patrolKind(of: m), answer: session.answer(for: m)) { accept in
+                        if let finding = session.finding(of: m), finding.isBriefing {
+                            BriefingBubble(message: m, recommended: finding.routines ?? [], answer: session.answer(for: m)) { ids in
+                                session.enableRoutines(ids, from: m)
+                            }
+                        } else if session.conversation.findings.contains(m.id) {
+                            FindingBubble(message: m, finding: session.finding(of: m), answer: session.answer(for: m)) { accept in
                                 session.respond(to: m, accept: accept)
                             }
                         } else {
@@ -310,15 +314,16 @@ struct SettingsSheet: View {
             }
             HStack {
                 ForEach(PatrolKind.allCases, id: \.self) { kind in
-                    Button(session.patrolling.contains(kind) ? "\(kind.title)中…" : "今すぐ\(kind.title)") {
+                    Button(session.isRunning(kind) ? "\(kind.title)中…" : "今すぐ\(kind.title)") {
                         session.requestPatrol?(kind, [HeartbeatPrompt.manualReason])
                         dismiss()
                     }
-                    .disabled(session.patrolling.contains(kind))
+                    .disabled(session.isRunning(kind))
                 }
-                Text(session.heartbeatNote ?? "待ち: \(Int(session.config.heartbeat.intervalMinutes)) 分ごと・効率化: \(session.config.heartbeat.improveTimes.joined(separator: " / "))（wing.json の heartbeat で変更）")
-                    .font(.caption).foregroundStyle(.secondary)
             }
+            Text(session.heartbeatNote ?? "待ち: \(Int(session.config.heartbeat.intervalMinutes)) 分ごと・効率化: \(session.config.heartbeat.improve.summary)（wing.json の heartbeat で変更）")
+                .font(.caption).foregroundStyle(.secondary)
+            RoutineSettings(session: session)
             HStack {
                 Button("人格と記憶を読み直す") {
                     session.reloadSoul()
@@ -372,14 +377,14 @@ struct VoiceSettingsRow: View {
 
 struct FindingBubble: View {
     let message: ChatMessage
-    var kind: PatrolKind? = nil
+    var finding: PatrolFinding? = nil
     let answer: String?
     let onAnswer: (Bool) -> Void
 
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
-                Label(kind.map { "見回り・\($0.title)" } ?? "見回り", systemImage: kind == .improve ? "wand.and.stars" : "binoculars")
+                Label(finding.map { ($0.title == nil ? "見回り・" : "ルーチン・") + $0.displayTitle } ?? "見回り", systemImage: icon)
                     .font(.caption2).foregroundStyle(.secondary)
                 Text(Bubble.render(message.text)).textSelection(.enabled)
                 if let answer {
@@ -398,6 +403,97 @@ struct FindingBubble: View {
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.accentColor.opacity(0.35)))
             Spacer(minLength: 40)
         }
+    }
+}
+
+extension FindingBubble {
+    var icon: String {
+        guard let finding else { return "binoculars" }
+        if finding.title != nil { return "clock" }
+        return finding.kind == .improve ? "wand.and.stars" : "binoculars"
+    }
+}
+
+struct BriefingBubble: View {
+    let message: ChatMessage
+    let recommended: [String]
+    let answer: String?
+    let onEnable: ([String]) -> Void
+    @State private var chosen: Set<String> = []
+    @State private var touched = false
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("はじめまして", systemImage: "hand.wave").font(.caption2).foregroundStyle(.secondary)
+                Text(Bubble.render(message.text)).textSelection(.enabled)
+                if let answer {
+                    Text("→ \(answer)").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ForEach(RoutineCatalog.all) { r in
+                        Toggle(isOn: Binding(get: { selection.contains(r.id) }, set: { on in
+                            touched = true
+                            chosen = selection
+                            if on { chosen.insert(r.id) } else { chosen.remove(r.id) }
+                        })) {
+                            Text(r.title + (recommended.contains(r.id) ? "（おすすめ）" : "")).font(.callout)
+                        }
+                        .toggleStyle(.checkbox)
+                        .help(r.summary)
+                    }
+                    HStack {
+                        Button("選んだものを有効にする") { onEnable(RoutineCatalog.all.map(\.id).filter(selection.contains)) }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(selection.isEmpty)
+                        Button("今はいい") { onEnable([]) }
+                    }
+                    .controlSize(.small)
+                    Text("あとで設定画面からも入れ切りできます").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.accentColor.opacity(0.12)))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.accentColor.opacity(0.35)))
+            Spacer(minLength: 40)
+        }
+    }
+
+    private var selection: Set<String> { touched ? chosen : Set(recommended) }
+}
+
+struct RoutineSettings: View {
+    @ObservedObject var session: AgentSession
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("ルーチン").font(.headline)
+            ForEach(RoutineCatalog.all.filter { !$0.builtIn }) { r in
+                HStack {
+                    Toggle(isOn: Binding(get: { session.routineStore.isEnabled(r.id) }, set: { session.setRoutine(r.id, enabled: $0) })) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(r.title)
+                            Text("\(routine(r.id)?.schedule ?? r.schedule) — \(r.summary)")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    if let routine = routine(r.id), routine.enabled {
+                        Button(session.isRunning(.routine(routine)) ? "実行中…" : "今すぐ") { session.requestRoutine?(routine) }
+                            .controlSize(.small)
+                            .disabled(session.isRunning(.routine(routine)))
+                    }
+                }
+            }
+            if let builtIn = RoutineCatalog.template(RoutineCatalog.waitingReminderID) {
+                Text("\(builtIn.title)は待ちの巡回が受け持ちます（wing.json の heartbeat.enabled）").font(.caption).foregroundStyle(.secondary)
+            }
+            Text("定義は ~/wing/routines/ にあり、時刻（schedule）や手順は書き換えられます").font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+
+    private func routine(_ id: String) -> Routine? {
+        session.routineStore.routines().first { $0.id == id }
     }
 }
 

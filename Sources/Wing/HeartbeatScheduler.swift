@@ -23,6 +23,7 @@ final class HeartbeatScheduler {
         model.$session.compactMap { $0 }.sink { [weak self] session in
             session.onFinding = { finding in Notifier.post(title: session.config.name, body: finding.text) }
             session.requestPatrol = { [weak self] kind, reasons in self?.patrol(kind, session, reasons: reasons) }
+            session.requestRoutine = { [weak self] routine in self?.runRoutine(routine, session) }
             self?.watch(session)
         }.store(in: &cancellables)
     }
@@ -42,37 +43,79 @@ final class HeartbeatScheduler {
         }
     }
 
+    private var ticks = 0
+    private var signals = ImproveSignals()
+    private var briefingTried = false
+
     private func tick() {
         guard let session = model.session, session.address != nil else { return }
-        let state = session.home.loadState()
+        let now = Date()
+        let config = session.config
+        var state = session.home.loadState()
         let decision = HeartbeatPolicy.decide(
-            now: Date(),
-            settings: session.config.heartbeat,
+            now: now,
+            settings: config.heartbeat,
             lastBeat: state.lastHeartbeat ?? launchedAt,
             lastUserActivity: session.lastUserActivity,
-            patrolRunning: session.patrolling.contains(.actions),
+            patrolRunning: session.isRunning(.actions),
             triggers: triggers)
         if case .beat(let reasons) = decision {
             triggers = []
-            patrol(.actions, session, reasons: reasons)
+            run(.patrol(.actions), session, reasons: reasons, prompt: HeartbeatPrompt.make(kind: .actions, now: now, reasons: reasons))
         }
-        if HeartbeatPolicy.improveDue(now: Date(), settings: session.config.heartbeat, lastImprove: state.lastImprove ?? launchedAt,
-                                      lastUserActivity: session.lastUserActivity, patrolRunning: session.patrolling.contains(.improve)) {
-            patrol(.improve, session, reasons: ["定時"])
+
+        if ticks % 10 == 0 { refreshSignals(session, state: &state) }
+        ticks += 1
+        let runsToday = (state.improveRuns ?? []).filter { Calendar.current.isDate($0, inSameDayAs: now) }.count
+        if let reasons = ImprovePolicy.decide(now: now, heartbeat: config.heartbeat, lastImprove: state.lastImprove ?? launchedAt,
+                                              runsToday: runsToday, signals: signals, running: session.isRunning(.improve)) {
+            state.catalog = ImproveProbe(agentHome: session.home.url).catalog()
+            try? session.home.saveState(state)
+            signals.catalogAdded = []
+            signals.newSessions = 0
+            run(.patrol(.improve), session, reasons: reasons, prompt: HeartbeatPrompt.make(kind: .improve, now: now, reasons: reasons))
         }
+
+        for (routine, _) in session.routineStore.due(now: now, lastRuns: state.routineRuns ?? [:], since: .distantPast) {
+            runRoutine(routine, session)
+        }
+
+        if config.briefedAt == nil, !briefingTried {
+            briefingTried = true
+            run(.briefing, session, reasons: ["初回"], prompt: RoutinePrompt.briefing(now: now))
+        }
+    }
+
+    private func refreshSignals(_ session: AgentSession, state: inout AgentState) {
+        let probe = ImproveProbe(agentHome: session.home.url)
+        let catalog = probe.catalog()
+        if state.catalog == nil {
+            state.catalog = catalog
+            try? session.home.saveState(state)
+        }
+        signals = ImproveSignals(
+            lastActivity: [probe.lastTyped(), session.lastUserActivity].compactMap { $0 }.max(),
+            newSessions: probe.newSessions(since: state.lastImprove ?? launchedAt),
+            catalogAdded: catalog.filter { !(state.catalog ?? catalog).contains($0) })
+    }
+
+    private func runRoutine(_ routine: Routine, _ session: AgentSession) {
+        run(.routine(routine), session, reasons: [routine.schedule], prompt: RoutinePrompt.routine(routine, now: Date()))
     }
 
     private func patrol(_ kind: PatrolKind, _ session: AgentSession, reasons: [String]) {
-        guard let client, !session.patrolling.contains(kind) else { return }
-        let startedAt = Date()
-        session.patrolStarted(kind, reasons: reasons, at: startedAt)
-        Task {
-            let prompt = HeartbeatPrompt.make(kind: kind, now: startedAt, reasons: reasons)
-            let result = await Patrol.run(kind: kind, client: client, home: session.home, prompt: prompt)
-            session.patrolFinished(kind, result.outcome, reasons: reasons, startedAt: startedAt, problem: result.problem)
-        }
+        run(.patrol(kind), session, reasons: reasons, prompt: HeartbeatPrompt.make(kind: kind, now: Date(), reasons: reasons))
     }
 
+    private func run(_ job: PatrolJob, _ session: AgentSession, reasons: [String], prompt: String) {
+        guard let client, !session.isRunning(job) else { return }
+        let startedAt = Date()
+        session.jobStarted(job, reasons: reasons, at: startedAt)
+        Task {
+            let result = await Patrol.run(job: job, client: client, home: session.home, prompt: prompt)
+            session.jobFinished(job, result.outcome, reasons: reasons, startedAt: startedAt, problem: result.problem)
+        }
+    }
 }
 
 enum Notifier {

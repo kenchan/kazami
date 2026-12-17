@@ -13,6 +13,29 @@ public enum PatrolKind: String, Codable, CaseIterable, Sendable {
     public var timeLimit: TimeInterval { self == .actions ? 15 * 60 : 25 * 60 }
 }
 
+/// One run Wing hands to a short-lived agent: a patrol, a routine, or the first briefing.
+public struct PatrolJob: Hashable, Sendable {
+    public let key: String
+    public let title: String
+    public let terminalName: String
+    public let timeLimit: TimeInterval
+    public let logPath: String
+    public let kind: PatrolKind?
+
+    public static func patrol(_ kind: PatrolKind) -> PatrolJob {
+        PatrolJob(key: kind.rawValue, title: kind.title, terminalName: kind.terminalName, timeLimit: kind.timeLimit,
+                  logPath: kind.logPath, kind: kind)
+    }
+
+    public static func routine(_ r: Routine) -> PatrolJob {
+        PatrolJob(key: "routine:\(r.id)", title: r.title, terminalName: "\(Patrol.terminalPrefix)-r-\(r.id)", timeLimit: 20 * 60,
+                  logPath: "patrol-log/routines.md", kind: nil)
+    }
+
+    public static let briefing = PatrolJob(key: "briefing", title: "初回のブリーフィング", terminalName: "\(Patrol.terminalPrefix)-briefing",
+                                           timeLimit: 20 * 60, logPath: "patrol-log/routines.md", kind: nil)
+}
+
 /// One heartbeat's suggestion, kept by Wing so it survives restarts and can be answered.
 public struct PatrolFinding: Codable, Equatable, Identifiable, Sendable {
     public let id: String
@@ -21,9 +44,20 @@ public struct PatrolFinding: Codable, Equatable, Identifiable, Sendable {
     public let reasons: [String]
     public let text: String
     public var answer: String?
+    /// Set for routines and the briefing, whose bubbles are not a patrol kind.
+    public var title: String?
+    public var logPath: String?
+    /// Routine ids the first briefing recommends.
+    public var routines: [String]?
 
-    public init(id: String, kind: PatrolKind = .actions, at: Date, reasons: [String], text: String, answer: String? = nil) {
+    public init(id: String, kind: PatrolKind = .actions, at: Date, reasons: [String], text: String, answer: String? = nil,
+                job: PatrolJob? = nil, routines: [String]? = nil) {
         self.id = id
+        if let job, job.kind == nil {
+            title = job.title
+            logPath = job.logPath
+        }
+        self.routines = routines
         self.kind = kind
         self.at = at
         self.reasons = reasons
@@ -39,7 +73,14 @@ public struct PatrolFinding: Codable, Equatable, Identifiable, Sendable {
         reasons = try c.decode([String].self, forKey: .reasons)
         text = try c.decode(String.self, forKey: .text)
         answer = try c.decodeIfPresent(String.self, forKey: .answer)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        logPath = try c.decodeIfPresent(String.self, forKey: .logPath)
+        routines = try c.decodeIfPresent([String].self, forKey: .routines)
     }
+
+    public var displayTitle: String { title ?? kind.title }
+    public var log: String { logPath ?? kind.logPath }
+    public var isBriefing: Bool { routines != nil }
 
     public var message: ChatMessage {
         ChatMessage(id: "patrol-\(id)", speaker: .note, text: text, timestamp: at)
@@ -68,13 +109,17 @@ public enum Patrol {
     }
 
     public static func launchArguments(kind: PatrolKind, home: AgentHome, prompt: String) -> [String] {
+        launchArguments(job: .patrol(kind), home: home, prompt: prompt)
+    }
+
+    public static func launchArguments(job: PatrolJob, home: AgentHome, prompt: String) -> [String] {
         let path = home.url.standardizedFileURL.path
-        return ["run", "--bg", "--json", "--no-parent", "--name", kind.terminalName, "--label", "wing.patrol=\(path)",
+        return ["run", "--bg", "--json", "--no-parent", "--name", job.terminalName, "--label", "wing.patrol=\(path)",
                 "--cwd", path, "--"] + home.loadConfig().agentCommand + [prompt]
     }
 
     public static func acceptMessage(_ finding: PatrolFinding) -> String {
-        "[見回りの提案] \(finding.kind.title)（\(finding.kind.terminalName)）の提案に、リードが「\(acceptReply)」と答えた。実行して。\n\n\(finding.text)"
+        "[見回りの提案] \(finding.displayTitle)の提案に、リードが「\(acceptReply)」と答えた。実行して。\n\n\(finding.text)"
     }
 
     private static func summary(_ finding: PatrolFinding) -> String {
@@ -84,7 +129,7 @@ public enum Patrol {
     public static func journalLine(_ finding: PatrolFinding, answer: String, at date: Date) -> String {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
-        return "- \(f.string(from: date)) リードの返事（\(finding.kind.title)）: \(answer)（\(f.string(from: finding.at)) の提案「\(summary(finding))」）"
+        return "- \(f.string(from: date)) リードの返事（\(finding.displayTitle)）: \(answer)（\(f.string(from: finding.at)) の提案「\(summary(finding))」）"
             + (answer == declineReply ? " → 却下。同じ提案を繰り返さない" : "")
     }
 
@@ -110,13 +155,17 @@ extension Patrol {
     /// Runs one patrol in its own hc terminal and reads its answer from that terminal's
     /// own session record, so nothing of it reaches wing-agent's conversation.
     public static func run(kind: PatrolKind, client: HCClient, home: AgentHome, prompt: String) async -> (outcome: PatrolOutcome?, problem: String?) {
+        await run(job: .patrol(kind), client: client, home: home, prompt: prompt)
+    }
+
+    public static func run(job: PatrolJob, client: HCClient, home: AgentHome, prompt: String) async -> (outcome: PatrolOutcome?, problem: String?) {
         let path = home.url.standardizedFileURL.path
-        for leftover in (try? await client.listTerminals()) ?? [] where leftover.name == kind.terminalName && leftover.cwd == path {
+        for leftover in (try? await client.listTerminals()) ?? [] where leftover.name == job.terminalName && leftover.cwd == path {
             await client.remove(leftover.address)
         }
         let address: String
         do {
-            address = try await client.launch(Patrol.launchArguments(kind: kind, home: home, prompt: prompt))
+            address = try await client.launch(Patrol.launchArguments(job: job, home: home, prompt: prompt))
         } catch {
             return (nil, "見回りのエージェントを起動できません: \(error.localizedDescription)")
         }
@@ -126,7 +175,7 @@ extension Patrol {
         }
         var tail: TranscriptTail?
         var entries: [TranscriptEntry] = []
-        let deadline = Date().addingTimeInterval(kind.timeLimit)
+        let deadline = Date().addingTimeInterval(job.timeLimit)
         while Date() < deadline {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             if tail == nil, let hook = home.loadHookSession(terminal: address) {
@@ -140,7 +189,7 @@ extension Patrol {
                 return (nil, "見回りのエージェントが確認待ちで止まったので終了しました（\(detail.status?.msg ?? "")）")
             }
         }
-        return (nil, "見回りが \(Int(kind.timeLimit / 60)) 分で終わらなかったので終了しました")
+        return (nil, "\(Int(job.timeLimit / 60)) 分で終わらなかったので終了しました")
     }
 }
 
@@ -189,9 +238,13 @@ public struct PatrolStore: Sendable {
 
 extension AgentHome {
     public func appendPatrolLog(_ line: String, kind: PatrolKind) throws {
-        let file = url.appendingPathComponent(kind.logPath)
+        try appendPatrolLog(line, path: kind.logPath, title: kind.title)
+    }
+
+    public func appendPatrolLog(_ line: String, path: String, title: String) throws {
+        let file = url.appendingPathComponent(path)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let existing = (try? String(contentsOf: file, encoding: .utf8)) ?? "# \(kind.title)の提案とリードの返事（Wing が書く）\n"
+        let existing = (try? String(contentsOf: file, encoding: .utf8)) ?? "# \(title)の提案とリードの返事（Wing が書く）\n"
         try (existing + (existing.hasSuffix("\n") ? "" : "\n") + line + "\n").write(to: file, atomically: true, encoding: .utf8)
     }
 

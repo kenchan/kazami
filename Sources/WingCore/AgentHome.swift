@@ -9,6 +9,8 @@ public struct AgentConfig: Codable, Equatable, Sendable {
     public var heartbeat: HeartbeatSettings
     public var voice: VoiceSettings
     public var agentCommand: [String]
+    /// When the first briefing was shown; absent means Wing still owes the lead one.
+    public var briefedAt: Date?
 
     public init(name: String = "wing", avatar: String? = nil, userName: String? = nil, terminalName: String = "wing-agent", design: String? = nil,
                 heartbeat: HeartbeatSettings = HeartbeatSettings(), voice: VoiceSettings = VoiceSettings(),
@@ -35,6 +37,7 @@ public struct AgentConfig: Codable, Equatable, Sendable {
         voice = try c.decodeIfPresent(VoiceSettings.self, forKey: .voice) ?? defaults.voice
         let command = try c.decodeIfPresent([String].self, forKey: .agentCommand) ?? []
         agentCommand = command.isEmpty ? defaults.agentCommand : command
+        briefedAt = try c.decodeIfPresent(Date.self, forKey: .briefedAt)
     }
 }
 
@@ -42,6 +45,9 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var sessionID: String?
     public var lastHeartbeat: Date?
     public var lastImprove: Date?
+    public var improveRuns: [Date]?
+    public var catalog: [String]?
+    public var routineRuns: [String: Date]?
 
     public init(sessionID: String? = nil, lastHeartbeat: Date? = nil, lastImprove: Date? = nil) {
         self.lastImprove = lastImprove
@@ -92,6 +98,10 @@ public struct AgentHome: Sendable {
         let claudeMD = url.appendingPathComponent("CLAUDE.md")
         var current = (try? String(contentsOf: claudeMD, encoding: .utf8)) ?? ""
         var changed = false
+        if let old = current.range(of: "- routines/: 定期的にやることの定義（今は使っていない）") {
+            current.replaceSubrange(old, with: "- routines/: ルーチンの定義（wing アプリが時刻になると別のエージェントで実行する。有効・無効はアプリの設定画面か enabled 行で切り替える）")
+            changed = true
+        }
         if Templates.legacyHeartbeatMarkers.contains(where: current.contains), let start = current.range(of: Templates.heartbeatRulesHeading) {
             let rest = current[start.upperBound...]
             let end = rest.range(of: "\n## ")?.lowerBound ?? current.endIndex
@@ -240,7 +250,7 @@ enum Templates {
     \(skillRules)
 
     ## 置き場所
-    - routines/: 定期的にやることの定義（今は使っていない）
+    - routines/: ルーチンの定義（wing アプリが時刻になると別のエージェントで実行する。有効・無効はアプリの設定画面か enabled 行で切り替える）
     - journal/: 見回りの記録（日付ごとのファイル）
     """
 

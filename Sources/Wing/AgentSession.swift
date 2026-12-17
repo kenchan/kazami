@@ -51,45 +51,94 @@ final class AgentSession: ObservableObject {
         lastVoiceActivity = Date()
     }
 
-    @Published private(set) var patrolling: Set<PatrolKind> = []
+    @Published private(set) var running: Set<String> = []
     private var patrolFindings: [String: PatrolFinding] = [:]
     private var patrolStore: PatrolStore { PatrolStore(home: home) }
+    var routineStore: RoutineStore { RoutineStore(home: home) }
     var requestPatrol: ((PatrolKind, [String]) -> Void)?
+    var requestRoutine: ((Routine) -> Void)?
 
-    func patrolStarted(_ kind: PatrolKind, reasons: [String], at now: Date) {
+    func isRunning(_ kind: PatrolKind) -> Bool { running.contains(PatrolJob.patrol(kind).key) }
+    func isRunning(_ job: PatrolJob) -> Bool { running.contains(job.key) }
+
+    func jobStarted(_ job: PatrolJob, reasons: [String], at now: Date) {
         var state = home.loadState()
-        switch kind {
+        switch job.kind {
         case .actions: state.lastHeartbeat = now
-        case .improve: state.lastImprove = now
+        case .improve:
+            state.lastImprove = now
+            if !reasons.contains(HeartbeatPrompt.manualReason) {
+                state.improveRuns = ((state.improveRuns ?? []) + [now]).filter { now.timeIntervalSince($0) < 86400 * 2 }
+            }
+        case nil:
+            if job.key.hasPrefix("routine:") {
+                var runs = state.routineRuns ?? [:]
+                runs[String(job.key.dropFirst("routine:".count))] = now
+                state.routineRuns = runs
+            }
         }
         try? home.saveState(state)
-        patrolling.insert(kind)
-        heartbeatNote = "最後の見回り \(Self.timeFormatter.string(from: now)) \(kind.title)（\(reasons.joined(separator: " / "))）"
+        running.insert(job.key)
+        heartbeatNote = "最後の見回り \(Self.timeFormatter.string(from: now)) \(job.title)（\(reasons.joined(separator: " / "))）"
     }
 
-    func patrolFinished(_ kind: PatrolKind, _ outcome: PatrolOutcome?, reasons: [String], startedAt: Date, problem: String? = nil) {
-        patrolling.remove(kind)
+    func jobFinished(_ job: PatrolJob, _ outcome: PatrolOutcome?, reasons: [String], startedAt: Date, problem: String? = nil) {
+        running.remove(job.key)
         if let problem {
-            addLocalNote("\(kind.title): \(problem)")
+            addLocalNote("\(job.title): \(problem)")
             return
         }
         switch outcome {
         case .finding(let text):
-            let finding = PatrolFinding(id: "\(PatrolStore.id(for: startedAt))-\(kind.rawValue)", kind: kind, at: Date(), reasons: reasons, text: text)
+            var shown = text
+            var recommended: [String]?
+            if job == .briefing {
+                let parsed = RoutinePrompt.parseBriefing(text)
+                shown = parsed.text
+                recommended = parsed.routines
+                var config = home.loadConfig()
+                config.briefedAt = Date()
+                updateConfig(config)
+            }
+            let finding = PatrolFinding(id: "\(PatrolStore.id(for: startedAt))-\(job.key.replacingOccurrences(of: ":", with: "-"))",
+                                        kind: job.kind ?? .actions, at: Date(), reasons: reasons, text: shown, job: job, routines: recommended)
             try? patrolStore.save(finding)
-            try? home.appendPatrolLog(Patrol.logLine(suggested: finding), kind: kind)
+            try? home.appendPatrolLog(Patrol.logLine(suggested: finding), path: finding.log, title: finding.displayTitle)
             show(finding)
             attention = true
             onFinding?(finding.message)
         case .ok:
-            if reasons.contains(HeartbeatPrompt.manualReason) { addLocalNote("\(kind.title)完了・特になし") }
+            if reasons.contains(HeartbeatPrompt.manualReason) { addLocalNote("\(job.title)完了・特になし") }
         case nil:
-            addLocalNote("\(kind.title): 結果を読めませんでした")
+            addLocalNote("\(job.title): 結果を読めませんでした")
         }
     }
 
-    func patrolKind(of message: ChatMessage) -> PatrolKind? {
-        patrolFindings[message.id]?.kind
+    func finding(of message: ChatMessage) -> PatrolFinding? {
+        patrolFindings[message.id]
+    }
+
+    /// The lead's answer to the first briefing: turn on the routines they picked.
+    func enableRoutines(_ ids: [String], from message: ChatMessage) {
+        guard var finding = patrolFindings[message.id] else { return }
+        for id in ids { try? routineStore.setEnabled(id, true) }
+        config = home.loadConfig()
+        let titles = ids.compactMap { RoutineCatalog.template($0)?.title }
+        let reply = titles.isEmpty ? Patrol.declineReply : "有効にした: \(titles.joined(separator: "・"))"
+        answered[message.id] = reply
+        attention = false
+        finding.answer = reply
+        patrolFindings[message.id] = finding
+        try? patrolStore.save(finding)
+        try? home.appendJournal(Patrol.journalLine(finding, answer: reply, at: Date()), at: Date())
+        try? home.appendPatrolLog(Patrol.logLine(answered: finding, answer: reply, at: Date()), path: finding.log, title: finding.displayTitle)
+        objectWillChange.send()
+    }
+
+    func setRoutine(_ id: String, enabled: Bool) {
+        try? routineStore.setEnabled(id, enabled)
+        config = home.loadConfig()
+        objectWillChange.send()
     }
 
     private func show(_ finding: PatrolFinding) {
@@ -118,7 +167,7 @@ final class AgentSession: ObservableObject {
         patrolFindings[message.id] = finding
         try? patrolStore.save(finding)
         try? home.appendJournal(Patrol.journalLine(finding, answer: reply, at: Date()), at: Date())
-        try? home.appendPatrolLog(Patrol.logLine(answered: finding, answer: reply, at: Date()), kind: finding.kind)
+        try? home.appendPatrolLog(Patrol.logLine(answered: finding, answer: reply, at: Date()), path: finding.log, title: finding.displayTitle)
         if accept { send(Patrol.acceptMessage(finding)) }
     }
 

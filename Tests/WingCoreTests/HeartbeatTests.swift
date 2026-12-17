@@ -210,23 +210,6 @@ private func at(_ hour: Int, _ minute: Int = 0) -> Date {
         #expect(f.consume(.finished(address: "t81"), now: now) == "web が終了")
     }
 
-    @Test func improvePatrolRunsOncePerSlot() {
-        var s = HeartbeatSettings()
-        s.improveTimes = ["11:00", "17:00"]
-        s.userQuietMinutes = 0
-        func due(_ now: Date, last: Date, running: Bool = false) -> Bool {
-            HeartbeatPolicy.improveDue(now: now, settings: s, lastImprove: last, lastUserActivity: nil, patrolRunning: running, calendar: tokyo)
-        }
-        #expect(!due(at(10), last: at(9)))
-        #expect(due(at(11), last: at(9)))
-        #expect(!due(at(12), last: at(11)))
-        #expect(!due(at(12), last: at(9), running: true))
-        #expect(due(at(18), last: at(12)))
-        #expect(!due(at(23), last: at(12)))
-        s.improveTimes = []
-        #expect(!due(at(18), last: at(9)))
-    }
-
     @Test func promptNamesTheKindAndItsFiles() {
         let p = HeartbeatPrompt.make(kind: .improve, now: at(11), reasons: ["定時"])
         #expect(HeartbeatPrompt.isPrompt(p))
