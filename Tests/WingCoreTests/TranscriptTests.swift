@@ -33,6 +33,11 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         #expect(TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"content":"<local-command-stdout></local-command-stdout>"}}"#)).isEmpty)
     }
 
+    @Test func compactSummaryBecomesANoteInsteadOfTheUsersWords() {
+        let entries = TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"c1","isCompactSummary":true,"isVisibleInTranscriptOnly":true,"message":{"role":"user","content":"This session is being continued from a previous conversation that ran out of context."}}"#))
+        #expect(entries == [.message(ChatMessage(id: "c1", speaker: .note, text: "会話を要約した"))])
+    }
+
     @Test func unknownTypesAndBrokenLinesAreIgnored() {
         #expect(TranscriptDecoder.decode(line: line(#"{"type":"ai-title","aiTitle":"x"}"#)).isEmpty)
         #expect(TranscriptDecoder.decode(line: line("{not json")).isEmpty)

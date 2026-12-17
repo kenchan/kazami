@@ -68,6 +68,11 @@ public enum TranscriptDecoder {
             let body = HCTag.splitNotes(unwrapped).0
             return body.isEmpty ? [] : [.queued(body)]
         case "user":
+            // The summary Claude Code writes when it compacts the conversation is stored as a
+            // user line, but nobody typed it.
+            if obj["isCompactSummary"] as? Bool == true {
+                return [.message(ChatMessage(id: uuid, speaker: .note, text: compactNote, timestamp: timestamp))]
+            }
             guard let message = obj["message"] as? [String: Any] else { return [] }
             let text: String
             if let s = message["content"] as? String {
@@ -105,6 +110,8 @@ public enum TranscriptDecoder {
             return []
         }
     }
+
+    public static let compactNote = "会話を要約した"
 
     static let hiddenPrefixes = ["<command-", "<local-command-", "<system-reminder>", "<task-notification>", "Caveat: "]
 
