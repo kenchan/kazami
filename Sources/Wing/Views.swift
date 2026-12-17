@@ -183,8 +183,7 @@ struct Bubble: View {
     private func bubble(fill: Color, foreground: Color, label: String?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             if let label { Text(label).font(.caption2).foregroundStyle(foreground.opacity(0.7)) }
-            Text(Self.render(message.text))
-                .textSelection(.enabled)
+            MessageText(text: message.text)
                 .foregroundStyle(foreground)
         }
         .padding(.horizontal, 12)
@@ -197,6 +196,30 @@ struct Bubble: View {
             ?? AttributedString(text)
         Linkify.apply(to: &attributed)
         return attributed
+    }
+}
+
+/// A message body. Text with links is not made selectable.
+struct MessageText: View {
+    let text: String
+
+    var body: some View {
+        let rendered = Bubble.render(text)
+        // Why not .textSelection(.enabled) on linked text: clicking a link in a selectable
+        // SwiftUI Text spins forever inside NSTextView's link tracking (TextKit 2,
+        // textSelectionsInteractingAtPoint). Such text stays a plain Text, whose links open
+        // without NSTextView, and the context menu copies it instead.
+        if rendered.runs.contains(where: { $0.link != nil }) {
+            Text(rendered)
+                .contextMenu {
+                    Button("テキストをコピー") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                    }
+                }
+        } else {
+            Text(rendered).textSelection(.enabled)
+        }
     }
 }
 
@@ -388,7 +411,7 @@ struct FindingBubble: View {
             VStack(alignment: .leading, spacing: 6) {
                 Label(finding.map { ($0.title == nil ? "見回り・" : "ルーチン・") + $0.displayTitle } ?? "見回り", systemImage: icon)
                     .font(.caption2).foregroundStyle(.secondary)
-                Text(Bubble.render(message.text)).textSelection(.enabled)
+                MessageText(text: message.text)
                 if let answer {
                     Text("→ \(answer)").font(.caption).foregroundStyle(.secondary)
                 } else {
@@ -428,7 +451,7 @@ struct BriefingBubble: View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
                 Label("はじめまして", systemImage: "hand.wave").font(.caption2).foregroundStyle(.secondary)
-                Text(Bubble.render(message.text)).textSelection(.enabled)
+                MessageText(text: message.text)
                 if let answer {
                     Text("→ \(answer)").font(.caption).foregroundStyle(.secondary)
                 } else {
