@@ -1,0 +1,39 @@
+import Foundation
+import Testing
+@testable import WingCore
+
+@Suite struct LinkifyTests {
+    let existing: Set<String> = ["/Users/k/wing/journal", "/Users/k/src/app/Sources/main.swift", "/tmp/report.md"]
+    func links(_ text: String) -> [String] {
+        Linkify.matches(in: text, exists: existing.contains, home: "/Users/k").map { m in
+            let s = text.index(text.startIndex, offsetBy: m.start)
+            return "\(text[s..<text.index(s, offsetBy: m.length)]) → \(m.url.isFileURL ? m.url.path : m.url.absoluteString)"
+        }
+    }
+
+    @Test func urlsAreLinkedWithoutTrailingPunctuation() {
+        #expect(links("PR は https://github.com/kenchan/wing/pull/3 です。") == ["https://github.com/kenchan/wing/pull/3 → https://github.com/kenchan/wing/pull/3"])
+        #expect(links("(see https://example.com/a), and https://ghe.example.jp/o/r/issues/9.") ==
+                ["https://example.com/a → https://example.com/a", "https://ghe.example.jp/o/r/issues/9 → https://ghe.example.jp/o/r/issues/9"])
+        #expect(links("スレッド「https://x.slack.com/archives/C1/p123」を見て") == ["https://x.slack.com/archives/C1/p123 → https://x.slack.com/archives/C1/p123"])
+        #expect(links("https://en.wikipedia.org/wiki/Foo_(bar)") == ["https://en.wikipedia.org/wiki/Foo_(bar) → https://en.wikipedia.org/wiki/Foo_(bar)"])
+    }
+
+    @Test func onlyExistingPathsAreLinked() {
+        #expect(links("記録は ~/wing/journal にある。") == ["~/wing/journal → /Users/k/wing/journal"])
+        #expect(links("`/tmp/report.md` と /tmp/missing.md") == ["/tmp/report.md → /tmp/report.md"])
+        #expect(links("~/src/app/Sources/main.swift:42 を直した") == ["~/src/app/Sources/main.swift:42 → /Users/k/src/app/Sources/main.swift"])
+        #expect(links("a/tmp/report.md と https://h.example/tmp/report.md と 1/2") == ["https://h.example/tmp/report.md → https://h.example/tmp/report.md"])
+        #expect(links("/ だけ") == [])
+    }
+
+    @Test func markdownLinksAreKeptAndBareOnesAdded() throws {
+        var a = try AttributedString(markdown: "[PR](https://github.com/o/r/pull/1) と https://example.com と ~/wing/journal",
+                                     options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        Linkify.apply(to: &a) { ["\(NSHomeDirectory())/wing/journal"].contains($0) }
+        let linked = a.runs.compactMap { run in run.link.map { (String(a[run.range].characters), $0) } }
+        #expect(linked.map(\.0) == ["PR", "https://example.com", "~/wing/journal"])
+        #expect(linked.map(\.1.absoluteString).first == "https://github.com/o/r/pull/1")
+        #expect(linked.last?.1.isFileURL == true)
+    }
+}

@@ -193,8 +193,10 @@ struct Bubble: View {
     }
 
     static func render(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+        var attributed = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
+        Linkify.apply(to: &attributed)
+        return attributed
     }
 }
 
