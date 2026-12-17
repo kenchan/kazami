@@ -61,7 +61,10 @@ public enum TranscriptDecoder {
             // unsent message; the report shows as the child's once the agent takes it.
             let unwrapped = HCTag.unwrapPasted(trimmed)
             if HCTag.unwrapFrom(unwrapped) != nil || ReloadPrompt.isPrompt(unwrapped) { return [] }
-            return [.queued(HCTag.splitNotes(trimmed).0)]
+            // A queued hc notice ("<hc>t1 is blocked…</hc>") has no text of the lead's; its
+            // later user line holds only the notice, so an empty pending would never clear.
+            let body = HCTag.splitNotes(trimmed).0
+            return body.isEmpty ? [] : [.queued(body)]
         case "user":
             guard let message = obj["message"] as? [String: Any] else { return [] }
             let text: String

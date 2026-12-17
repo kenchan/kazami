@@ -72,6 +72,14 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         #expect(TranscriptDecoder.decode(line: line(#"{"type":"queue-operation","operation":"enqueue","content":"[wing 読み直し] 引き継ぎを書いて"}"#)).isEmpty)
     }
 
+    @Test func queuedHCNoticeLeavesNoPending() {
+        var c = Conversation()
+        c.apply(TranscriptDecoder.decode(line: line(#"{"type":"queue-operation","operation":"enqueue","content":"<hc>t186 review-bot is blocked (permission). See: hc read t186</hc>"}"#))
+              + TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"content":"<hc>t186 review-bot is blocked (permission). See: hc read t186</hc>"}}"#)))
+        #expect(c.pending.isEmpty)
+        #expect(c.messages.map(\.text) == ["t186 review-bot is blocked (permission). See: hc read t186"])
+    }
+
     @Test func longChildReportWrappedAsPastedContentIsAPeerMessage() {
         let entries = TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"content":"\n\n<pasted_content id=\"9c00\">\n<hc from=\"t17v review-bot\">【提案】\n■ 流れ</hc>\n</pasted_content id=\"9c00\">\n"}}"#))
         #expect(entries == [.message(ChatMessage(id: "u", speaker: .peer("t17v review-bot"), text: "【提案】\n■ 流れ"))])
