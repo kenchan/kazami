@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import WingCore
@@ -81,5 +82,29 @@ import Testing
         #expect(kind("https://drive.google.com/file/d/x") == .googleDrive)
         #expect(kind("https://script.google.com/a/macros/example.com/s/x/exec") == .web)
         #expect(kind("mailto:a@example.com") == nil)
+    }
+}
+
+@Suite struct LinkIconTests {
+    @Test func slackAndHerdrLinksUseTheAppIconWhenTheAppIsInstalled() {
+        #expect(LinkKind.slack.iconSource { _ in true } == .app(bundleID: "com.tinyspeck.slackmacgap"))
+        #expect(LinkKind.terminal.iconSource { _ in true } == .app(bundleID: "dev.herdr.app"))
+    }
+
+    @Test func missingAppsFallBackToTheSymbol() {
+        #expect(LinkKind.slack.iconSource { _ in false } == .symbol)
+        #expect(LinkKind.terminal.iconSource { _ in false } == .symbol)
+    }
+
+    @Test func codeLinksUseTheGitHubMarkAndOthersTheSymbol() {
+        #expect(LinkKind.code.iconSource { _ in true } == .githubMark)
+        #expect(LinkKind.web.iconSource { _ in true } == .symbol)
+        #expect(LinkKind.file.iconSource { _ in true } == .symbol)
+    }
+
+    @Test func theGitHubMarkDecodesAsAnImage() {
+        let image = NSImage(data: Data(GitHubMark.svg.utf8))
+        #expect(image != nil)
+        #expect(image?.size == NSSize(width: 16, height: 16))
     }
 }

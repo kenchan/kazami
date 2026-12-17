@@ -201,7 +201,7 @@ struct Bubble: View {
         VStack(alignment: .leading, spacing: 2) {
             if let label {
                 if let link {
-                    Text("\(label)  \(Image(systemName: LinkKind.terminal.symbol)) Herdr で開く").font(.caption2).foregroundStyle(Color.orange)
+                    (Text("\(label)  ") + LinkIcons.text(for: .terminal) + Text(" Herdr で開く")).font(.caption2).foregroundStyle(Color.orange)
                         .onTapGesture { openURL(link) }
                         .help("Herdr でこの端末を前に出す")
                 } else {
@@ -287,7 +287,7 @@ struct MessageText: View {
             var piece = AttributedString(attributed[run.range])
             if let link = run.link, let kind = LinkKind.of(link) {
                 if link != previous {
-                    result = result + Text(Image(systemName: kind.symbol)).foregroundColor(kind.color)
+                    result = result + LinkIcons.text(for: kind)
                 }
                 if kind == .terminal { piece.font = .system(.body, design: .monospaced) }
             }
@@ -315,6 +315,42 @@ extension LinkKind {
     }
 
     var color: Color { self == .terminal ? .orange : .accentColor }
+}
+
+/// Icons drawn before links, looked up once per kind.
+@MainActor
+enum LinkIcons {
+    private static var cache: [LinkKind: Image] = [:]
+
+    static func text(for kind: LinkKind) -> Text {
+        if let image = image(for: kind) { return Text(image).baselineOffset(-2) }
+        return Text(Image(systemName: kind.symbol)).foregroundColor(kind.color)
+    }
+
+    private static func image(for kind: LinkKind) -> Image? {
+        if let cached = cache[kind] { return cached }
+        let found: Image?
+        switch kind.iconSource(appInstalled: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }) {
+        case .app(let id):
+            found = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map {
+                Image(nsImage: sized(NSWorkspace.shared.icon(forFile: $0.path)))
+            }
+        case .githubMark:
+            found = NSImage(data: Data(GitHubMark.svg.utf8)).map {
+                $0.isTemplate = true
+                return Image(nsImage: sized($0)).renderingMode(.template)
+            }
+        case .symbol:
+            found = nil
+        }
+        if let found { cache[kind] = found }
+        return found
+    }
+
+    private static func sized(_ image: NSImage) -> NSImage {
+        image.size = NSSize(width: 14, height: 14)
+        return image
+    }
 }
 
 struct PendingBubble: View {
