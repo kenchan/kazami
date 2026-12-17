@@ -74,6 +74,9 @@ private func tempHome() -> AgentHome {
 private final class FakeHC: HCCommands, @unchecked Sendable {
     var terminals: [TerminalSummary] = []
     var launched: [[String]] = []
+    var adopted: [String] = []
+    var viewers: [String] = []
+    var herdrAvailable = true
 
     func listTerminals() async throws -> [TerminalSummary] { terminals }
     func launch(_ arguments: [String]) async throws -> String {
@@ -83,10 +86,28 @@ private final class FakeHC: HCCommands, @unchecked Sendable {
     func detail(_ terminal: String) async throws -> TerminalDetail { fatalError() }
     func send(_ terminal: String, text: String) async throws {}
     func events(_ terminal: String) -> AsyncStream<HCEvent> { AsyncStream { $0.finish() } }
-    func openViewer(_ terminal: String, spaceName: String, folder: String, commandFile: URL) async throws {}
+    func openViewer(_ terminal: String, spaceName: String, folder: String, commandFile: URL) async throws { viewers.append(terminal) }
+    func adoptInHerdr(_ terminal: String, spaceName: String, folder: String) async throws {
+        guard herdrAvailable else { throw HCError.notFound("herdr-app") }
+        adopted.append("\(terminal) \(spaceName) \(folder)")
+    }
 }
 
 @Suite struct HCClaudeRuntimeTests {
+    @Test func openingTheAgentPutsItselfInHerdr() async throws {
+        let hc = FakeHC()
+        try await HCClaudeRuntime(home: AgentHome(url: URL(fileURLWithPath: "/h/wing")), terminalName: "wing-agent", hc: hc).openInTerminal("t162")
+        #expect(hc.adopted == ["t162 wing-agent /h/wing"])
+        #expect(hc.viewers.isEmpty)
+    }
+
+    @Test func withoutHerdrTheAgentOpensInAViewer() async throws {
+        let hc = FakeHC()
+        hc.herdrAvailable = false
+        try await HCClaudeRuntime(home: AgentHome(url: URL(fileURLWithPath: "/h/wing")), terminalName: "wing-agent", hc: hc).openInTerminal("t162")
+        #expect(hc.viewers == ["t162"])
+    }
+
     @Test func reusesLiveTerminalWithSameNameAndHome() async throws {
         let home = AgentHome(url: URL(fileURLWithPath: "/h/wing"))
         let hc = FakeHC()

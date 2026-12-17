@@ -18,10 +18,12 @@ public protocol HCCommands: Sendable {
     func events(_ terminal: String) -> AsyncStream<HCEvent>
     func openViewer(_ terminal: String, spaceName: String, folder: String, commandFile: URL) async throws
     func focusInHerdr(_ terminal: String) async throws
+    func adoptInHerdr(_ terminal: String, spaceName: String, folder: String) async throws
 }
 
 extension HCCommands {
     public func focusInHerdr(_ terminal: String) async throws { throw HCError.notFound("herdr-app") }
+    public func adoptInHerdr(_ terminal: String, spaceName: String, folder: String) async throws { throw HCError.notFound("herdr-app") }
 }
 
 extension HCClient: HCCommands {}
@@ -108,6 +110,7 @@ public struct HCClaudeRuntime: AgentRuntime {
     }
 
     public func openInTerminal(_ address: String) async throws {
+        if (try? await hc.adoptInHerdr(address, spaceName: terminalName, folder: home.url.standardizedFileURL.path)) != nil { return }
         try await hc.openViewer(address, spaceName: terminalName, folder: home.url.standardizedFileURL.path,
                                 commandFile: home.url.appendingPathComponent(".wing/attach.command"))
     }

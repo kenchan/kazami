@@ -297,7 +297,11 @@ final class AgentSession: ObservableObject {
         if let terminal = Linkify.focusTerminal(of: url) {
             Task {
                 do {
-                    try await runtime.focus(terminal)
+                    if terminal == address {
+                        try await runtime.openInTerminal(terminal)
+                    } else {
+                        try await runtime.focus(terminal)
+                    }
                 } catch {
                     addLocalNote("\(terminal) を前に出せませんでした: \(error.localizedDescription)")
                 }
@@ -371,10 +375,27 @@ final class AgentSession: ObservableObject {
                     self.resolveTranscript()
                 case .finished:
                     self.exited = true
+                    self.recoverIfClosedInHerdr(address)
                 case .other:
                     break
                 }
             }
+        }
+    }
+
+    private var recovery = AgentRecovery()
+
+    private func recoverIfClosedInHerdr(_ address: String) {
+        Task { [weak self, runtime] in
+            guard let detail = try? await runtime.detail(address), AgentRecovery.wasClosedInHerdr(detail),
+                  let self, self.address == address
+            else { return }
+            guard self.recovery.allow(at: Date()) else {
+                self.conversation.addLocalNote("Herdr でエージェントのタブが続けて閉じられたので、起動し直すのをやめました")
+                return
+            }
+            self.conversation.addLocalNote("Herdr でエージェントのタブが閉じられたので、同じ会話で起動し直しました。動いていた子のエージェントは止まっています")
+            self.restart()
         }
     }
 

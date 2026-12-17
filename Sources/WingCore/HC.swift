@@ -39,6 +39,10 @@ public struct TerminalDetail: Codable, Equatable, Sendable {
     public var state: String
     public var status: AgentStatus?
     public var foreground: Foreground?
+    public var argv: [String]?
+    public var labels: [String: String]?
+    /// Why a finished terminal ended, such as "killed".
+    public var reason: String?
 }
 
 public enum HCEvent: Equatable, Sendable {
@@ -148,9 +152,51 @@ public struct HCClient: Sendable {
         _ = try await run(hcPath, ["send", "--json", terminal, text])
     }
 
-    // Why not agent.focus or terminal.keep: the agent has no Herdr pane, so
-    // agent.focus has nothing to show, and a pane given by terminal.keep ends the
-    // agent when its tab closes. A viewer running `hc attach` only detaches.
+    /// Shows the agent's own terminal in Herdr, so its sub-agents list under it.
+    // Why not an `hc attach` viewer (as before): Herdr nests sub-agents under the
+    // terminal whose address is their parent, and a viewer has another address.
+    // Closing the pane now ends the agent; AgentRecovery brings it back with --resume.
+    public func adoptInHerdr(_ terminal: String, spaceName: String, folder: String) async throws {
+        guard let herdr = herdrAppPath else { throw HCError.notFound("herdr-app") }
+        var layout = try await herdrLayout(herdr)
+        if layout.place(of: terminal) == nil {
+            var shell: String?
+            let target: (space: String, tab: String)
+            if let existing = layout.viewer(spaceName: spaceName) {
+                target = existing
+            } else {
+                struct Created: Decodable { var space: String; var tab: String; var terminal: String? }
+                let out = try await run(herdr, ["do", "space.new", HerdrAdopt.spaceRequest(name: spaceName, folder: folder)])
+                let created = try JSONDecoder().decode(Created.self, from: out)
+                target = (created.space, created.tab)
+                shell = created.terminal
+            }
+            _ = try await run(hcPath, HerdrAdopt.labelArguments(terminal: terminal, space: target.space, tab: target.tab))
+            for _ in 0..<20 where layout.place(of: terminal) == nil {
+                try await Task.sleep(nanoseconds: 200_000_000)
+                layout = try await herdrLayout(herdr)
+            }
+            var leftovers: [String] = []
+            for other in layout.terminals(inTab: target.tab) where other.terminal != terminal {
+                guard let pane = other.pane else { continue }
+                if other.terminal == shell {
+                    leftovers.append(pane)
+                } else if let argv = try? await detail(other.terminal).argv, HerdrAdopt.isViewer(argv: argv, of: terminal) {
+                    leftovers.append(pane)
+                }
+            }
+            for pane in leftovers { _ = try? await run(herdr, ["do", "pane.close", "--pane", pane]) }
+        }
+        _ = try await run(herdr, ["do", "agent.focus", "--terminal", terminal])
+        _ = try await run("/usr/bin/open", ["-b", "dev.herdr.app"])
+    }
+
+    private func herdrLayout(_ herdr: String) async throws -> HerdrLayout {
+        try JSONDecoder().decode(HerdrLayout.self, from: try await run(herdr, ["ls"]))
+    }
+
+    // Why a viewer for terminals other than Wing's own agent: a child's pane would end
+    // it, and the children of the agent already list under it once it is adopted.
     public func openViewer(_ terminal: String, spaceName: String, folder: String, commandFile: URL) async throws {
         if let herdr = herdrAppPath, (try? await showInHerdr(herdr, terminal: terminal, spaceName: spaceName, folder: folder)) != nil {
             return
