@@ -64,7 +64,23 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
     @Test func enqueueIsReportedAsQueued() {
         #expect(TranscriptDecoder.decode(line: line(#"{"type":"queue-operation","operation":"enqueue","content":"やっぱり5個"}"#)) == [.queued("やっぱり5個")])
         #expect(TranscriptDecoder.decode(line: line(#"{"type":"queue-operation","operation":"dequeue"}"#)).isEmpty)
-        #expect(TranscriptDecoder.decode(line: line(#"{"type":"queue-operation","operation":"enqueue","content":"<hc from=\"t1 x\">了解して</hc>"}"#)) == [.queued("了解して")])
+    }
+
+    @Test func queuedChildReportIsNotShownAsPending() {
+        #expect(TranscriptDecoder.decode(line: line(#"{"type":"queue-operation","operation":"enqueue","content":"<hc from=\"t1 x\">了解して</hc>"}"#)).isEmpty)
+        #expect(TranscriptDecoder.decode(line: line(#"{"type":"queue-operation","operation":"enqueue","content":"\n<pasted_content id=\"ab12\">\n<hc from=\"t1 x\">長い報告</hc>\n</pasted_content id=\"ab12\">\n"}"#)).isEmpty)
+        #expect(TranscriptDecoder.decode(line: line(#"{"type":"queue-operation","operation":"enqueue","content":"[wing 読み直し] 引き継ぎを書いて"}"#)).isEmpty)
+    }
+
+    @Test func longChildReportWrappedAsPastedContentIsAPeerMessage() {
+        let entries = TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"content":"\n\n<pasted_content id=\"9c00\">\n<hc from=\"t17v review-bot\">【提案】\n■ 流れ</hc>\n</pasted_content id=\"9c00\">\n"}}"#))
+        #expect(entries == [.message(ChatMessage(id: "u", speaker: .peer("t17v review-bot"), text: "【提案】\n■ 流れ"))])
+    }
+
+    @Test func leadTextAroundAPastedReportStaysTheLeadsMessage() {
+        let entries = TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"content":"これ見て <pasted_content id=\"1\"><hc from=\"t1 x\">報告</hc></pasted_content id=\"1\">"}}"#))
+        #expect(entries.count == 1)
+        if case .message(let m) = entries.first { #expect(m.speaker == .user) }
     }
 }
 

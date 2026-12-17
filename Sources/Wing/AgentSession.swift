@@ -224,8 +224,53 @@ final class AgentSession: ObservableObject {
         }
     }
 
+    @Published private(set) var reload: ReloadFlow?
+
+    var handoffURL: URL { home.url.appendingPathComponent(".wing/handoff.md") }
+
     func reloadSoul() {
-        send("/clear")
+        guard reload == nil else { return }
+        guard let address, status != nil, !exited else {
+            send("/clear")
+            return
+        }
+        let now = Date()
+        reload = ReloadFlow(requestedAt: now, sessionBefore: sessionID)
+        sendQuietly(ReloadPrompt.handoffRequest(path: handoffURL.path), to: address)
+    }
+
+    private func stepReload() {
+        guard var flow = reload else { return }
+        let modified = (try? handoffURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        let idle = status?.state == "idle" || status?.state == "done"
+        let action = flow.step(now: Date(), handoffModified: modified, agentIdle: idle, sessionID: sessionID)
+        reload = flow
+        switch action {
+        case .clear(let written):
+            if !written { addLocalNote("引き継ぎが書かれなかったので、そのまま読み直します") }
+            send("/clear")
+        case .resume:
+            reload = nil
+            let handoff = flow.isFresh(handoffModified: modified) ? try? String(contentsOf: handoffURL, encoding: .utf8) : nil
+            let journal = (try? String(contentsOf: home.journalURL(for: Date()), encoding: .utf8)) ?? ""
+            guard let address else { return }
+            sendQuietly(ReloadPrompt.resume(handoff: handoff, timeline: ReloadPrompt.timeline(fromJournal: journal)), to: address)
+        case nil:
+            break
+        }
+    }
+
+    // Why not send(): it shows the text as the lead's pending bubble until the transcript
+    // has it, and these prompts are shown as a note instead.
+    private func sendQuietly(_ text: String, to address: String) {
+        lastLocalSend = Date()
+        Task {
+            do {
+                try await runtime.send(address, text: text)
+            } catch {
+                addLocalNote("読み直しのメッセージを送れませんでした: \(error.localizedDescription)")
+            }
+        }
     }
 
     func dismiss(_ id: UUID) {
@@ -295,6 +340,7 @@ final class AgentSession: ObservableObject {
     private func tick() {
         ticks += 1
         if ticks % 10 == 0 { resolveTranscript() }
+        if reload != nil, ticks % 5 == 0 { stepReload() }
         guard let tail else { return }
         var entries = tail.poll()
         let quiet = status?.state == "idle" || status?.state == "done"

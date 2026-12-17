@@ -45,7 +45,9 @@ public enum TranscriptDecoder {
                   let content = obj["content"] as? String
             else { return [] }
             let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let (_, body) = HCTag.unwrapFrom(trimmed) { return [.queued(body)] }
+            // Why not show a queued report as pending: pending reads as the lead's own
+            // unsent message; the report shows as the child's once the agent takes it.
+            if HCTag.unwrapFrom(HCTag.unwrapPasted(trimmed)) != nil || ReloadPrompt.isPrompt(trimmed) { return [] }
             return [.queued(HCTag.splitNotes(trimmed).0)]
         case "user":
             guard let message = obj["message"] as? [String: Any] else { return [] }
@@ -101,7 +103,7 @@ public enum TranscriptDecoder {
             return [ChatMessage(id: id, speaker: .note, text: trimmed, timestamp: timestamp)]
         }
 
-        if let (from, body) = HCTag.unwrapFrom(trimmed) {
+        if let (from, body) = HCTag.unwrapFrom(HCTag.unwrapPasted(trimmed)) {
             return [ChatMessage(id: id, speaker: .peer(from), text: body, timestamp: timestamp)]
         }
 
@@ -131,6 +133,21 @@ enum HCTag {
         let from = String(s[s.index(s.startIndex, offsetBy: 10)..<attrEnd.lowerBound])
         let body = String(s[attrEnd.upperBound..<s.index(s.endIndex, offsetBy: -5)])
         return (from, body.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// The inside of a message that is a single `<pasted_content id="…">` block, which is
+    /// how Claude Code records a long `hc send`; anything else is returned as is.
+    static func unwrapPasted(_ s: String) -> String {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.hasPrefix("<pasted_content"), t.hasSuffix(">"),
+              let openEnd = t.range(of: ">"),
+              let close = t.range(of: "</pasted_content", options: .backwards),
+              openEnd.upperBound <= close.lowerBound,
+              !t[close.upperBound...].dropLast().contains(">")
+        else { return s }
+        let inner = t[openEnd.upperBound..<close.lowerBound]
+        guard !inner.contains("<pasted_content") else { return s }
+        return inner.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func splitNotes(_ s: String) -> (String, [String]) {

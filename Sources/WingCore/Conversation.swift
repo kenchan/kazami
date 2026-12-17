@@ -64,7 +64,7 @@ public struct Conversation: Sendable {
         for entry in entries {
             switch entry {
             case .queued(let text):
-                if HeartbeatPrompt.isPrompt(text) { continue }
+                if HeartbeatPrompt.isPrompt(text) || ReloadPrompt.isPrompt(text) { continue }
                 if let i = matchingPending(text) {
                     pending[i].state = .queued
                 } else {
@@ -89,6 +89,13 @@ public struct Conversation: Sendable {
                 if message.speaker == .user, HeartbeatPrompt.isPrompt(message.text) {
                     heartbeatTurn = []
                     heartbeatPrompt = message
+                    continue
+                }
+                if message.speaker == .user, ReloadPrompt.isPrompt(message.text) {
+                    heartbeatTurn = nil
+                    if !contains(message.id) {
+                        messages.append(ChatMessage(id: message.id, speaker: .note, text: ReloadPrompt.note(for: message.text), timestamp: message.timestamp))
+                    }
                     continue
                 }
                 if message.speaker == .agent, heartbeatTurn != nil {

@@ -248,14 +248,17 @@ extension AgentHome {
         try (existing + (existing.hasSuffix("\n") ? "" : "\n") + line + "\n").write(to: file, atomically: true, encoding: .utf8)
     }
 
-    public func appendJournal(_ line: String, at date: Date) throws {
+    public func journalURL(for date: Date) -> URL {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
-        let dir = url.appendingPathComponent("journal")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let file = dir.appendingPathComponent("\(f.string(from: date)).md")
-        let existing = (try? String(contentsOf: file, encoding: .utf8)) ?? "# \(f.string(from: date))\n"
+        return url.appendingPathComponent("journal/\(f.string(from: date)).md")
+    }
+
+    public func appendJournal(_ line: String, at date: Date) throws {
+        let file = journalURL(for: date)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let existing = (try? String(contentsOf: file, encoding: .utf8)) ?? "# \(file.deletingPathExtension().lastPathComponent)\n"
         try (existing + (existing.hasSuffix("\n") ? "" : "\n") + line + "\n").write(to: file, atomically: true, encoding: .utf8)
     }
 }

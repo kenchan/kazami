@@ -350,11 +350,12 @@ struct SettingsSheet: View {
                 .font(.caption).foregroundStyle(.secondary)
             RoutineSettings(session: session)
             HStack {
-                Button("人格と記憶を読み直す") {
+                Button(session.reload == nil ? "人格と記憶を読み直す" : "読み直し中…") {
                     session.reloadSoul()
                     dismiss()
                 }
-                .help("/clear を送って CLAUDE.md・soul.md・記憶を読み直させます。会話はリセットされます")
+                .disabled(session.reload != nil)
+                .help("引き継ぎを書いてもらってから /clear を送り、CLAUDE.md・soul.md・記憶を読み直させます。読み直したあと、引き継ぎと今日の journal の時刻つきの行を渡して続きから話せるようにします")
                 if session.exited {
                     Button("起こし直す") {
                         session.restart()
