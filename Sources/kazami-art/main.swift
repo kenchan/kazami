@@ -31,7 +31,7 @@ func sheet(path: String) throws {
         ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
         ctx.setFillColor(CGColor(gray: 0.13, alpha: 1))
         ctx.fill(CGRect(x: width / 2 + 0, y: 0, width: width / 2, height: height - header))
-        text("kazami アイコン候補 — 左: ライト背景 / 右: ダーク背景。各段: Dock 512px、メニューバー 22px（等倍）と 44px（Retina）、浮かぶキャラ 120px。状態は idle / working / blocked / offline の順",
+        text("Kazami アイコン候補 — 左: ライト背景 / 右: ダーク背景。各段: Dock 512px、メニューバー 22px（等倍）と 44px（Retina）、浮かぶキャラ 120px。状態は idle / working / blocked / offline の順",
              at: CGPoint(x: 30, y: height - 55), size: 22, color: .black)
         for (row, design) in designs.enumerated() {
             let top = height - header - row * rowH

@@ -127,7 +127,7 @@ public struct AgentHome: Sendable {
             changed = true
         }
         if let old = current.range(of: "- routines/: 定期的にやることの定義（今は使っていない）") {
-            current.replaceSubrange(old, with: "- routines/: ルーチンの定義（kazami アプリが時刻になると別のエージェントで実行する。有効・無効はアプリの設定画面か enabled 行で切り替える）")
+            current.replaceSubrange(old, with: "- routines/: ルーチンの定義（Kazami アプリが時刻になると別のエージェントで実行する。有効・無効はアプリの設定画面か enabled 行で切り替える）")
             changed = true
         }
         if Templates.legacyHeartbeatMarkers.contains(where: current.contains), let start = current.range(of: Templates.heartbeatRulesHeading) {
@@ -286,9 +286,9 @@ enum Templates {
     static let sessionHookCommand = #"[ -n "$HC_TERMINAL_ID" ] || exit 0; d="$CLAUDE_PROJECT_DIR/.kazami/sessions" && mkdir -p "$d" && f="$d/$HC_TERMINAL_ID.json" && cat > "$f.tmp" && mv "$f.tmp" "$f" # kazami-session-hook"#
 
     static let claudeMD = """
-    # kazami
+    # Kazami
 
-    あなたは kazami アプリの中に住むエージェントです。ユーザーとは kazami のチャット画面で話します。
+    あなたは Kazami アプリの中に住むエージェントです。ユーザーとは Kazami のチャット画面で話します。
     あなたの人格と記憶は、このディレクトリのファイルにあります。
     URL やファイルのパスは省略せず完全な形（https://… や ~/…・/… で始まる形）で書く。アプリがクリックで開けるリンクにする。
 
@@ -305,7 +305,7 @@ enum Templates {
     \(skillRules)
 
     ## 置き場所
-    - routines/: ルーチンの定義（kazami アプリが時刻になると別のエージェントで実行する。有効・無効はアプリの設定画面か enabled 行で切り替える）
+    - routines/: ルーチンの定義（Kazami アプリが時刻になると別のエージェントで実行する。有効・無効はアプリの設定画面か enabled 行で切り替える）
     - journal/: 見回りの記録（日付ごとのファイル）
     """
 
@@ -315,7 +315,7 @@ enum Templates {
     static func userFile(callName: String) -> String {
         """
         # ユーザーの呼び名
-        ユーザーを「\(callName)」と呼ぶ。会話・報告・journal や memory の記録でも、この呼び名を使う（kazami アプリが kazami.json の userName から書く。未設定なら「ユーザー」）。
+        ユーザーを「\(callName)」と呼ぶ。会話・報告・journal や memory の記録でも、この呼び名を使う（Kazami アプリが kazami.json の userName から書く。未設定なら「ユーザー」）。
         """ + "\n"
     }
 
@@ -333,11 +333,11 @@ enum Templates {
 
     static let heartbeatRulesHeading = "## 見回り（heartbeat）"
 
-    static let legacyHeartbeatMarkers = ["kazami アプリが送る定期の見回りの合図", "HEARTBEAT.md の手順で見回る。会話は見回り1回で捨てられる"]
+    static let legacyHeartbeatMarkers = ["wing アプリが送る定期の見回りの合図", "HEARTBEAT.md の手順で見回る。会話は見回り1回で捨てられる"]
 
     static let heartbeatRules = """
     ## 見回り（heartbeat）
-    見回りは、kazami アプリがこのホームで起動する見回り専用のエージェントが行う。窓口のエージェント（kazami-agent）の会話には入らない。種類は2つ:
+    見回りは、Kazami アプリがこのホームで起動する見回り専用のエージェントが行う。窓口のエージェント（kazami-agent）の会話には入らない。種類は2つ:
     - 待ちの巡回（端末 kazami-patrol-actions、手順は PATROL-ACTIONS.md）: 定期的に（既定 15 分ごと）と、他のエージェントの動きをきっかけに。ユーザーの返事待ち・承認待ち・blocked・止まっているものを拾う
     - 効率化の巡回（端末 kazami-patrol-improve、手順は PATROL-IMPROVE.md）: 1日に1〜2回。繰り返している手作業、スキル化・MCP の活用・定期実行化できるものを探す
 
@@ -355,7 +355,7 @@ enum Templates {
     """
 
     static func soul(name: String) -> String {
-        // 由来は「kazami」という名前の説明なので、名前を変えたら行ごと出さない
+        // 由来は既定の名前の説明なので、名前を変えたら行ごと出さない
         let origin = name == AgentConfig.defaultName
             ? "- 名前の由来は、風見（かざみ）。風向きを見張って知らせる道具から。聞かれたら答えるくらいにして、普段の話し方には持ち込まない\n"
             : ""
@@ -396,7 +396,7 @@ enum Templates {
     static let patrolActions = """
     # 待ちの巡回の手順（PATROL-ACTIONS.md）
 
-    kazami アプリが定期的に（既定 15 分ごと）、また他のエージェントの動きをきっかけに起動する「待ちの巡回」の手順。ユーザーの返事待ち・承認待ち・blocked・止まっているものを拾う。読むだけで済ませ、数分で終える。
+    Kazami アプリが定期的に（既定 15 分ごと）、また他のエージェントの動きをきっかけに起動する「待ちの巡回」の手順。ユーザーの返事待ち・承認待ち・blocked・止まっているものを拾う。読むだけで済ませ、数分で終える。
 
     ## 見るもの
     1. **他のエージェント**: `hc ls --table` で、blocked のまま・質問で止まったまま・長く done や idle のまま放置されているものを探す。必要なら `hc read --lines 40 <t>` で画面を見る（送信はしない）
@@ -422,7 +422,7 @@ enum Templates {
     static let patrolImprove = """
     # 効率化の巡回の手順（PATROL-IMPROVE.md）
 
-    kazami アプリが1日に1〜2回起動する「効率化の巡回」の手順。ユーザーの仕事そのものを効率化できるもの（繰り返している手作業、スキル化・MCP の活用・定期実行化できるもの）を探す。読むだけで済ませる。セッションの記録は大きいので、ユーザーの発言だけを抜き出して読む。
+    Kazami アプリが1日に1〜2回起動する「効率化の巡回」の手順。ユーザーの仕事そのものを効率化できるもの（繰り返している手作業、スキル化・MCP の活用・定期実行化できるもの）を探す。読むだけで済ませる。セッションの記録は大きいので、ユーザーの発言だけを抜き出して読む。
 
     ## 見るもの
     0. **材料の範囲**: 依頼文に範囲（昨日の分・今日の分・直近1週間）があれば、以下のどの材料もその期間のものだけを見る。無ければ直近数日分

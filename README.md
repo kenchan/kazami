@@ -1,4 +1,4 @@
-# kazami
+# Kazami
 
 A macOS app for talking to a resident Claude Code agent that lives in its own
 home directory and runs inside an hc (herdr-core) terminal.

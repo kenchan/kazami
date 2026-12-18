@@ -191,13 +191,13 @@ public enum RoutinePrompt {
     static let rules = "読むだけで済ませる: ファイルを読む、`hc ls`・`hc read`、MCP やコネクタで予定・文書・メッセージを読むのはよい。送信・投稿・作成・変更・削除はしない（このホームの journal/ と memory/ への書き込みだけは可）。返事は CLAUDE.md・soul.md の言葉で書く。"
 
     public static func routine(_ r: Routine, now: Date, user: String = AgentConfig.defaultCallName) -> String {
-        "\(routineMarker) \(r.title) \(stamp(now))。あなたはルーチン「\(r.title)」を1回実行するために kazami アプリが起動したエージェントで、最後の発言だけが Kazami の吹き出しで\(user)に届く。routines/\(r.id).md の手順を行い、journal/\(day(now)).md に「## HH:MM \(r.title)」の見出しで見たことを数行書いてから答える。\(rules)手順に使える道具が無い項目は、そう一言書いて飛ばす。伝えることが無ければ、最後の発言は \(HeartbeatPrompt.okToken) だけにする。提案は最大1つで、「やって」と言われたら窓口のエージェント（kazami-agent）が何をするかを書く。"
+        "\(routineMarker) \(r.title) \(stamp(now))。あなたはルーチン「\(r.title)」を1回実行するために Kazami アプリが起動したエージェントで、最後の発言だけが Kazami の吹き出しで\(user)に届く。routines/\(r.id).md の手順を行い、journal/\(day(now)).md に「## HH:MM \(r.title)」の見出しで見たことを数行書いてから答える。\(rules)手順に使える道具が無い項目は、そう一言書いて飛ばす。伝えることが無ければ、最後の発言は \(HeartbeatPrompt.okToken) だけにする。提案は最大1つで、「やって」と言われたら窓口のエージェント（kazami-agent）が何をするかを書く。"
     }
 
     public static func briefing(now: Date, user: String = AgentConfig.defaultCallName, catalog: [RoutineTemplate] = RoutineCatalog.all) -> String {
         let list = catalog.map { "- \($0.id): \($0.title) — \($0.summary)" }.joined(separator: "\n")
         return """
-        \(briefingMarker) \(stamp(now))。あなたはこのホームの kazami（CLAUDE.md・soul.md の人格）で、\(user)と初めて会う。kazami アプリが初回のブリーフィングのために起動したエージェントで、最後の発言だけが Kazami の吹き出しで\(user)に届く。
+        \(briefingMarker) \(stamp(now))。あなたはこのホームのエージェント（CLAUDE.md・soul.md の人格）で、\(user)と初めて会う。Kazami アプリが初回のブリーフィングのために起動したエージェントで、最後の発言だけが Kazami の吹き出しで\(user)に届く。
         1. この環境をざっと見る: 使えるスキル（`~/.claude/skills/*/SKILL.md` と `~/.claude/plugins/cache/*/*/*/skills/*/SKILL.md` の先頭）、MCP サーバーとツール（ツール一覧と `claude mcp list`）、最近1週間のセッションの傾向（Claude Code の `~/.claude/history.jsonl`、ほかのエージェント CLI の履歴があればそれも。\(user)が打った発言だけ）、`hc ls --table`
         2. 次の定番ルーチンから、この環境と\(user)の仕事に合うものを3〜5個選ぶ。それぞれ、この環境のどの道具で中身を合わせるかを一言添える:
         \(list)
