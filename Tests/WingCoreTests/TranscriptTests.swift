@@ -38,6 +38,12 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         #expect(entries == [.message(ChatMessage(id: "c1", speaker: .note, text: "会話を要約した"))])
     }
 
+    @Test func backgroundTaskNoticesAreNeitherSaidNorQueued() {
+        let notice = #"<task-notification>\n<task-id>bq1</task-id>\n<status>completed</status>\n</task-notification>"#
+        #expect(TranscriptDecoder.decode(line: line(#"{"type":"queue-operation","operation":"enqueue","content":"\#(notice)"}"#)).isEmpty)
+        #expect(TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","queueSkipAttachments":true,"message":{"role":"user","content":"\#(notice)"}}"#)).isEmpty)
+    }
+
     @Test func unknownTypesAndBrokenLinesAreIgnored() {
         #expect(TranscriptDecoder.decode(line: line(#"{"type":"ai-title","aiTitle":"x"}"#)).isEmpty)
         #expect(TranscriptDecoder.decode(line: line("{not json")).isEmpty)

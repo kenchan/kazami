@@ -62,6 +62,8 @@ public enum TranscriptDecoder {
             // Why not show a queued report as pending: pending reads as the lead's own
             // unsent message; the report shows as the child's once the agent takes it.
             let unwrapped = HCTag.stripPasted(trimmed)
+            // Its user line is hidden, so a pending bubble for it would never clear.
+            if hiddenPrefixes.contains(where: unwrapped.hasPrefix) { return [] }
             if HCTag.unwrapFrom(unwrapped) != nil || ReloadPrompt.isPrompt(unwrapped) || Patrol.isAcceptMessage(unwrapped) { return [] }
             // A queued hc notice ("<hc>t1 is blocked…</hc>") has no text of the lead's; its
             // later user line holds only the notice, so an empty pending would never clear.
