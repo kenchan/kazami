@@ -1,6 +1,10 @@
-# Kazami
+<div align="center">
+  <img src="docs/icon.png" width="128" height="128" alt="Kazami icon">
+  <h1>Kazami</h1>
+  <p>A resident Claude Code agent on your Mac, in chat bubbles and a small character on the desktop.</p>
+</div>
 
-A macOS app for talking to a resident Claude Code agent that lives in its own
+Kazami is a macOS app for talking to a resident Claude Code agent that lives in its own
 home directory and runs inside an hc (herdr-core) terminal.
 Kazami shows the conversation as chat bubbles, puts a small character on the
 desktop and in the menu bar, checks in on its own (heartbeat), and takes voice
