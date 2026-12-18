@@ -41,6 +41,7 @@ private func tempHome() -> AgentHome {
     @Test func childRulesLeaveHerdrToTheHerdrCoreSkill() {
         #expect(Templates.skillRules.contains("Herdr の操作は herdr-core スキルに従う"))
         #expect(!Templates.skillRules.contains("herdr-app do"))
+        #expect(Templates.skillRules.contains("「Herdr の操作が要るときは hc --skill と herdr-app --skill を読んで従う」を書く"))
     }
 
     @Test func configRoundTripsAndFillsDefaults() throws {
