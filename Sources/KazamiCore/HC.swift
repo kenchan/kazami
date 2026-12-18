@@ -220,6 +220,7 @@ public struct HCClient: Sendable {
     // Why a viewer for terminals other than Kazami's own agent: a child's pane would end
     // it, and the children of the agent already list under it once it is adopted.
     public func openViewer(_ terminal: String, spaceName: String, folder: String, commandFile: URL) async throws {
+        guard Linkify.isTerminalWord(terminal) else { throw HCError.notFound("端末 \(terminal)") }
         if let herdr = herdrAppPath, (try? await showInHerdr(herdr, terminal: terminal, spaceName: spaceName, folder: folder)) != nil {
             return
         }

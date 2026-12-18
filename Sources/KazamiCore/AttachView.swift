@@ -69,7 +69,11 @@ public enum AttachView {
     }
 
     public static func commandFile(hcPath: String, terminal: String) -> String {
-        "#!/bin/sh\nexec '\(hcPath)' attach '\(terminal)'\n"
+        "#!/bin/sh\nexec \(shellQuoted(hcPath)) attach \(shellQuoted(terminal))\n"
+    }
+
+    static func shellQuoted(_ word: String) -> String {
+        "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 }
 

@@ -137,7 +137,7 @@ final class AgentSession: ObservableObject {
         try? patrolStore.save(finding)
         try? home.appendJournal(Patrol.journalLine(finding, answer: reply, at: Date(), user: config.callName), at: Date())
         try? home.appendPatrolLog(Patrol.logLine(answered: finding, answer: reply, at: Date()), path: finding.log, title: finding.displayTitle)
-        if let address { sendQuietly(Patrol.replyMessage(finding, reply: reply, user: config.callName), to: address) }
+        sendQuietly(Patrol.replyMessage(finding, reply: reply, user: config.callName))
     }
 
     /// The agent reply whose options can still be answered: the last message, while
@@ -199,7 +199,7 @@ final class AgentSession: ObservableObject {
         try? patrolStore.save(finding)
         try? home.appendJournal(Patrol.journalLine(finding, answer: reply, at: Date(), user: config.callName), at: Date())
         try? home.appendPatrolLog(Patrol.logLine(answered: finding, answer: reply, at: Date()), path: finding.log, title: finding.displayTitle)
-        if accept, let address { sendQuietly(Patrol.acceptMessage(finding, user: config.callName), to: address) }
+        if accept { sendQuietly(Patrol.acceptMessage(finding, user: config.callName)) }
     }
 
     private static let timeFormatter: DateFormatter = {
@@ -238,9 +238,7 @@ final class AgentSession: ObservableObject {
         guard !trimmed.isEmpty, let address else { return }
         lastLocalSend = Date()
         let id = conversation.addPending(trimmed)
-        // Why not trust the terminal name alone: if claude exits, the kept terminal
-        // falls back to a shell, and hc clears the agent status when that happens.
-        guard status != nil, !exited else {
+        guard Delivery.reachesAgent(status: status, exited: exited) else {
             conversation.markFailed(id, reason: "エージェントが動いていません。端末で開いて確かめてください")
             return
         }
@@ -261,13 +259,13 @@ final class AgentSession: ObservableObject {
 
     func reloadSoul() {
         guard reload == nil else { return }
-        guard let address, status != nil, !exited else {
+        guard Delivery.reachesAgent(status: status, exited: exited) else {
             send("/clear")
             return
         }
         let now = Date()
         reload = ReloadFlow(requestedAt: now, sessionBefore: sessionID)
-        sendQuietly(ReloadPrompt.handoffRequest(path: handoffURL.path, user: config.callName), to: address)
+        sendQuietly(ReloadPrompt.handoffRequest(path: handoffURL.path, user: config.callName))
     }
 
     private func stepReload() {
@@ -284,8 +282,7 @@ final class AgentSession: ObservableObject {
             reload = nil
             let handoff = flow.isFresh(handoffModified: modified) ? try? String(contentsOf: handoffURL, encoding: .utf8) : nil
             let journal = (try? String(contentsOf: home.journalURL(for: Date()), encoding: .utf8)) ?? ""
-            guard let address else { return }
-            sendQuietly(ReloadPrompt.resume(handoff: handoff, timeline: ReloadPrompt.timeline(fromJournal: journal), user: config.callName), to: address)
+            sendQuietly(ReloadPrompt.resume(handoff: handoff, timeline: ReloadPrompt.timeline(fromJournal: journal), user: config.callName))
         case .giveUp:
             reload = nil
             addLocalNote("読み直しのあと、エージェントが落ち着かないので引き継ぎを渡せませんでした（\(handoffURL.path) に残っています）")
@@ -296,7 +293,11 @@ final class AgentSession: ObservableObject {
 
     // Why not send(): it shows the text as the lead's pending bubble until the transcript
     // has it, and Kazami's own requests are shown apart from the lead's words.
-    private func sendQuietly(_ text: String, to address: String) {
+    private func sendQuietly(_ text: String) {
+        guard let address, Delivery.reachesAgent(status: status, exited: exited) else {
+            addLocalNote("エージェントが動いていないので、Kazami からの依頼を送れませんでした。端末で開いて確かめてください")
+            return
+        }
         Task {
             do {
                 try await runtime.send(address, text: text)
@@ -323,6 +324,10 @@ final class AgentSession: ObservableObject {
     func open(_ url: URL) -> OpenURLAction.Result {
         Self.linkLog.notice("open \(url.absoluteString, privacy: .public)")
         if let terminal = Linkify.focusTerminal(of: url) {
+            guard terminal == address || terminalWords.values.contains(terminal) || terminalWords[terminal] != nil else {
+                addLocalNote("\(terminal) は動いている端末ではないので開きませんでした")
+                return .handled
+            }
             Task {
                 do {
                     if terminal == address {

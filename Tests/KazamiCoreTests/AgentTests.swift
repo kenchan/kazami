@@ -225,6 +225,25 @@ private final class FakeHC: HCCommands, @unchecked Sendable {
         #expect(hc.settled.isEmpty)
     }
 
+    @Test func focusOpensOnlyRunningTerminals() async throws {
+        let hc = FakeHC()
+        hc.herdrAvailable = false
+        hc.terminals = [TerminalSummary(address: "t7", name: "review")]
+        let runtime = HCClaudeRuntime(home: AgentHome(url: URL(fileURLWithPath: "/h/kazami")), terminalName: "kazami-agent", hc: hc)
+        try await runtime.focus("review")
+        try await runtime.focus("t7")
+        await #expect(throws: HCError.self) { try await runtime.focus("t8") }
+        await #expect(throws: HCError.self) { try await runtime.focus("x'$(id)'") }
+        #expect(hc.viewers == ["review", "t7"])
+    }
+
+    @Test func textReachesTheAgentOnlyWhileClaudeRuns() {
+        let working = AgentStatus(state: "idle")
+        #expect(Delivery.reachesAgent(status: working, exited: false))
+        #expect(!Delivery.reachesAgent(status: nil, exited: false))
+        #expect(!Delivery.reachesAgent(status: working, exited: true))
+    }
+
     @Test func withoutHerdrTheAgentOpensInAViewer() async throws {
         let hc = FakeHC()
         hc.herdrAvailable = false

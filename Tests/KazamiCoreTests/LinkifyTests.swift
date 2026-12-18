@@ -56,6 +56,15 @@ import Testing
         #expect(focus("終わった: fix-login.") == ["fix-login → t180"])
     }
 
+    @Test func focusLinksNamingNoTerminalAreRefused() {
+        #expect(Linkify.focusTerminal(of: URL(string: "kazami://focus?terminal=kazami-agent")!) == "kazami-agent")
+        #expect(Linkify.focusTerminal(of: URL(string: "kazami://focus?terminal=x'$(touch%20/tmp/p)'")!) == nil)
+        #expect(Linkify.focusTerminal(of: URL(string: "kazami://focus?terminal=a%20b")!) == nil)
+        #expect(Linkify.focusTerminal(of: URL(string: "kazami://focus?terminal=../x")!) == nil)
+        #expect(Linkify.focusTerminal(of: URL(string: "kazami://focus?terminal=--help")!) == nil)
+        #expect(Linkify.focusTerminal(of: URL(string: "kazami://focus?terminal=")!) == nil)
+    }
+
     @Test func focusURLRoundTrips() {
         let url = Linkify.focusURL(terminal: "t180")
         #expect(url.absoluteString == "kazami://focus?terminal=t180")

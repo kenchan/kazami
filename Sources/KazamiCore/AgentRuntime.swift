@@ -43,6 +43,15 @@ extension HCCommands {
 
 extension HCClient: HCCommands {}
 
+public enum Delivery {
+    /// Whether text sent to the agent's terminal reaches Claude Code.
+    // Why not trust the terminal name alone: if claude exits, the kept terminal
+    // falls back to a shell, and hc clears the agent status when that happens.
+    public static func reachesAgent(status: AgentStatus?, exited: Bool) -> Bool {
+        status != nil && !exited
+    }
+}
+
 public enum RuntimeError: Error, LocalizedError, Equatable {
     case nameTaken(name: String, cwd: String?)
     case notClaude(address: String, agent: String?)
@@ -155,6 +164,11 @@ public struct HCClaudeRuntime: AgentRuntime {
 
     /// Brings a terminal's Herdr pane forward, or opens a viewer when it has none.
     public func focus(_ terminal: String) async throws {
+        // Why check here and not only where links are drawn: a link the agent wrote
+        // by hand reaches this without Kazami having drawn it.
+        guard Linkify.isTerminalWord(terminal), try await hc.listTerminals().contains(where: { $0.address == terminal || $0.name == terminal }) else {
+            throw HCError.notFound("動いている端末 \(terminal)")
+        }
         if (try? await hc.focusInHerdr(terminal)) != nil { return }
         try await hc.openViewer(terminal, spaceName: terminal, folder: home.url.standardizedFileURL.path,
                                 commandFile: home.url.appendingPathComponent(".kazami/attach-\(terminal).command"))

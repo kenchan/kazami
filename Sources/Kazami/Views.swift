@@ -164,6 +164,7 @@ struct Bubble: View {
     var choicesActive = false
     var onChoose: ((String) -> Void)? = nil
     @Environment(\.openURL) private var openURL
+    @Environment(\.terminalWords) private var terminals
     @State private var expanded = false
 
     var body: some View {
@@ -188,7 +189,7 @@ struct Bubble: View {
         case .peer(let from):
             HStack {
                 bubble(fill: Color.orange.opacity(0.15), foreground: .primary, label: from,
-                       link: from.split(separator: " ").first.map { Linkify.focusURL(terminal: String($0)) })
+                       link: from.split(separator: " ").first.map(String.init).flatMap { terminals[$0] }.map { Linkify.focusURL(terminal: $0) })
                 Spacer(minLength: 40)
             }
         }

@@ -32,6 +32,14 @@ import Testing
     @Test func commandFileExecsAttach() {
         #expect(AttachView.commandFile(hcPath: "/b/hc", terminal: "t162") == "#!/bin/sh\nexec '/b/hc' attach 't162'\n")
     }
+
+    @Test func commandFileKeepsAQuoteInsideTheWord() {
+        #expect(AttachView.commandFile(hcPath: "/b/it's/hc", terminal: "x'$(id)'") == #"""
+        #!/bin/sh
+        exec '/b/it'\''s/hc' attach 'x'\''$(id)'\'''
+
+        """#)
+    }
 }
 
 @Suite struct HerdrAdoptTests {

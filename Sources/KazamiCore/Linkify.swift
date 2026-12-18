@@ -24,9 +24,20 @@ public enum Linkify {
         return c.url!
     }
 
+    /// The terminal a focus link names, only when it reads as an hc address or name.
+    // Why check the characters here too: the agent writes Markdown links itself, and a
+    // relayed text could carry one whose value reaches a viewer's shell script.
     public static func focusTerminal(of url: URL) -> String? {
-        guard url.scheme == "kazami", url.host == "focus" else { return nil }
-        return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "terminal" }?.value
+        guard url.scheme == "kazami", url.host == "focus",
+              let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "terminal" })?.value,
+              isTerminalWord(value)
+        else { return nil }
+        return value
+    }
+
+    public static func isTerminalWord(_ value: String) -> Bool {
+        !value.isEmpty && value.count <= 64 && !value.hasPrefix("-")
+            && value.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) && $0.isASCII || "-_.".unicodeScalars.contains($0) }
     }
 
     /// The words that name a running hc terminal, its ID and its name, mapped to the ID.
