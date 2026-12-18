@@ -240,7 +240,11 @@ public struct HCClient: Sendable {
             _ = try await run(herdr, ["do", "space.select", "--id", viewer.space])
             _ = try await run(herdr, ["do", "tab.select", "--id", viewer.tab])
         } else {
-            _ = try await run(herdr, ["do", "space.new", AttachView.herdrSpaceRequest(spaceName: spaceName, folder: folder, hcPath: hcPath, terminal: terminal)])
+            struct Created: Decodable { var tab: String? }
+            let out = try await run(herdr, ["do", "space.new", AttachView.herdrSpaceRequest(spaceName: spaceName, folder: folder, hcPath: hcPath, terminal: terminal)])
+            if let tab = try? JSONDecoder().decode(Created.self, from: out).tab {
+                _ = try? await run(herdr, ["do", "tab.rename", HerdrAdopt.renameTabRequest(tab: tab, name: spaceName)])
+            }
         }
         _ = try await run("/usr/bin/open", ["-b", "dev.herdr.app"])
     }

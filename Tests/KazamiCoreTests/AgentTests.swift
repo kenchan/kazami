@@ -23,6 +23,26 @@ private func tempHome() -> AgentHome {
         #expect(try String(contentsOf: home.soulURL, encoding: .utf8) == "# 自分で書いた人格")
     }
 
+    @Test func ensureGivesTheHomeTheHerdrCoreSkill() throws {
+        let home = tempHome()
+        defer { try? FileManager.default.removeItem(at: home.url) }
+        try home.ensure()
+        let skill = home.url.appendingPathComponent(".claude/skills/herdr-core/SKILL.md")
+        let written = try String(contentsOf: skill, encoding: .utf8)
+        #expect(written.hasPrefix("---\nname: herdr-core\n"))
+        #expect(written.contains("run `hc --skill`"))
+        #expect(written.contains("`herdr-app --skill`"))
+
+        try "stale".write(to: skill, atomically: true, encoding: .utf8)
+        try home.ensure()
+        #expect(try String(contentsOf: skill, encoding: .utf8) == written)
+    }
+
+    @Test func childRulesLeaveHerdrToTheHerdrCoreSkill() {
+        #expect(Templates.skillRules.contains("Herdr の操作は herdr-core スキルに従う"))
+        #expect(!Templates.skillRules.contains("herdr-app do"))
+    }
+
     @Test func configRoundTripsAndFillsDefaults() throws {
         let home = tempHome()
         defer { try? FileManager.default.removeItem(at: home.url) }
