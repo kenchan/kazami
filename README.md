@@ -6,6 +6,11 @@ Kazami shows the conversation as chat bubbles, puts a small character on the
 desktop and in the menu bar, checks in on its own (heartbeat), and takes voice
 input when you start a voice session.
 
+<!-- Intro video: drop kazami-claude-herdr.mp4 into an issue or this file's editor on
+GitHub, and put the https://github.com/user-attachments/assets/... URL it gives on
+the line below, alone; GitHub shows it as a player. -->
+VIDEO_URL_HERE
+
 ## Requirements
 
 - macOS 14 or later (voice input needs macOS 26 or later)
@@ -27,8 +32,10 @@ open build/Kazami.app
 ## First run
 
 1. Kazami creates the agent's home at `~/kazami` (or `$KAZAMI_HOME`) with `kazami.json`,
-   `soul.md`, `CLAUDE.md`, `HEARTBEAT.md`, `memory/`, `journal/` and
-   `.claude/settings.json`, then starts `claude` there in a detached hc terminal
+   `soul.md`, `CLAUDE.md`, `HEARTBEAT.md`, `memory/`, `journal/`,
+   `.claude/settings.json` and `.claude/skills/herdr-core/SKILL.md` (a pointer to
+   `hc --skill` and `herdr-app --skill`, so the agent can drive hc and Herdr even
+   without the skill installed globally), then starts `claude` there in a detached hc terminal
    named `kazami-agent`.
 2. **Trust the folder.** Claude Code asks whether to trust a new folder, so the
    agent shows as waiting ("trust this folder") until you answer. Click
