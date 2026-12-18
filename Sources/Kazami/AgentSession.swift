@@ -378,6 +378,9 @@ final class AgentSession: ObservableObject {
             self.address = address
             attachedAt = Date()
             let detail = try await runtime.detail(address)
+            // Picks up a space given by hand too, so the next agent started again goes there.
+            var state = home.loadState()
+            if state.remember(herdrLabels: detail.labels) { try? home.saveState(state) }
             status = detail.status
             exited = detail.state != "live"
             pid = detail.foreground?.pid

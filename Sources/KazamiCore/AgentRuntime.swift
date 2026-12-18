@@ -18,12 +18,27 @@ public protocol HCCommands: Sendable {
     func events(_ terminal: String) -> AsyncStream<HCEvent>
     func openViewer(_ terminal: String, spaceName: String, folder: String, commandFile: URL) async throws
     func focusInHerdr(_ terminal: String) async throws
-    func adoptInHerdr(_ terminal: String, spaceName: String, folder: String) async throws
+    func adoptInHerdr(_ terminal: String, spaceName: String, folder: String, space: String?) async throws -> String
+    func herdrSpace(remembered: String?, name: String, folder: String) async throws -> HerdrSpace
+    func settleInHerdr(_ terminal: String, space: HerdrSpace, tabName: String) async throws
+}
+
+public struct HerdrSpace: Equatable, Sendable {
+    public var id: String
+    /// The shell Herdr started in a space made for the agent, closed once the agent's tab is there.
+    public var shell: String?
+
+    public init(id: String, shell: String? = nil) {
+        self.id = id
+        self.shell = shell
+    }
 }
 
 extension HCCommands {
     public func focusInHerdr(_ terminal: String) async throws { throw HCError.notFound("herdr-app") }
-    public func adoptInHerdr(_ terminal: String, spaceName: String, folder: String) async throws { throw HCError.notFound("herdr-app") }
+    public func adoptInHerdr(_ terminal: String, spaceName: String, folder: String, space: String?) async throws -> String { throw HCError.notFound("herdr-app") }
+    public func herdrSpace(remembered: String?, name: String, folder: String) async throws -> HerdrSpace { throw HCError.notFound("herdr-app") }
+    public func settleInHerdr(_ terminal: String, space: HerdrSpace, tabName: String) async throws { throw HCError.notFound("herdr-app") }
 }
 
 extension HCClient: HCCommands {}
@@ -76,16 +91,25 @@ public struct HCClaudeRuntime: AgentRuntime {
             return existing.address
         }
         let newSession = UUID().uuidString.lowercased()
-        let arguments = launchArguments(newSessionID: newSession)
-        if arguments.contains("--session-id") {
-            var state = home.loadState()
-            state.sessionID = newSession
-            try home.saveState(state)
+        var state = home.loadState()
+        // An agent started again (renamed, or after its pane was closed) goes back where
+        // "端末で開く" last showed it; one never shown stays out of the window.
+        let space: HerdrSpace? = if let remembered = state.herdrSpace {
+            try? await hc.herdrSpace(remembered: remembered, name: terminalName, folder: homePath)
+        } else { nil }
+        let arguments = launchArguments(newSessionID: newSession, herdrSpace: space?.id)
+        if arguments.contains("--session-id") { state.sessionID = newSession }
+        if let space { state.herdrSpace = space.id }
+        if arguments.contains("--session-id") || space != nil { try home.saveState(state) }
+        let address = try await hc.launch(arguments)
+        if let space {
+            let hc = hc, name = terminalName
+            Task { try? await hc.settleInHerdr(address, space: space, tabName: name) }
         }
-        return try await hc.launch(arguments)
+        return address
     }
 
-    func launchArguments(newSessionID: String = "new-session") -> [String] {
+    func launchArguments(newSessionID: String = "new-session", herdrSpace: String? = nil) -> [String] {
         let homePath = home.url.standardizedFileURL.path
         var claude = home.loadConfig().agentCommand
         // Why not `claude --continue`: it exits with "No conversation found" in a
@@ -95,9 +119,10 @@ public struct HCClaudeRuntime: AgentRuntime {
         } else {
             claude += ["--session-id", newSessionID]
         }
+        let herdr = herdrSpace.map { ["--label", "herdr.space=\($0)"] } ?? []
         return ["run", "--bg", "--json", "--no-parent", "--keep",
-                "--name", terminalName, "--label", "kazami.home=\(homePath)",
-                "--cwd", homePath, "--"] + claude
+                "--name", terminalName, "--label", "kazami.home=\(homePath)"] + herdr
+            + ["--cwd", homePath, "--"] + claude
     }
 
     public func detail(_ address: String) async throws -> TerminalDetail {
@@ -113,7 +138,12 @@ public struct HCClaudeRuntime: AgentRuntime {
     }
 
     public func openInTerminal(_ address: String) async throws {
-        if (try? await hc.adoptInHerdr(address, spaceName: terminalName, folder: home.url.standardizedFileURL.path)) != nil { return }
+        var state = home.loadState()
+        if let space = try? await hc.adoptInHerdr(address, spaceName: terminalName, folder: home.url.standardizedFileURL.path, space: state.herdrSpace) {
+            state.herdrSpace = space
+            try? home.saveState(state)
+            return
+        }
         try await hc.openViewer(address, spaceName: terminalName, folder: home.url.standardizedFileURL.path,
                                 commandFile: home.url.appendingPathComponent(".kazami/attach.command"))
     }

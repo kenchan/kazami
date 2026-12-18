@@ -63,6 +63,25 @@ private func tempHome() -> AgentHome {
         #expect(home.loadState().sessionID == "s-1")
     }
 
+    @Test func stateRemembersASpaceGivenByHand() throws {
+        var state = AgentState()
+        let noLabels = state.remember(herdrLabels: nil)
+        let otherLabels = state.remember(herdrLabels: ["kazami.home": "/h"])
+        let given = state.remember(herdrLabels: ["herdr.space": "sp73"])
+        let again = state.remember(herdrLabels: ["herdr.space": "sp73"])
+        #expect([noLabels, otherLabels, given, again] == [false, false, true, false])
+        #expect(state.herdrSpace == "sp73")
+    }
+
+    @Test func stateWithoutAHerdrSpaceStillLoads() throws {
+        let home = tempHome()
+        defer { try? FileManager.default.removeItem(at: home.url) }
+        try home.ensure()
+        try #"{"sessionID":"s-1"}"#.write(to: home.url.appendingPathComponent(".kazami/state.json"), atomically: true, encoding: .utf8)
+        #expect(home.loadState().sessionID == "s-1")
+        #expect(home.loadState().herdrSpace == nil)
+    }
+
     @Test func avatarImagePathResolvesAgainstHome() {
         let home = AgentHome(url: URL(fileURLWithPath: "/h"))
         #expect(home.avatarImageURL(AgentConfig(avatar: "avatar.png"))?.path == "/h/avatar.png")
@@ -77,6 +96,8 @@ private final class FakeHC: HCCommands, @unchecked Sendable {
     var adopted: [String] = []
     var viewers: [String] = []
     var herdrAvailable = true
+    var spaces: [String?] = []
+    var settled: [String] = []
 
     func listTerminals() async throws -> [TerminalSummary] { terminals }
     func launch(_ arguments: [String]) async throws -> String {
@@ -87,9 +108,18 @@ private final class FakeHC: HCCommands, @unchecked Sendable {
     func send(_ terminal: String, text: String) async throws {}
     func events(_ terminal: String) -> AsyncStream<HCEvent> { AsyncStream { $0.finish() } }
     func openViewer(_ terminal: String, spaceName: String, folder: String, commandFile: URL) async throws { viewers.append(terminal) }
-    func adoptInHerdr(_ terminal: String, spaceName: String, folder: String) async throws {
+    func adoptInHerdr(_ terminal: String, spaceName: String, folder: String, space: String?) async throws -> String {
         guard herdrAvailable else { throw HCError.notFound("herdr-app") }
-        adopted.append("\(terminal) \(spaceName) \(folder)")
+        adopted.append("\(terminal) \(spaceName) \(folder) \(space ?? "-")")
+        return "sp7"
+    }
+    func herdrSpace(remembered: String?, name: String, folder: String) async throws -> HerdrSpace {
+        guard herdrAvailable else { throw HCError.notFound("herdr-app") }
+        spaces.append(remembered)
+        return HerdrSpace(id: "sp8", shell: "t50")
+    }
+    func settleInHerdr(_ terminal: String, space: HerdrSpace, tabName: String) async throws {
+        settled.append("\(terminal) \(space.id) \(space.shell ?? "-") \(tabName)")
     }
 }
 
@@ -97,8 +127,81 @@ private final class FakeHC: HCCommands, @unchecked Sendable {
     @Test func openingTheAgentPutsItselfInHerdr() async throws {
         let hc = FakeHC()
         try await HCClaudeRuntime(home: AgentHome(url: URL(fileURLWithPath: "/h/kazami")), terminalName: "kazami-agent", hc: hc).openInTerminal("t162")
-        #expect(hc.adopted == ["t162 kazami-agent /h/kazami"])
+        #expect(hc.adopted == ["t162 kazami-agent /h/kazami -"])
         #expect(hc.viewers.isEmpty)
+    }
+
+    @Test func openingTheAgentRemembersItsSpace() async throws {
+        let home = tempHome()
+        defer { try? FileManager.default.removeItem(at: home.url) }
+        try home.ensure()
+        try home.saveState(AgentState(sessionID: "s-1"))
+        let hc = FakeHC()
+        try await HCClaudeRuntime(home: home, terminalName: "kazami-agent", hc: hc).openInTerminal("t162")
+        #expect(home.loadState().herdrSpace == "sp7")
+        #expect(home.loadState().sessionID == "s-1")
+        try await HCClaudeRuntime(home: home, terminalName: "kazami-agent", hc: hc).openInTerminal("t163")
+        #expect(hc.adopted.last == "t163 kazami-agent \(home.url.standardizedFileURL.path) sp7")
+    }
+
+    @Test func anAgentStartedAgainGoesBackToItsHerdrSpace() async throws {
+        let home = tempHome()
+        defer { try? FileManager.default.removeItem(at: home.url) }
+        try home.ensure()
+        var state = AgentState(sessionID: "s-1")
+        state.herdrSpace = "sp-old"
+        try home.saveState(state)
+        let hc = FakeHC()
+        let runtime = HCClaudeRuntime(home: home, terminalName: "kazami-agent", hc: hc, transcriptExists: { _ in true })
+        let address = try await runtime.ensureRunning()
+        let path = home.url.standardizedFileURL.path
+        #expect(hc.spaces == ["sp-old"])
+        #expect(hc.launched == [["run", "--bg", "--json", "--no-parent", "--keep", "--name", "kazami-agent",
+                                 "--label", "kazami.home=\(path)", "--label", "herdr.space=sp8",
+                                 "--cwd", path, "--", "claude", "--resume", "s-1"]])
+        #expect(home.loadState().herdrSpace == "sp8")
+        for _ in 0..<100 where hc.settled.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        #expect(hc.settled == ["\(address) sp8 t50 kazami-agent"])
+        #expect(hc.adopted.isEmpty)
+    }
+
+    @Test func anAgentNeverShownStaysOutOfHerdr() async throws {
+        let home = tempHome()
+        defer { try? FileManager.default.removeItem(at: home.url) }
+        try home.ensure()
+        let hc = FakeHC()
+        _ = try await HCClaudeRuntime(home: home, terminalName: "kazami-agent", hc: hc).ensureRunning()
+        #expect(hc.spaces.isEmpty)
+        #expect(hc.launched.first?.contains { $0.hasPrefix("herdr.space=") } == false)
+    }
+
+    @Test func withoutHerdrTheAgentStillStarts() async throws {
+        let home = tempHome()
+        defer { try? FileManager.default.removeItem(at: home.url) }
+        try home.ensure()
+        var state = AgentState(sessionID: "s-1")
+        state.herdrSpace = "sp-old"
+        try home.saveState(state)
+        let hc = FakeHC()
+        hc.herdrAvailable = false
+        let address = try await HCClaudeRuntime(home: home, terminalName: "kazami-agent", hc: hc, transcriptExists: { _ in true }).ensureRunning()
+        #expect(address == "t99")
+        #expect(hc.launched.first?.contains { $0.hasPrefix("herdr.space=") } == false)
+        #expect(home.loadState().herdrSpace == "sp-old")
+    }
+
+    @Test func aLiveAgentIsLeftWhereItIs() async throws {
+        let home = tempHome()
+        defer { try? FileManager.default.removeItem(at: home.url) }
+        try home.ensure()
+        var state = AgentState()
+        state.herdrSpace = "sp-old"
+        try home.saveState(state)
+        let hc = FakeHC()
+        hc.terminals = [TerminalSummary(address: "t5", name: "kazami-agent", agent: "claude-code", cwd: home.url.path)]
+        _ = try await HCClaudeRuntime(home: home, terminalName: "kazami-agent", hc: hc).ensureRunning()
+        #expect(hc.spaces.isEmpty)
+        #expect(hc.settled.isEmpty)
     }
 
     @Test func withoutHerdrTheAgentOpensInAViewer() async throws {

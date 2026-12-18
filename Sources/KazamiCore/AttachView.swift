@@ -34,6 +34,18 @@ public struct HerdrLayout: Decodable, Equatable, Sendable {
         spaces.flatMap(\.tabs).first { $0.id == id }?.terminals ?? []
     }
 
+    /// The space to show the agent in: the one it was in while it still exists, else one with its name.
+    // Why not the remembered id alone: Herdr drops a space once its last tab is gone, so
+    // an agent stopped together with its children comes back to a space with a new id.
+    public func space(remembered: String?, name: String) -> String? {
+        if let remembered, spaces.contains(where: { $0.id == remembered }) { return remembered }
+        return spaces.first { $0.name == name }?.id
+    }
+
+    public func terminals(inSpace id: String) -> [Terminal] {
+        spaces.first { $0.id == id }?.tabs.flatMap(\.terminals) ?? []
+    }
+
     public func viewer(spaceName: String) -> (space: String, tab: String)? {
         for space in spaces where space.name == spaceName {
             if let tab = space.tabs.first(where: { !$0.terminals.isEmpty }) {
@@ -62,14 +74,21 @@ public enum AttachView {
 }
 
 public enum HerdrAdopt {
-    public static func spaceRequest(name: String, folder: String) -> String {
-        let request: [String: Any] = ["name": name, "folder": folder, "focus": true]
+    public static func spaceRequest(name: String, folder: String, focus: Bool) -> String {
+        let request: [String: Any] = ["name": name, "folder": folder, "focus": focus]
         let data = try! JSONSerialization.data(withJSONObject: request, options: [.sortedKeys, .withoutEscapingSlashes])
         return String(decoding: data, as: UTF8.self)
     }
 
-    public static func labelArguments(terminal: String, space: String, tab: String) -> [String] {
-        ["label", terminal, "herdr.space=\(space)", "herdr.tab=\(tab)"]
+    // Why no herdr.tab: the agent gets a tab of its own, which Herdr makes, instead of
+    // landing in whichever tab of the space a child already has.
+    public static func labelArguments(terminal: String, space: String) -> [String] {
+        ["label", terminal, "herdr.space=\(space)"]
+    }
+
+    public static func renameTabRequest(tab: String, name: String) -> String {
+        let data = try! JSONSerialization.data(withJSONObject: ["id": tab, "name": name], options: [.sortedKeys])
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// Whether a terminal is an `hc attach` viewer of `terminal`, however a shell wraps it.

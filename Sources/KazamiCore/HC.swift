@@ -152,43 +152,65 @@ public struct HCClient: Sendable {
         _ = try await run(hcPath, ["send", "--json", terminal, text])
     }
 
-    /// Shows the agent's own terminal in Herdr, so its sub-agents list under it.
+    /// Shows the agent's own terminal in Herdr, so its sub-agents list under it, and
+    /// returns the space it is in.
     // Why not an `hc attach` viewer (as before): Herdr nests sub-agents under the
     // terminal whose address is their parent, and a viewer has another address.
     // Closing the pane now ends the agent; AgentRecovery brings it back with --resume.
-    public func adoptInHerdr(_ terminal: String, spaceName: String, folder: String) async throws {
+    public func adoptInHerdr(_ terminal: String, spaceName: String, folder: String, space remembered: String?) async throws -> String {
         guard let herdr = herdrAppPath else { throw HCError.notFound("herdr-app") }
-        var layout = try await herdrLayout(herdr)
-        if layout.place(of: terminal) == nil {
-            var shell: String?
-            let target: (space: String, tab: String)
-            if let existing = layout.viewer(spaceName: spaceName) {
-                target = existing
-            } else {
-                struct Created: Decodable { var space: String; var tab: String; var terminal: String? }
-                let out = try await run(herdr, ["do", "space.new", HerdrAdopt.spaceRequest(name: spaceName, folder: folder)])
-                let created = try JSONDecoder().decode(Created.self, from: out)
-                target = (created.space, created.tab)
-                shell = created.terminal
-            }
-            _ = try await run(hcPath, HerdrAdopt.labelArguments(terminal: terminal, space: target.space, tab: target.tab))
-            for _ in 0..<20 where layout.place(of: terminal) == nil {
-                try await Task.sleep(nanoseconds: 200_000_000)
-                layout = try await herdrLayout(herdr)
-            }
-            var leftovers: [String] = []
-            for other in layout.terminals(inTab: target.tab) where other.terminal != terminal {
-                guard let pane = other.pane else { continue }
-                if other.terminal == shell {
-                    leftovers.append(pane)
-                } else if let argv = try? await detail(other.terminal).argv, HerdrAdopt.isViewer(argv: argv, of: terminal) {
-                    leftovers.append(pane)
-                }
-            }
-            for pane in leftovers { _ = try? await run(herdr, ["do", "pane.close", "--pane", pane]) }
+        let id: String
+        if let place = try await herdrLayout(herdr).place(of: terminal) {
+            id = place.space
+        } else {
+            let space = try await herdrSpace(herdr, remembered: remembered, name: spaceName, folder: folder, focus: true)
+            _ = try await run(hcPath, HerdrAdopt.labelArguments(terminal: terminal, space: space.id))
+            try await settleInHerdr(terminal, space: space, tabName: spaceName)
+            id = space.id
         }
         _ = try await run(herdr, ["do", "agent.focus", "--terminal", terminal])
         _ = try await run("/usr/bin/open", ["-b", "dev.herdr.app"])
+        return id
+    }
+
+    /// Finds the space to show a terminal in, making it without moving the person there when it is gone.
+    public func herdrSpace(remembered: String?, name: String, folder: String) async throws -> HerdrSpace {
+        guard let herdr = herdrAppPath else { throw HCError.notFound("herdr-app") }
+        return try await herdrSpace(herdr, remembered: remembered, name: name, folder: folder, focus: false)
+    }
+
+    private func herdrSpace(_ herdr: String, remembered: String?, name: String, folder: String, focus: Bool) async throws -> HerdrSpace {
+        if let id = try await herdrLayout(herdr).space(remembered: remembered, name: name) {
+            return HerdrSpace(id: id)
+        }
+        struct Created: Decodable { var space: String; var terminal: String? }
+        let out = try await run(herdr, ["do", "space.new", HerdrAdopt.spaceRequest(name: name, folder: folder, focus: focus)])
+        let created = try JSONDecoder().decode(Created.self, from: out)
+        return HerdrSpace(id: created.space, shell: created.terminal)
+    }
+
+    /// Once a terminal labelled with `space` shows up, names its tab and closes what it replaces.
+    // Why wait before closing the new space's shell: if it goes before the terminal's
+    // tab appears, Herdr removes the whole space and the terminal stays hidden.
+    public func settleInHerdr(_ terminal: String, space: HerdrSpace, tabName: String) async throws {
+        guard let herdr = herdrAppPath else { throw HCError.notFound("herdr-app") }
+        var layout = try await herdrLayout(herdr)
+        for _ in 0..<25 where layout.place(of: terminal) == nil {
+            try await Task.sleep(nanoseconds: 200_000_000)
+            layout = try await herdrLayout(herdr)
+        }
+        guard let place = layout.place(of: terminal) else { throw HCError.notFound("Herdr の \(terminal) のタブ") }
+        _ = try await run(herdr, ["do", "tab.rename", HerdrAdopt.renameTabRequest(tab: place.tab, name: tabName)])
+        var leftovers: [String] = []
+        for other in layout.terminals(inSpace: space.id) where other.terminal != terminal {
+            guard let pane = other.pane else { continue }
+            if other.terminal == space.shell {
+                leftovers.append(pane)
+            } else if let argv = try? await detail(other.terminal).argv, HerdrAdopt.isViewer(argv: argv, of: terminal) {
+                leftovers.append(pane)
+            }
+        }
+        for pane in leftovers { _ = try? await run(herdr, ["do", "pane.close", "--pane", pane]) }
     }
 
     private func herdrLayout(_ herdr: String) async throws -> HerdrLayout {

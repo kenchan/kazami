@@ -52,15 +52,35 @@ import Testing
         #expect(layout.terminals(inTab: "missing").isEmpty)
     }
 
-    @Test func labelsPutTheAgentItselfInTheTab() {
-        #expect(HerdrAdopt.labelArguments(terminal: "t162", space: "sp2", tab: "tb3") == ["label", "t162", "herdr.space=sp2", "herdr.tab=tb3"])
+    @Test func labelsLetHerdrGiveTheAgentATabOfItsOwn() {
+        #expect(HerdrAdopt.labelArguments(terminal: "t162", space: "sp2") == ["label", "t162", "herdr.space=sp2"])
+    }
+
+    @Test func theAgentTabIsNamedAfterTheAgent() throws {
+        let obj = try JSONSerialization.jsonObject(with: Data(HerdrAdopt.renameTabRequest(tab: "adopt:tb:t1c9", name: "kazami-agent").utf8)) as? [String: String]
+        #expect(obj == ["id": "adopt:tb:t1c9", "name": "kazami-agent"])
     }
 
     @Test func newSpaceRequestHasNoProgram() throws {
-        let obj = try JSONSerialization.jsonObject(with: Data(HerdrAdopt.spaceRequest(name: "kazami-agent", folder: "/h/kazami").utf8)) as? [String: Any]
+        let obj = try JSONSerialization.jsonObject(with: Data(HerdrAdopt.spaceRequest(name: "kazami-agent", folder: "/h/kazami", focus: false).utf8)) as? [String: Any]
         #expect(obj?["name"] as? String == "kazami-agent")
         #expect(obj?["folder"] as? String == "/h/kazami")
+        #expect(obj?["focus"] as? Bool == false)
         #expect(obj?["argv"] == nil)
+    }
+
+    @Test func theRememberedSpaceWinsWhileItExists() throws {
+        let layout = try JSONDecoder().decode(HerdrLayout.self, from: Data(#"{"spaces":[{"id":"sp1","name":"kazami-agent","tabs":[]},{"id":"sp2","name":"renamed","tabs":[]}]}"#.utf8))
+        #expect(layout.space(remembered: "sp2", name: "kazami-agent") == "sp2")
+        #expect(layout.space(remembered: "gone", name: "kazami-agent") == "sp1")
+        #expect(layout.space(remembered: nil, name: "kazami-agent") == "sp1")
+        #expect(layout.space(remembered: "gone", name: "missing") == nil)
+    }
+
+    @Test func listsEveryTerminalInASpace() throws {
+        let layout = try JSONDecoder().decode(HerdrLayout.self, from: Data(layoutJSON.utf8))
+        #expect(layout.terminals(inSpace: "sp2").map(\.terminal) == ["t165", "t162"])
+        #expect(layout.terminals(inSpace: "missing").isEmpty)
     }
 
     @Test func recognisesAViewerEvenWhenAShellWrapsIt() {

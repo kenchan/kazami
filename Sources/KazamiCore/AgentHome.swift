@@ -57,11 +57,20 @@ public struct AgentState: Codable, Equatable, Sendable {
     public var improveRuns: [Date]?
     public var catalog: [String]?
     public var routineRuns: [String: Date]?
+    /// The Herdr space the agent was last shown in; set once "端末で開く" put it there.
+    public var herdrSpace: String?
 
     public init(sessionID: String? = nil, lastHeartbeat: Date? = nil, lastImprove: Date? = nil) {
         self.lastImprove = lastImprove
         self.sessionID = sessionID
         self.lastHeartbeat = lastHeartbeat
+    }
+
+    /// Records the space a live agent is shown in, so an agent started again can be shown there too.
+    public mutating func remember(herdrLabels labels: [String: String]?) -> Bool {
+        guard let space = labels?["herdr.space"], space != herdrSpace else { return false }
+        herdrSpace = space
+        return true
     }
 }
 
