@@ -10,6 +10,9 @@ input when you start a voice session.
 
 - macOS 14 or later (voice input needs macOS 26 or later)
 - hc (herdr-core) on `PATH`, `~/.local/bin` or `/opt/homebrew/bin`
+- Optional: the Herdr app (`herdr-app`). With it, **端末で開く** shows the agent's own
+  terminal in Herdr, and links to other agents' terminals open there; without it,
+  Wing opens an `hc attach` viewer in Terminal.app
 - Claude Code (`claude`), signed in
 - Swift toolchain (Xcode or the Command Line Tools) to build
 
@@ -123,3 +126,8 @@ Restart Wing after editing `wing.json` by hand.
 ```sh
 log stream --level info --predicate 'subsystem == "com.github.kenchan.wing"'
 ```
+
+## Third-party
+
+The GitHub mark drawn before GitHub links is the `mark-github` icon from
+[Octicons](https://github.com/primer/octicons), © GitHub, Inc., MIT License.
