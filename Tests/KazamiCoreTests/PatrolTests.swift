@@ -86,12 +86,12 @@ private func home() throws -> AgentHome {
         let h = AgentHome(url: FileManager.default.temporaryDirectory.appendingPathComponent("kazami-patrol-\(UUID().uuidString)"))
         defer { try? FileManager.default.removeItem(at: h.url) }
         try FileManager.default.createDirectory(at: h.url, withIntermediateDirectories: true)
-        let legacy = "# kazami\n\n## スキル\n- s\n\n## 見回り（heartbeat）\n「[kazami heartbeat]」で始まるメッセージは、kazami アプリが送る定期の見回りの合図で、リードの発言ではない。\n- 古い\n"
+        let legacy = "# wing\n\n## スキル\n- s\n\n## 見回り（heartbeat）\n「[wing heartbeat]」で始まるメッセージは、wing アプリが送る定期の見回りの合図で、リードの発言ではない。\n- 古い\n"
         try legacy.write(to: h.url.appendingPathComponent("CLAUDE.md"), atomically: true, encoding: .utf8)
         try h.ensure()
         try h.ensure()
         let claude = try String(contentsOf: h.url.appendingPathComponent("CLAUDE.md"), encoding: .utf8)
-        #expect(claude.hasPrefix("# kazami\n\n## スキル\n- s\n\n## 見回り（heartbeat）\n見回りは、"))
+        #expect(claude.hasPrefix("# wing\n\n## スキル\n- s\n\n## 見回り（heartbeat）\n見回りは、"))
         #expect(!claude.contains("- 古い"))
         #expect(claude.components(separatedBy: "## 見回り（heartbeat）").count == 2)
         #expect(claude.contains("kazami-patrol-improve"))
