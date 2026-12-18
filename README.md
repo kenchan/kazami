@@ -138,3 +138,7 @@ log stream --level info --predicate 'subsystem == "com.github.kenchan.kazami"'
 
 The GitHub mark drawn before GitHub links is the `mark-github` icon from
 [Octicons](https://github.com/primer/octicons), © GitHub, Inc., MIT License.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
