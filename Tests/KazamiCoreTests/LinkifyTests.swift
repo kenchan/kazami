@@ -1,0 +1,110 @@
+import AppKit
+import Foundation
+import Testing
+@testable import KazamiCore
+
+@Suite struct LinkifyTests {
+    let existing: Set<String> = ["/Users/k/kazami/journal", "/Users/k/src/app/Sources/main.swift", "/tmp/report.md"]
+    func links(_ text: String) -> [String] {
+        Linkify.matches(in: text, exists: existing.contains, home: "/Users/k").map { m in
+            let s = text.index(text.startIndex, offsetBy: m.start)
+            return "\(text[s..<text.index(s, offsetBy: m.length)]) → \(m.url.isFileURL ? m.url.path : m.url.absoluteString)"
+        }
+    }
+
+    @Test func urlsAreLinkedWithoutTrailingPunctuation() {
+        #expect(links("PR は https://github.com/kenchan/kazami/pull/3 です。") == ["https://github.com/kenchan/kazami/pull/3 → https://github.com/kenchan/kazami/pull/3"])
+        #expect(links("(see https://example.com/a), and https://ghe.example.jp/o/r/issues/9.") ==
+                ["https://example.com/a → https://example.com/a", "https://ghe.example.jp/o/r/issues/9 → https://ghe.example.jp/o/r/issues/9"])
+        #expect(links("スレッド「https://x.slack.com/archives/C1/p123」を見て") == ["https://x.slack.com/archives/C1/p123 → https://x.slack.com/archives/C1/p123"])
+        #expect(links("https://en.wikipedia.org/wiki/Foo_(bar)") == ["https://en.wikipedia.org/wiki/Foo_(bar) → https://en.wikipedia.org/wiki/Foo_(bar)"])
+    }
+
+    @Test func onlyExistingPathsAreLinked() {
+        #expect(links("記録は ~/kazami/journal にある。") == ["~/kazami/journal → /Users/k/kazami/journal"])
+        #expect(links("`/tmp/report.md` と /tmp/missing.md") == ["/tmp/report.md → /tmp/report.md"])
+        #expect(links("~/src/app/Sources/main.swift:42 を直した") == ["~/src/app/Sources/main.swift:42 → /Users/k/src/app/Sources/main.swift"])
+        #expect(links("a/tmp/report.md と https://h.example/tmp/report.md と 1/2") == ["https://h.example/tmp/report.md → https://h.example/tmp/report.md"])
+        #expect(links("/ だけ") == [])
+    }
+
+    @Test func markdownLinksAreKeptAndBareOnesAdded() throws {
+        var a = try AttributedString(markdown: "[PR](https://github.com/o/r/pull/1) と https://example.com と ~/kazami/journal",
+                                     options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        Linkify.apply(to: &a) { ["\(NSHomeDirectory())/kazami/journal"].contains($0) }
+        let linked = a.runs.compactMap { run in run.link.map { (String(a[run.range].characters), $0) } }
+        #expect(linked.map(\.0) == ["PR", "https://example.com", "~/kazami/journal"])
+        #expect(linked.map(\.1.absoluteString).first == "https://github.com/o/r/pull/1")
+        #expect(linked.last?.1.isFileURL == true)
+    }
+
+    @Test func runningTerminalsAreLinkedByIDAndName() {
+        let words = Linkify.terminalWords([
+            TerminalSummary(address: "t180", name: "fix-login"),
+            TerminalSummary(address: "t181", name: "fix-login-2"),
+            TerminalSummary(address: "t17x", name: nil),
+        ])
+        func focus(_ text: String) -> [String] {
+            Linkify.matches(in: text, exists: existing.contains, home: "/Users/k", terminals: words).map { m in
+                let s = text.index(text.startIndex, offsetBy: m.start)
+                return "\(text[s..<text.index(s, offsetBy: m.length)]) → \(Linkify.focusTerminal(of: m.url) ?? m.url.absoluteString)"
+            }
+        }
+        #expect(focus("子の fix-login（t180）を起こした。fix-login-2 と t17x も") ==
+                ["fix-login → t180", "t180 → t180", "fix-login-2 → t181", "t17x → t17x"])
+        #expect(focus("t1800 や xfix-login、/tmp/fix-login、fix-login_old はそのまま") == [])
+        #expect(focus("終わった: fix-login.") == ["fix-login → t180"])
+    }
+
+    @Test func focusURLRoundTrips() {
+        let url = Linkify.focusURL(terminal: "t180")
+        #expect(url.absoluteString == "kazami://focus?terminal=t180")
+        #expect(Linkify.focusTerminal(of: url) == "t180")
+        #expect(Linkify.focusTerminal(of: URL(string: "https://example.com/?terminal=t1")!) == nil)
+    }
+}
+
+@Suite struct LinkKindTests {
+    func kind(_ s: String, dirs: Set<String> = []) -> LinkKind? {
+        LinkKind.of(URL(string: s)!, isDirectory: dirs.contains)
+    }
+
+    @Test func linksAreSortedByWhereTheyLead() {
+        #expect(kind("kazami://focus?terminal=t180") == .terminal)
+        #expect(kind("file:///Users/k/kazami/shared/a.md") == .file)
+        #expect(kind("file:///Users/k/kazami/shared", dirs: ["/Users/k/kazami/shared"]) == .folder)
+        #expect(kind("https://example.slack.com/archives/C0000000000/p1700000000000000") == .slack)
+        #expect(kind("https://github.com/kenchan/kazami/pull/3") == .code)
+        #expect(kind("https://git.example.com/team/repo/issues/1") == .code)
+        #expect(kind("https://docs.google.com/document/d/x/edit") == .googleDocument)
+        #expect(kind("https://docs.google.com/spreadsheets/d/x/edit") == .googleSheet)
+        #expect(kind("https://docs.google.com/presentation/d/x/edit") == .googleSlides)
+        #expect(kind("https://drive.google.com/file/d/x") == .googleDrive)
+        #expect(kind("https://script.google.com/a/macros/example.com/s/x/exec") == .web)
+        #expect(kind("mailto:a@example.com") == nil)
+    }
+}
+
+@Suite struct LinkIconTests {
+    @Test func slackAndHerdrLinksUseTheAppIconWhenTheAppIsInstalled() {
+        #expect(LinkKind.slack.iconSource { _ in true } == .app(bundleID: "com.tinyspeck.slackmacgap"))
+        #expect(LinkKind.terminal.iconSource { _ in true } == .app(bundleID: "dev.herdr.app"))
+    }
+
+    @Test func missingAppsFallBackToTheSymbol() {
+        #expect(LinkKind.slack.iconSource { _ in false } == .symbol)
+        #expect(LinkKind.terminal.iconSource { _ in false } == .symbol)
+    }
+
+    @Test func codeLinksUseTheGitHubMarkAndOthersTheSymbol() {
+        #expect(LinkKind.code.iconSource { _ in true } == .githubMark)
+        #expect(LinkKind.web.iconSource { _ in true } == .symbol)
+        #expect(LinkKind.file.iconSource { _ in true } == .symbol)
+    }
+
+    @Test func theGitHubMarkDecodesAsAnImage() {
+        let image = NSImage(data: Data(GitHubMark.svg.utf8))
+        #expect(image != nil)
+        #expect(image?.size == NSSize(width: 16, height: 16))
+    }
+}

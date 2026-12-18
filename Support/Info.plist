@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleExecutable</key>
-	<string>Wing</string>
+	<string>Kazami</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.github.kenchan.wing</string>
+	<string>com.github.kenchan.kazami</string>
 	<key>CFBundleIconFile</key>
-	<string>Wing</string>
+	<string>Kazami</string>
 	<key>CFBundleName</key>
-	<string>wing</string>
+	<string>Kazami</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -17,7 +17,7 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>ショートカットで始めた声の入力セッションの間だけ、声を文字にして wing に送るために使います。音声は保存しません。</string>
+	<string>ショートカットで始めた声の入力セッションの間だけ、声を文字にして kazami に送るために使います。音声は保存しません。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>声の入力を端末内で文字に起こすために使います。文字起こしは保存しません。</string>
 	<key>NSHighResolutionCapable</key>
