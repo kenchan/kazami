@@ -22,7 +22,7 @@ import Testing
     }
 
     @Test func theDefaultSoulAsksWithOptionsAndRoomToWrite() {
-        let soul = Templates.soul(name: "wing")
+        let soul = Templates.soul(name: "カザミ")
         #expect(soul.contains("選択肢には必ず自由記述の余地も添える"))
         #expect(soul.contains("「【選択肢】」だけの行"))
     }

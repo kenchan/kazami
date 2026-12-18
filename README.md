@@ -107,7 +107,7 @@ Routines only read and suggest; they never send anything. Schedules are
 
 | Key | Default | Meaning |
 |---|---|---|
-| `name` | `"wing"` | Agent name |
+| `name` | `"カザミ"` | Agent name |
 | `userName` | – | How the agent addresses you |
 | `terminalName` | `"wing-agent"` | hc terminal name |
 | `agentCommand` | `["claude"]` | Command started in the terminal, e.g. `["claude", "--model", "opus"]`. Wing appends `--resume <id>` when resuming, or `--session-id <new id>` otherwise. |

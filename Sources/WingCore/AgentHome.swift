@@ -5,6 +5,7 @@ public struct AgentConfig: Codable, Equatable, Sendable {
     public var avatar: String?
     public var userName: String?
 
+    public static let defaultName = "カザミ"
     public static let defaultCallName = "ユーザー"
 
     /// What the agents call the user: userName, or "ユーザー" when it is not set.
@@ -20,7 +21,7 @@ public struct AgentConfig: Codable, Equatable, Sendable {
     /// When the first briefing was shown; absent means Wing still owes the lead one.
     public var briefedAt: Date?
 
-    public init(name: String = "wing", avatar: String? = nil, userName: String? = nil, terminalName: String = "wing-agent", design: String? = nil,
+    public init(name: String = AgentConfig.defaultName, avatar: String? = nil, userName: String? = nil, terminalName: String = "wing-agent", design: String? = nil,
                 heartbeat: HeartbeatSettings = HeartbeatSettings(), voice: VoiceSettings = VoiceSettings(),
                 agentCommand: [String] = ["claude"]) {
         self.agentCommand = agentCommand
@@ -325,8 +326,8 @@ enum Templates {
 
     static func soul(name: String) -> String {
         // 由来は「wing」という名前の説明なので、名前を変えたら行ごと出さない
-        let origin = name == "wing"
-            ? "- 名前の由来は、編隊飛行で長機の斜め後ろを飛ぶ僚機（wingman）。聞かれたら答えるくらいにして、普段の話し方には持ち込まない\n"
+        let origin = name == AgentConfig.defaultName
+            ? "- 名前の由来は、風見（かざみ）。風向きを見張って知らせる道具から。聞かれたら答えるくらいにして、普段の話し方には持ち込まない\n"
             : ""
         return """
         # \(name)

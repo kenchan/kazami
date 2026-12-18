@@ -134,7 +134,7 @@ import Testing
     }
 
     @Test func noTemplateOrPromptSaysリード() {
-        let texts = [Templates.claudeMD, Templates.patrolActions, Templates.patrolImprove, Templates.soul(name: "wing"),
+        let texts = [Templates.claudeMD, Templates.patrolActions, Templates.patrolImprove, Templates.soul(name: "カザミ"),
                      ReloadPrompt.handoffRequest(path: "/h"), ReloadPrompt.resume(handoff: nil, timeline: []),
                      HeartbeatPrompt.make(kind: .actions, now: Date(), reasons: ["定期"]),
                      HeartbeatPrompt.make(kind: .improve, now: Date(), reasons: ["定時"]),
