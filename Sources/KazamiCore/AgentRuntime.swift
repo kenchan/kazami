@@ -91,13 +91,14 @@ public struct HCClaudeRuntime: AgentRuntime {
             return existing.address
         }
         let newSession = UUID().uuidString.lowercased()
-        var state = home.loadState()
         // An agent started again (renamed, or after its pane was closed) goes back where
         // "端末で開く" last showed it; one never shown stays out of the window.
-        let space: HerdrSpace? = if let remembered = state.herdrSpace {
+        let space: HerdrSpace? = if let remembered = home.loadState().herdrSpace {
             try? await hc.herdrSpace(remembered: remembered, name: terminalName, folder: homePath)
         } else { nil }
         let arguments = launchArguments(newSessionID: newSession, herdrSpace: space?.id)
+        // Read after the await, so a heartbeat or routine time saved meanwhile is kept.
+        var state = home.loadState()
         if arguments.contains("--session-id") { state.sessionID = newSession }
         if let space { state.herdrSpace = space.id }
         if arguments.contains("--session-id") || space != nil { try home.saveState(state) }
@@ -138,8 +139,8 @@ public struct HCClaudeRuntime: AgentRuntime {
     }
 
     public func openInTerminal(_ address: String) async throws {
-        var state = home.loadState()
-        if let space = try? await hc.adoptInHerdr(address, spaceName: terminalName, folder: home.url.standardizedFileURL.path, space: state.herdrSpace) {
+        if let space = try? await hc.adoptInHerdr(address, spaceName: terminalName, folder: home.url.standardizedFileURL.path, space: home.loadState().herdrSpace) {
+            var state = home.loadState()
             state.herdrSpace = space
             try? home.saveState(state)
             return
