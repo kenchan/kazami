@@ -574,18 +574,36 @@ struct ChoiceButtons: View {
     let onChoose: (String) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                Button { onChoose(option) } label: {
-                    Text(option).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                    Button { onChoose(option) } label: {
+                        Text(option).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .buttonStyle(ChoiceButtonStyle())
                 }
-                .buttonStyle(.bordered)
             }
             FreeReplyField(enabled: active, onSend: onChoose)
         }
-        .controlSize(.small)
         .disabled(!active)
-        .padding(.top, 4)
+        .padding(.top, 10)
+        .padding(.bottom, 2)
+    }
+}
+
+/// A bordered button that wraps a long option inside the bubble and stays as wide as a short one.
+// Why not .bordered: macOS draws it on one line and cuts a long option off with "…".
+struct ChoiceButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(configuration.isPressed ? 0.14 : 0.05)))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5))
+            .contentShape(RoundedRectangle(cornerRadius: 7))
+            .opacity(isEnabled ? 1 : 0.5)
     }
 }
 
