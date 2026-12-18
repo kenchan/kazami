@@ -128,6 +128,11 @@ public enum Patrol {
         "\(acceptMarker) \(finding.displayTitle)の提案に、\(user)が「\(acceptReply)」と答えた。実行して。\n\n\(finding.text)"
     }
 
+    /// A reply the user wrote instead of pressing a button; it always goes to the agent.
+    public static func replyMessage(_ finding: PatrolFinding, reply: String, user: String = AgentConfig.defaultCallName) -> String {
+        "\(acceptMarker) \(finding.displayTitle)の提案に、\(user)の返事: \(reply)\n\n\(finding.text)"
+    }
+
     private static func summary(_ finding: PatrolFinding) -> String {
         finding.text.split(separator: "\n").first.map(String.init) ?? finding.text
     }

@@ -93,15 +93,17 @@ struct ChatView: View {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(session.conversation.messages) { m in
                         if let finding = session.finding(of: m), finding.isBriefing {
-                            BriefingBubble(message: m, recommended: finding.routines ?? [], answer: session.answer(for: m)) { ids in
-                                session.enableRoutines(ids, from: m)
-                            }
+                            BriefingBubble(message: m, recommended: finding.routines ?? [], answer: session.answer(for: m),
+                                           onEnable: { ids in session.enableRoutines(ids, from: m) },
+                                           onReply: { session.reply(to: m, text: $0) })
                         } else if session.conversation.findings.contains(m.id) {
-                            FindingBubble(message: m, finding: session.finding(of: m), answer: session.answer(for: m)) { accept in
-                                session.respond(to: m, accept: accept)
-                            }
+                            FindingBubble(message: m, finding: session.finding(of: m), answer: session.answer(for: m),
+                                          onAnswer: { session.respond(to: m, accept: $0) },
+                                          onReply: { session.reply(to: m, text: $0) })
                         } else {
-                            Bubble(message: m, agentName: agentName, userName: session.config.userName)
+                            Bubble(message: m, agentName: agentName, userName: session.config.userName,
+                                   choicesActive: session.answerableMessageID == m.id,
+                                   onChoose: { session.send($0) })
                         }
                     }
                     ForEach(session.conversation.pending) { p in
@@ -159,6 +161,8 @@ struct Bubble: View {
     let message: ChatMessage
     let agentName: String
     let userName: String?
+    var choicesActive = false
+    var onChoose: ((String) -> Void)? = nil
     @Environment(\.openURL) private var openURL
     @State private var expanded = false
 
@@ -219,6 +223,11 @@ struct Bubble: View {
                 }
                 .buttonStyle(.plain)
                 .help("押すと全文を開きます")
+            } else if message.speaker == .agent, let onChoose, let choices = Choices.parse(message.text) {
+                if !choices.body.isEmpty {
+                    MessageText(text: choices.body).foregroundStyle(foreground)
+                }
+                ChoiceButtons(options: choices.options, active: choicesActive, onChoose: onChoose)
             } else {
                 MessageText(text: message.text)
                     .foregroundStyle(foreground)
@@ -531,11 +540,61 @@ struct VoiceSettingsRow: View {
     }
 }
 
+/// A reply the user writes when none of the offered answers fits.
+struct FreeReplyField: View {
+    var placeholder = "ほかの答えを書く"
+    var enabled = true
+    let onSend: (String) -> Void
+    @State private var draft = ""
+
+    var body: some View {
+        HStack(spacing: 6) {
+            TextField(placeholder, text: $draft)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit(send)
+            Button("送る", action: send)
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .controlSize(.small)
+        .disabled(!enabled)
+    }
+
+    private func send() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        draft = ""
+        onSend(text)
+    }
+}
+
+/// The options under an agent's reply, sent as the user's answer when pressed.
+struct ChoiceButtons: View {
+    let options: [String]
+    let active: Bool
+    let onChoose: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                Button { onChoose(option) } label: {
+                    Text(option).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.bordered)
+            }
+            FreeReplyField(enabled: active, onSend: onChoose)
+        }
+        .controlSize(.small)
+        .disabled(!active)
+        .padding(.top, 4)
+    }
+}
+
 struct FindingBubble: View {
     let message: ChatMessage
     var finding: PatrolFinding? = nil
     let answer: String?
     let onAnswer: (Bool) -> Void
+    var onReply: (String) -> Void = { _ in }
 
     var body: some View {
         HStack {
@@ -551,6 +610,7 @@ struct FindingBubble: View {
                         Button("今はいい") { onAnswer(false) }
                     }
                     .controlSize(.small)
+                    FreeReplyField(placeholder: "ほかの返事を書く（窓口に届きます）", onSend: onReply)
                 }
             }
             .padding(.horizontal, 12)
@@ -575,6 +635,7 @@ struct BriefingBubble: View {
     let recommended: [String]
     let answer: String?
     let onEnable: ([String]) -> Void
+    var onReply: (String) -> Void = { _ in }
     @State private var chosen: Set<String> = []
     @State private var touched = false
 
@@ -604,6 +665,7 @@ struct BriefingBubble: View {
                         Button("今はいい") { onEnable([]) }
                     }
                     .controlSize(.small)
+                    FreeReplyField(placeholder: "ほかの返事を書く（窓口に届きます）", onSend: onReply)
                     Text("あとで設定画面からも入れ切りできます").font(.caption2).foregroundStyle(.secondary)
                 }
             }

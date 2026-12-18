@@ -139,7 +139,7 @@ import Testing
                      HeartbeatPrompt.make(kind: .actions, now: Date(), reasons: ["定期"]),
                      HeartbeatPrompt.make(kind: .improve, now: Date(), reasons: ["定時"]),
                      RoutinePrompt.briefing(now: Date())] + RoutineCatalog.all.map { RoutinePrompt.routine(Routine(template: $0, enabled: true), now: Date()) }
-        for t in texts { #expect(!t.contains("リード")) }
+        for t in texts { #expect(!t.contains("リード") && !t.contains("結論ファースト")) }
     }
 
     @Test func homeWritesTheCallNameAndKeepsItCurrent() throws {

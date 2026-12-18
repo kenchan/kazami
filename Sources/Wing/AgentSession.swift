@@ -122,6 +122,34 @@ final class AgentSession: ObservableObject {
     }
 
     /// The lead's answer to the first briefing: turn on the routines they picked.
+    /// A reply the user wrote in a suggestion's bubble instead of pressing a button.
+    func reply(to message: ChatMessage, text: String) {
+        let reply = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !reply.isEmpty else { return }
+        answered[message.id] = reply
+        attention = false
+        guard var finding = patrolFindings[message.id] else {
+            send(reply)
+            return
+        }
+        finding.answer = reply
+        patrolFindings[message.id] = finding
+        try? patrolStore.save(finding)
+        try? home.appendJournal(Patrol.journalLine(finding, answer: reply, at: Date(), user: config.callName), at: Date())
+        try? home.appendPatrolLog(Patrol.logLine(answered: finding, answer: reply, at: Date()), path: finding.log, title: finding.displayTitle)
+        if let address { sendQuietly(Patrol.replyMessage(finding, reply: reply, user: config.callName), to: address) }
+    }
+
+    /// The agent reply whose options can still be answered: the last message, while
+    /// nothing of the user's is waiting.
+    var answerableMessageID: String? {
+        guard conversation.pending.isEmpty,
+              let last = conversation.messages.last(where: { $0.speaker != .note }),
+              last.speaker == .agent
+        else { return nil }
+        return last.id
+    }
+
     func enableRoutines(_ ids: [String], from message: ChatMessage) {
         guard var finding = patrolFindings[message.id] else { return }
         for id in ids { try? routineStore.setEnabled(id, true) }

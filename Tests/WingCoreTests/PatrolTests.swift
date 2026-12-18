@@ -59,6 +59,18 @@ private func home() throws -> AgentHome {
         #expect(Patrol.journalLine(f, answer: "今はいい", at: at, user: "ハルさん").contains(" ハルさんの返事（"))
     }
 
+    @Test func aWrittenReplyReachesTheAgentAndTheLogsWithoutDeclining() {
+        let at = Date(timeIntervalSince1970: 1_797_400_000)
+        let f = PatrolFinding(id: "x", at: at, reasons: ["定期"], text: "done が15件残ってる。\n片づける？")
+        let message = Patrol.replyMessage(f, reply: "半分だけ片づけて", user: "ハルさん")
+        #expect(message == "[見回りの提案] 待ちの巡回の提案に、ハルさんの返事: 半分だけ片づけて\n\ndone が15件残ってる。\n片づける？")
+        #expect(Patrol.isAcceptMessage(message))
+        #expect(Patrol.journalLine(f, answer: "半分だけ片づけて", at: at, user: "ハルさん").contains("ハルさんの返事（待ちの巡回）: 半分だけ片づけて（"))
+        #expect(!Patrol.journalLine(f, answer: "半分だけ片づけて", at: at).contains("却下"))
+        #expect(Patrol.logLine(answered: f, answer: "半分だけ片づけて", at: at).contains("返事「半分だけ片づけて」"))
+        #expect(!Patrol.logLine(answered: f, answer: "半分だけ片づけて", at: at).contains("却下"))
+    }
+
     @Test func findingsSitAmongMessagesByTime() {
         var c = Conversation()
         let t = Date(timeIntervalSince1970: 1000)
