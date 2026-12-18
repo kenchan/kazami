@@ -254,9 +254,6 @@ public struct HCClient: Sendable {
         stream(["events", "--json", "--terminal", terminal]) { HCEventDecoder.decode(line: $0, terminal: terminal).map { [$0] } ?? [] }
     }
 
-    public func watchAll() -> AsyncStream<WatchEvent> {
-        stream(["events", "--json"], decode: WatchDecoder.decode(line:))
-    }
 
     private func stream<T: Sendable>(_ arguments: [String], decode: @escaping @Sendable (Data) -> [T]) -> AsyncStream<T> {
         AsyncStream { continuation in

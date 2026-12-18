@@ -38,40 +38,11 @@ private func at(_ hour: Int, _ minute: Int = 0) -> Date {
     }
 }
 
-@Suite struct HeartbeatPolicyTests {
-    let settings = HeartbeatSettings()
-
-    func decide(now: Date = at(14), lastBeat: Date = at(13), user: Date? = nil, running: Bool = false, triggers: [String] = []) -> HeartbeatDecision {
-        HeartbeatPolicy.decide(now: now, settings: settings, lastBeat: lastBeat, lastUserActivity: user, patrolRunning: running, triggers: triggers, calendar: tokyo)
-    }
-
-    @Test func beatsAfterInterval() {
-        #expect(decide() == .beat(["定期"]))
-        #expect(decide(lastBeat: at(13, 30)) == .wait("次の心拍まで 15 分"))
-    }
-
-    @Test func waitsWhilePatrollingUserTalkingOrQuietHours() {
-        #expect(decide(running: true) == .wait("見回り中"))
-        #expect(decide(user: at(13, 55)) == .wait("ユーザーと話している最中"))
-        #expect(decide(now: at(23), lastBeat: at(21)) == .wait("静かな時間帯"))
-        #expect(decide(user: at(13, 49)) == .beat(["定期"]))
-    }
-
-    @Test func eventsBeatEarlyButRespectCooldown() {
-        #expect(decide(lastBeat: at(13, 25), triggers: ["t81 が確認待ち"]) == .beat(["t81 が確認待ち"]))
-        #expect(decide(lastBeat: at(13, 50), triggers: ["t81 が確認待ち"]) == .wait("次の心拍まで 35 分"))
-        #expect(decide(triggers: ["t81 が確認待ち"]) == .beat(["t81 が確認待ち"]))
-    }
-}
-
 @Suite struct HeartbeatPromptTests {
     @Test func promptIsMarkedAndOkIsRecognized() {
-        let p = HeartbeatPrompt.make(now: at(14), reasons: ["定期"])
-        #expect(HeartbeatPrompt.isPrompt(p))
-        #expect(p.contains("きっかけ: 定期"))
-        #expect(p.contains("journal/2026-12-16.md"))
-        #expect(!HeartbeatPrompt.isManual(p))
-        #expect(HeartbeatPrompt.isManual(HeartbeatPrompt.make(now: at(14), reasons: [HeartbeatPrompt.manualReason])))
+        #expect(HeartbeatPrompt.isPrompt("[kazami heartbeat] 待ちの巡回 2026-12-16(水) 14:00 きっかけ: 定期。"))
+        #expect(!HeartbeatPrompt.isManual("[kazami heartbeat] 待ちの巡回 2026-12-16(水) 14:00 きっかけ: 定期。"))
+        #expect(HeartbeatPrompt.isManual("[kazami heartbeat] 待ちの巡回 2026-12-16(水) 14:00 きっかけ: 手動。"))
         #expect(HeartbeatPrompt.isOK("HEARTBEAT_OK"))
         #expect(HeartbeatPrompt.isOK("  HEARTBEAT_OK\n"))
         #expect(!HeartbeatPrompt.isOK("リード、t81 が確認待ちのまま 30 分止まってる。見てくる？"))
@@ -81,28 +52,7 @@ private func at(_ hour: Int, _ minute: Int = 0) -> Date {
 @Suite struct WatchTests {
     private func line(_ s: String) -> Data { Data(s.utf8) }
 
-    @Test func decodesSnapshotStatusAndFinished() {
-        #expect(WatchDecoder.decode(line: line(#"{"channel":null,"seq":1,"terminals":[{"address":"t81","labels":{"where":"web / 1"},"status":{"state":"idle"}},{"address":"t9","name":"web"}]}"#))
-                .map { if case .known(let a, let l, let s, _, _) = $0 { return "\(a) \(l) \(s ?? "-")" }; return "" } == ["t81 web / 1 idle", "t9 web -"])
-        #expect(WatchDecoder.decode(line: line(#"{"params":{"terminal":"t81","type":"status","data":{"status":{"state":"blocked"}}}}"#)) == [.status(address: "t81", state: "blocked")])
-        #expect(WatchDecoder.decode(line: line(#"{"params":{"terminal":"t81","type":"finished","data":{}}}"#)) == [.finished(address: "t81")])
-        #expect(WatchDecoder.decode(line: line(#"{"jsonrpc":"2.0","method":"heartbeat","params":{"seq":3}}"#)).isEmpty)
-    }
 
-    @Test func filterKeepsBlockedErrorsLongTasksAndExits() {
-        var f = HeartbeatTriggerFilter(ignore: ["t162"], longTask: 180)
-        let t0 = at(14)
-        #expect(f.consume(.known(address: "t81", label: "web", state: "idle"), now: t0) == nil)
-        #expect(f.consume(.status(address: "t81", state: "blocked"), now: t0) == "web が確認待ち")
-        #expect(f.consume(.status(address: "t81", state: "working"), now: t0) == nil)
-        #expect(f.consume(.status(address: "t81", state: "done"), now: t0.addingTimeInterval(60)) == nil)
-        #expect(f.consume(.status(address: "t81", state: "working"), now: t0) == nil)
-        #expect(f.consume(.status(address: "t81", state: "done"), now: t0.addingTimeInterval(600)) == "web が 10 分の作業を終えた")
-        #expect(f.consume(.status(address: "t81", state: "error"), now: t0) == "web がエラー")
-        #expect(f.consume(.finished(address: "t81"), now: t0) == "web が終了")
-        #expect(f.consume(.status(address: "t162", state: "blocked"), now: t0) == nil)
-        #expect(f.consume(.finished(address: "t500"), now: t0) == nil)
-    }
 }
 
 @Suite struct ConversationHeartbeatTests {
@@ -197,24 +147,5 @@ private func at(_ hour: Int, _ minute: Int = 0) -> Date {
         #expect(home.loadState().lastHeartbeat == at(14))
     }
 
-    @Test func kazamiTerminalsAndTheirChildrenNeverTrigger() {
-        let line = #"{"terminals":[{"address":"t162","name":"kazami-agent","labels":{"kazami.home":"/h"},"status":{"state":"idle"}},{"address":"t166","name":"soul","parent":"t162","labels":{},"status":{"state":"working"}},{"address":"t170","name":"kazami-patrol","labels":{"kazami.patrol":"/h"},"status":{"state":"working"}},{"address":"t171","name":"x","parent":"t170","status":{"state":"idle"}},{"address":"t81","name":"web","status":{"state":"idle"}}]}"#
-        var f = HeartbeatTriggerFilter(ignore: [], longTask: 60)
-        for e in WatchDecoder.decode(line: Data(line.utf8)) { _ = f.consume(e, now: Date(timeIntervalSince1970: 0)) }
-        let now = Date(timeIntervalSince1970: 0)
-        for t in ["t162", "t166", "t170", "t171"] {
-            #expect(f.consume(.finished(address: t), now: now) == nil)
-            #expect(f.consume(.status(address: t, state: "blocked"), now: now) == nil)
-        }
-        #expect(f.consume(.status(address: "t81", state: "blocked"), now: now) == "web が確認待ち")
-        #expect(f.consume(.finished(address: "t81"), now: now) == "web が終了")
-    }
 
-    @Test func promptNamesTheKindAndItsFiles() {
-        let p = HeartbeatPrompt.make(kind: .improve, now: at(11), reasons: ["定時"])
-        #expect(HeartbeatPrompt.isPrompt(p))
-        #expect(p.contains("効率化の巡回") && p.contains("PATROL-IMPROVE.md") && p.contains("patrol-log/improve.md"))
-        #expect(!p.contains("リマインド"))
-        #expect(HeartbeatPrompt.make(kind: .actions, now: at(11), reasons: ["定期"]).contains("PATROL-ACTIONS.md"))
-    }
 }

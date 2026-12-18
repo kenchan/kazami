@@ -122,9 +122,6 @@ import Testing
     @Test func promptsCallTheUserByUserName() {
         #expect(ReloadPrompt.handoffRequest(path: "/h", user: "ハルさん").contains("ハルさんが「人格と記憶を読み直す」を押した"))
         #expect(ReloadPrompt.resume(handoff: nil, timeline: [], user: "ハルさん").contains("ハルさんが「人格と記憶を読み直す」"))
-        #expect(HeartbeatPrompt.make(kind: .actions, now: Date(), reasons: ["定期"], user: "ハルさん").contains("ハルさんの判断待ち"))
-        #expect(RoutinePrompt.briefing(now: Date(), user: "ハルさん").contains("ハルさんと初めて会う"))
-        #expect(RoutinePrompt.routine(Routine(template: RoutineCatalog.all[0], enabled: true), now: Date(), user: "ハルさん").contains("ハルさんに届く"))
     }
 
     @Test func callNameFallsBackToユーザー() {
@@ -136,9 +133,7 @@ import Testing
     @Test func noTemplateOrPromptSaysリード() {
         let texts = [Templates.claudeMD, Templates.patrolActions, Templates.patrolImprove, Templates.soul(name: "カザミ"),
                      ReloadPrompt.handoffRequest(path: "/h"), ReloadPrompt.resume(handoff: nil, timeline: []),
-                     HeartbeatPrompt.make(kind: .actions, now: Date(), reasons: ["定期"]),
-                     HeartbeatPrompt.make(kind: .improve, now: Date(), reasons: ["定時"]),
-                     RoutinePrompt.briefing(now: Date())] + RoutineCatalog.all.map { RoutinePrompt.routine(Routine(template: $0, enabled: true), now: Date()) }
+                     Templates.patrolRun, Templates.patrolScript(), Templates.heartbeatRules]
         for t in texts { #expect(!t.contains("リード") && !t.contains("結論ファースト")) }
     }
 

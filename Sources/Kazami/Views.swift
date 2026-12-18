@@ -479,15 +479,17 @@ struct SettingsSheet: View {
             }
             HStack {
                 ForEach(PatrolKind.allCases, id: \.self) { kind in
-                    Button(session.isRunning(kind) ? "\(kind.title)中…" : "今すぐ\(kind.title)") {
-                        session.requestPatrol?(kind, [HeartbeatPrompt.manualReason])
+                    Button("今すぐ\(kind.title)") {
+                        session.requestPatrol?(.patrol(kind))
                         dismiss()
                     }
-                    .disabled(session.isRunning(kind))
                 }
             }
-            Text(session.heartbeatNote ?? "待ち: \(Int(session.config.heartbeat.intervalMinutes)) 分ごと・効率化: \(session.config.heartbeat.improve.summary)（kazami.json の heartbeat で変更）")
+            Text("待ち: \(Int(session.config.heartbeat.intervalMinutes)) 分ごと・効率化: \(session.config.heartbeat.improve.times.joined(separator: "・"))（kazami.json の heartbeat で変更。窓口の子の見回りの係が回す）")
                 .font(.caption).foregroundStyle(.secondary)
+            if let note = session.heartbeatNote {
+                Text(note).font(.caption).foregroundStyle(.secondary)
+            }
             RoutineSettings(session: session)
             HStack {
                 Button(session.reload == nil ? "人格と記憶を読み直す" : "読み直し中…") {
@@ -716,9 +718,8 @@ struct RoutineSettings: View {
                     }
                     Spacer()
                     if let routine = routine(r.id), routine.enabled {
-                        Button(session.isRunning(.routine(routine)) ? "実行中…" : "今すぐ") { session.requestRoutine?(routine) }
+                        Button("今すぐ") { session.requestPatrol?(.routine(routine)) }
                             .controlSize(.small)
-                            .disabled(session.isRunning(.routine(routine)))
                     }
                 }
             }

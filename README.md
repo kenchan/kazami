@@ -67,52 +67,51 @@ banner above the conversation.
 
 ## Heartbeat (見回り)
 
-Patrols run in their own short-lived agents, not in kazami-agent, and come in two
-kinds:
+Kazami itself starts no agent for patrols. kazami-agent keeps two patrol children
+(hc terminals under it), and each runs its patrols with Claude Code's own
+scheduled tasks (CronCreate) inside itself:
 
-- 待ちの巡回 (`kazami-patrol-actions`, follows `PATROL-ACTIONS.md`): every
-  `intervalMinutes` and on events from other agents; looks for things waiting on
-  you (replies, approvals, blocked or stalled agents).
-- 効率化の巡回 (`kazami-patrol-improve`, follows `PATROL-IMPROVE.md`): on the
-  triggers in `heartbeat.improve`; looks through past Claude Code, Codex and Antigravity CLI
-  sessions for repeated manual work that a skill, an MCP server or a scheduled
-  run could take over.
+- `kazami-patrol-actions` runs 待ちの巡回 (follows `PATROL-ACTIONS.md`): every
+  `intervalMinutes` outside `quietHours`, and right away on events from other agents
+  (blocked, error, exited, a turn longer than `longTaskMinutes`). It watches
+  `hc events` with Claude Code's Monitor tool, for every terminal except Kazami's own;
+  a blocked direct child of kazami-agent is left out, since hc already tells
+  kazami-agent. Names listed in `~/kazami/.kazami/patrol/ignore.txt` are left out too.
+- `kazami-patrol-routines` runs the routines, 効率化の巡回 (follows
+  `PATROL-IMPROVE.md`, at each of `heartbeat.improve.times`; an entry may name how
+  far back to read, e.g. `"11:30 yesterday"`, `"18:30 today"` or `week`) and the
+  first briefing.
 
-Kazami starts the patrol in `~/kazami` with `agentCommand`, reads that terminal's own
-session record when its turn ends, and then removes the terminal. A suggestion
-is saved to `~/kazami/.kazami/patrol/<time>-<kind>.json`, logged to
-`~/kazami/patrol-log/<kind>.md`, and shown as a bubble labelled with its kind;
-`HEARTBEAT_OK` shows nothing. Only 「やって」 sends the suggestion to kazami-agent;
-「今はいい」 is only logged, so that kind does not suggest it again.
+How the children work is in `~/kazami/PATROL-RUN.md` and `~/kazami/bin/kazami-patrol`,
+which Kazami keeps up to date (edit `PATROL-ACTIONS.md`, `PATROL-IMPROVE.md` and the
+routines instead). The script needs `python3` (macOS ships `/usr/bin/python3` with the
+Command Line Tools); without it the hook fails silently and no patrol runs. A SessionStart hook runs `bin/kazami-patrol ensure` when
+kazami-agent starts; kazami-agent also starts a missing child itself, and
+`~/kazami/.kazami/patrol-off` keeps them stopped. Each child hands every run to a
+subagent and keeps one line per run, and recreates its scheduled tasks every morning,
+since Claude Code ends a recurring task after 30 days.
 
-`heartbeat.improve.triggers` picks any of:
-
-| Trigger | Fires when |
-|---|---|
-| `times` | at each of `times`; an entry may name how far back to read, e.g. `"11:30 yesterday"`, `"18:30 today"` (or `week`) |
-| `idle` | you have not typed into Kazami, Claude Code, Codex or Antigravity CLI for `idleMinutes` (once per break) |
-| `endOfDay` | after `endOfDay`, once you have stopped for 15 minutes |
-| `sessionCount` | `sessionCount` new sessions have piled up since the last run |
-| `catalogChange` | a skill or MCP server was added |
-| `weekly` | at `weekly` (e.g. `fri 16:00`); this run looks back over the whole week |
-
-The default is `times` alone, twice a day: `"11:30 yesterday"` (yesterday's
-sessions) and `"18:30 today"` (today's), at most `maxPerDay` (2) runs a day and
-`minGapHours` (3) apart.
+A suggestion is saved to `~/kazami/.kazami/patrol/<time>-<kind>.json`. Kazami
+watches that folder, logs a new one to `~/kazami/patrol-log/<kind>.md` and shows it
+as a bubble labelled with its kind; `HEARTBEAT_OK` leaves nothing. Only 「やって」
+sends the suggestion to kazami-agent; 「今はいい」 is only logged, so that kind does
+not suggest it again. 「今すぐ」 in Settings asks the child to run once. If a child
+has not run for a while outside the quiet hours, Kazami says so in the chat.
 
 ## Routines and the first briefing
 
-The first time Kazami runs for a home (no `briefedAt` in `kazami.json`), it starts
-`kazami-patrol-briefing`: the agent introduces itself, looks over the skills, MCP
-servers and recent sessions, and recommends 3–5 routines from Kazami's catalog
-(morning briefing, evening wrap-up, meeting prep, weekly review, waiting-on-you
-reminders). Pick them in the bubble; you can switch them later in Settings.
+While a home has no `briefedAt` in `kazami.json`, `kazami-patrol-routines` runs the
+first briefing: the agent introduces itself, looks over the skills, MCP servers and
+recent sessions, and recommends 3–5 routines from Kazami's catalog (morning
+briefing, evening wrap-up, meeting prep, weekly review, waiting-on-you reminders).
+Pick them in the bubble; you can switch them later in Settings.
 
 An enabled routine is a file in `~/kazami/routines/<id>.md` (front matter with
-`schedule` and `enabled`, then the steps), which you can edit. At its time Kazami
-runs it in its own agent (`kazami-patrol-r-<id>`) and shows the result as a bubble.
-Routines only read and suggest; they never send anything. Schedules are
-`daily HH:MM`, `weekdays HH:MM`, `<mon…sun> HH:MM` or `every <N>m HH:MM-HH:MM`.
+`schedule` and `enabled`, then the steps), which you can edit. `kazami-patrol-routines`
+looks every 15 minutes for a time that has come, runs the routine in a subagent and
+leaves the result as a bubble. Routines only read and suggest; they never send
+anything. Schedules are `daily HH:MM`, `weekdays HH:MM`, `<mon…sun> HH:MM` or
+`every <N>m HH:MM-HH:MM`; a time more than two hours past is skipped.
 
 ## Settings (`~/kazami/kazami.json`)
 
@@ -123,7 +122,7 @@ Routines only read and suggest; they never send anything. Schedules are
 | `terminalName` | `"kazami-agent"` | hc terminal name |
 | `agentCommand` | `["claude"]` | Command started in the terminal, e.g. `["claude", "--model", "opus"]`. Kazami appends `--resume <id>` when resuming, or `--session-id <new id>` otherwise. |
 | `design` / `avatar` | `"orb"` / – | Character design, or an image path that replaces it |
-| `heartbeat` | every 45 min, quiet 22:00–08:00 | `enabled`, `intervalMinutes`, `userQuietMinutes`, `quietHours`, `events`, `eventCooldownMinutes`, `longTaskMinutes` (待ちの巡回), `improve` (効率化の巡回: `triggers`, `times`, `idleMinutes`, `endOfDay`, `sessionCount`, `weekly`, `maxPerDay`, `minGapHours`) |
+| `heartbeat` | every 45 min, quiet 22:00–08:00 | `enabled`, `intervalMinutes`, `userQuietMinutes`, `quietHours`, `events`, `eventCooldownMinutes`, `longTaskMinutes` (待ちの巡回), `improve.times` (効率化の巡回). Read by `bin/kazami-patrol` on every run. |
 | `voice` | ⌃⌥W, 90 s silence | `enabled`, `shortcut`, `silenceSeconds`, `locale`, `pause` |
 | `voice.pause` | 1.0 / 4.0 / 2.0 s | When to send an utterance, judged from how the Japanese transcript ends: `closedSeconds` (a finished sentence or request), `openSeconds` (a connective such as けど・から, a comma or a filler), `unclearSeconds`; the word lists `closedEndings`, `openEndings`, `ambiguousEndings` (て・で, closed only when followed by 。), `fillers`, and the punctuation lists `closedPunctuation`, `openPunctuation`, `periods` |
 

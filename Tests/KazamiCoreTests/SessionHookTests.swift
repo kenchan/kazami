@@ -24,8 +24,9 @@ private func sessionStartCommands(_ s: [String: Any]) -> [String] {
         try home.ensure()
         try home.ensure()
         let commands = sessionStartCommands(try settings(home))
-        #expect(commands.count == 1)
+        #expect(commands == Templates.hookCommands)
         #expect(commands[0].contains(".kazami/sessions"))
+        #expect(commands[1].contains("bin/kazami-patrol\" ensure"))
     }
 
     @Test func mergesIntoExistingSettingsWithoutLosingThem() throws {
@@ -38,7 +39,7 @@ private func sessionStartCommands(_ s: [String: Any]) -> [String] {
         let s = try settings(home)
         #expect((s["permissions"] as? [String: Any])?["allow"] as? [String] == ["Bash(ls:*)"])
         #expect((s["hooks"] as? [String: Any])?["Stop"] != nil)
-        #expect(sessionStartCommands(s).count == 2)
+        #expect(sessionStartCommands(s).count == 3)
         #expect(sessionStartCommands(s).first == "echo hi")
     }
 
@@ -49,7 +50,7 @@ private func sessionStartCommands(_ s: [String: Any]) -> [String] {
         try Data(#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo keep"},{"type":"command","command":"cat > x # kazami-session-hook"}]}]}}"#.utf8)
             .write(to: home.claudeSettingsURL)
         try home.ensure()
-        #expect(sessionStartCommands(try settings(home)) == ["echo keep", Templates.sessionHookCommand])
+        #expect(sessionStartCommands(try settings(home)) == ["echo keep"] + Templates.hookCommands)
     }
 
     @Test func refusesToOverwriteBrokenSettings() throws {

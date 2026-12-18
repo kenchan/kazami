@@ -9,31 +9,68 @@ public enum PatrolKind: String, Codable, CaseIterable, Sendable {
     public var title: String { self == .actions ? "待ちの巡回" : "効率化の巡回" }
     public var procedureFile: String { self == .actions ? "PATROL-ACTIONS.md" : "PATROL-IMPROVE.md" }
     public var logPath: String { "patrol-log/\(rawValue).md" }
-    public var terminalName: String { "\(Patrol.terminalPrefix)-\(rawValue)" }
-    public var timeLimit: TimeInterval { self == .actions ? 15 * 60 : 25 * 60 }
 }
 
-/// One run Kazami hands to a short-lived agent: a patrol, a routine, or the first briefing.
-public struct PatrolJob: Hashable, Sendable {
-    public let key: String
-    public let title: String
+/// A "今すぐ" from the lead, passed on to the patrol child that runs it.
+public struct PatrolRequest: Equatable, Sendable {
     public let terminalName: String
-    public let timeLimit: TimeInterval
-    public let logPath: String
-    public let kind: PatrolKind?
+    public let message: String
+    public let title: String
 
-    public static func patrol(_ kind: PatrolKind) -> PatrolJob {
-        PatrolJob(key: kind.rawValue, title: kind.title, terminalName: kind.terminalName, timeLimit: kind.timeLimit,
-                  logPath: kind.logPath, kind: kind)
+    public static let actionsChild = "\(Patrol.terminalPrefix)-actions"
+    public static let routinesChild = "\(Patrol.terminalPrefix)-routines"
+
+    public static func patrol(_ kind: PatrolKind) -> PatrolRequest {
+        switch kind {
+        case .actions: return PatrolRequest(terminalName: actionsChild, message: "[kazami patrol] 手動", title: kind.title)
+        case .improve: return PatrolRequest(terminalName: routinesChild, message: "[kazami patrol] 手動: improve 手動", title: kind.title)
+        }
     }
 
-    public static func routine(_ r: Routine) -> PatrolJob {
-        PatrolJob(key: "routine:\(r.id)", title: r.title, terminalName: "\(Patrol.terminalPrefix)-r-\(r.id)", timeLimit: 20 * 60,
-                  logPath: "patrol-log/routines.md", kind: nil)
+    public static func routine(_ r: Routine) -> PatrolRequest {
+        PatrolRequest(terminalName: routinesChild, message: "[kazami patrol] 手動: routine \(r.id)", title: r.title)
+    }
+}
+
+/// When the patrol children last ran, from the files bin/kazami-patrol touches on every run.
+public struct PatrolAlive: Sendable {
+    public let home: AgentHome
+
+    public init(home: AgentHome) {
+        self.home = home
     }
 
-    public static let briefing = PatrolJob(key: "briefing", title: "初回のブリーフィング", terminalName: "\(Patrol.terminalPrefix)-briefing",
-                                           timeLimit: 20 * 60, logPath: "patrol-log/routines.md", kind: nil)
+    public static let staleNote = "見回りの係がしばらく動いていません。窓口に「見回りの係を作り直して」と頼んでください"
+
+    public func last(_ child: String) -> Date? {
+        let file = home.url.appendingPathComponent(".kazami/patrol/alive-\(child)")
+        return (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
+    }
+
+    /// The lead stopped the patrols (the window agent leaves this file when asked to).
+    public var isOff: Bool {
+        FileManager.default.fileExists(atPath: home.url.appendingPathComponent(".kazami/patrol-off").path)
+    }
+
+    public func note(now: Date) -> String? {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        let parts = [("待ち", last("actions")), ("ルーチン", last("routines"))].compactMap { name, date in
+            date.map { "\(name) \(f.string(from: $0))" }
+        }
+        return parts.isEmpty ? nil : "見回りの係が最後に動いた時刻: " + parts.joined(separator: "・")
+    }
+
+    /// Whether a child has gone quiet for longer than its cron allows, counting from `since`
+    /// at the earliest (Kazami's launch, or the Mac waking), outside the quiet hours and the
+    /// first half hour after them (their first run may still be on its way).
+    public func isStale(now: Date, settings: HeartbeatSettings, since: Date, calendar: Calendar = .current) -> Bool {
+        guard !settings.isQuiet(at: now, calendar: calendar),
+              !settings.isQuiet(at: now.addingTimeInterval(-30 * 60), calendar: calendar)
+        else { return false }
+        let limit = max(40 * 60, settings.intervalMinutes * 60 * 2.5)
+        return ["actions", "routines"].contains { now.timeIntervalSince(max(last($0) ?? since, since)) > limit }
+    }
 }
 
 /// One heartbeat's suggestion, kept by Kazami so it survives restarts and can be answered.
@@ -49,14 +86,16 @@ public struct PatrolFinding: Codable, Equatable, Identifiable, Sendable {
     public var logPath: String?
     /// Routine ids the first briefing recommends.
     public var routines: [String]?
+    /// Set by the patrol child on a suggestion Kazami has not yet shown; Kazami clears it
+    /// once it has logged and announced it, so a restart does not announce it again.
+    public var fresh: Bool?
 
     public init(id: String, kind: PatrolKind = .actions, at: Date, reasons: [String], text: String, answer: String? = nil,
-                job: PatrolJob? = nil, routines: [String]? = nil) {
+                title: String? = nil, logPath: String? = nil, routines: [String]? = nil, fresh: Bool? = nil) {
         self.id = id
-        if let job, job.kind == nil {
-            title = job.title
-            logPath = job.logPath
-        }
+        self.title = title
+        self.logPath = logPath
+        self.fresh = fresh
         self.routines = routines
         self.kind = kind
         self.at = at
@@ -76,6 +115,7 @@ public struct PatrolFinding: Codable, Equatable, Identifiable, Sendable {
         title = try c.decodeIfPresent(String.self, forKey: .title)
         logPath = try c.decodeIfPresent(String.self, forKey: .logPath)
         routines = try c.decodeIfPresent([String].self, forKey: .routines)
+        fresh = try c.decodeIfPresent(Bool.self, forKey: .fresh)
     }
 
     public var displayTitle: String { title ?? kind.title }
@@ -87,11 +127,6 @@ public struct PatrolFinding: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-public enum PatrolOutcome: Equatable, Sendable {
-    case ok
-    case finding(String)
-}
-
 public enum Patrol {
     public static let terminalPrefix = "kazami-patrol"
     /// Names and labels of Kazami's own terminals, including those started before the rename.
@@ -99,27 +134,6 @@ public enum Patrol {
     static let labelPrefixes = ["kazami.", "wing."]
     public static let acceptReply = "やって"
     public static let declineReply = "今はいい"
-
-    /// The outcome of a patrol whose single turn has ended: its last reply, unless that is HEARTBEAT_OK.
-    public static func outcome(of entries: [TranscriptEntry]) -> PatrolOutcome? {
-        guard entries.contains(.turnEnded) else { return nil }
-        let last = entries.compactMap { entry -> ChatMessage? in
-            if case .message(let m) = entry, m.speaker == .agent { return m }
-            return nil
-        }.last
-        guard let last, !HeartbeatPrompt.isOK(last.text) else { return .ok }
-        return .finding(last.text)
-    }
-
-    public static func launchArguments(kind: PatrolKind, home: AgentHome, prompt: String) -> [String] {
-        launchArguments(job: .patrol(kind), home: home, prompt: prompt)
-    }
-
-    public static func launchArguments(job: PatrolJob, home: AgentHome, prompt: String) -> [String] {
-        let path = home.url.standardizedFileURL.path
-        return ["run", "--bg", "--json", "--no-parent", "--name", job.terminalName, "--label", "kazami.patrol=\(path)",
-                "--cwd", path, "--"] + home.loadConfig().agentCommand + [prompt]
-    }
 
     static let acceptMarker = "[見回りの提案]"
 
@@ -162,48 +176,6 @@ public enum Patrol {
     public static func logLine(answered finding: PatrolFinding, answer: String, at date: Date) -> String {
         "- \(stamp.string(from: date)) 返事「\(answer)」: \(stamp.string(from: finding.at)) の提案「\(summary(finding))」"
             + (answer == declineReply ? " → 却下。同じ提案を繰り返さない" : "")
-    }
-}
-
-extension Patrol {
-    /// Runs one patrol in its own hc terminal and reads its answer from that terminal's
-    /// own session record, so nothing of it reaches kazami-agent's conversation.
-    public static func run(kind: PatrolKind, client: HCClient, home: AgentHome, prompt: String) async -> (outcome: PatrolOutcome?, problem: String?) {
-        await run(job: .patrol(kind), client: client, home: home, prompt: prompt)
-    }
-
-    public static func run(job: PatrolJob, client: HCClient, home: AgentHome, prompt: String) async -> (outcome: PatrolOutcome?, problem: String?) {
-        let path = home.url.standardizedFileURL.path
-        for leftover in (try? await client.listTerminals()) ?? [] where leftover.name == job.terminalName && leftover.cwd == path {
-            await client.remove(leftover.address)
-        }
-        let address: String
-        do {
-            address = try await client.launch(Patrol.launchArguments(job: job, home: home, prompt: prompt))
-        } catch {
-            return (nil, "見回りのエージェントを起動できません: \(error.localizedDescription)")
-        }
-        defer {
-            Task { await client.remove(address) }
-            try? FileManager.default.removeItem(at: home.sessionFileURL(terminal: address))
-        }
-        var tail: TranscriptTail?
-        var entries: [TranscriptEntry] = []
-        let deadline = Date().addingTimeInterval(job.timeLimit)
-        while Date() < deadline {
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            if tail == nil, let hook = home.loadHookSession(terminal: address) {
-                tail = TranscriptTail(url: URL(fileURLWithPath: hook.transcriptPath))
-            }
-            entries += tail?.poll() ?? []
-            if let outcome = Patrol.outcome(of: entries) { return (outcome, nil) }
-            guard let detail = try? await client.detail(address) else { return (nil, "見回りのエージェントが途中で終了しました") }
-            if detail.state != "live" { return (nil, "見回りのエージェントが途中で終了しました") }
-            if detail.status?.state == "blocked" {
-                return (nil, "見回りのエージェントが確認待ちで止まったので終了しました（\(detail.status?.msg ?? "")）")
-            }
-        }
-        return (nil, "\(Int(job.timeLimit / 60)) 分で終わらなかったので終了しました")
     }
 }
 
