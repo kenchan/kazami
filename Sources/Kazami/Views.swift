@@ -577,7 +577,7 @@ struct FreeReplyField: View {
 }
 
 /// The options under an agent's reply, sent as the user's answer when pressed. They stay
-/// pressable until answered, closed, asked again or a day old.
+/// pressable until answered, closed or a day old.
 struct ChoiceButtons: View {
     let options: [String]
     let state: QuestionState
@@ -591,8 +591,6 @@ struct ChoiceButtons: View {
                 outcome("→ \(answer)")
             case .closed:
                 outcome("→ もういい")
-            case .superseded:
-                outcome("→ 後で聞き直した問いに移った")
             case .open, .expired:
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(options.enumerated()), id: \.offset) { _, option in

@@ -86,13 +86,12 @@ import Testing
         #expect(c.questionState(of: second, now: Self.noon) == .open)
     }
 
-    @Test func askingTheSameOptionsAgainSupersedesTheEarlierQuestion() {
+    @Test func theSameOptionsOnALaterQuestionLeaveTheEarlierOneOpen() {
         var c = Conversation()
         let first = question()
         let again = question("bbbbbbbb-0000-4000-8000-000000000000#0", text: "改めて、どっちから？\n【選択肢】\n- #12 から見る\n- #13 から見る")
         c.apply([.message(first), .message(ChatMessage(id: "p", speaker: .peer("t2 x"), text: "報告")), .message(again)])
-        #expect(c.questionState(of: first, now: Self.noon) == .superseded)
-        #expect(c.questionState(of: again, now: Self.noon) == .open)
+        #expect(c.questionState(of: first, now: Self.noon) == .open)
     }
 
     @Test func aDayOldQuestionExpires() {
@@ -122,6 +121,24 @@ import Testing
         let m = ChatMessage(id: "a", speaker: .agent, text: "やっておいた")
         c.apply([.message(m)])
         #expect(c.questionState(of: m, now: Self.noon) == nil)
+    }
+
+    // hc send wraps a multi-line text in <pasted_content>, both in the queue and in the user line.
+    @Test func aTargetedSendComesBackFromTheTranscriptAsSent() {
+        let q = question()
+        let sent = ReplyTarget.message(question: q, answer: "#12 から見る", time: "12:03")
+        let wrapped = "\n\n<pasted_content id=\"9c00\">\n\(sent)\n</pasted_content id=\"9c00\">\n"
+        let queued = try! JSONSerialization.data(withJSONObject: ["type": "queue-operation", "operation": "enqueue", "content": wrapped])
+        let user = try! JSONSerialization.data(withJSONObject: ["type": "user", "uuid": "u", "message": ["role": "user", "content": wrapped]])
+        var c = Conversation()
+        c.apply([.message(q)])
+        c.addPending(sent)
+        c.apply(TranscriptDecoder.decode(line: queued))
+        #expect(c.pending.map(\.state) == [.queued])
+        c.apply(TranscriptDecoder.decode(line: user))
+        #expect(c.pending.isEmpty)
+        #expect(c.messages.last == ChatMessage(id: "u", speaker: .user, text: sent))
+        #expect(c.questionState(of: q, now: Self.noon) == .answered("#12 から見る"))
     }
 
     @Test func aTargetedSendClearsItsPendingBubble() {

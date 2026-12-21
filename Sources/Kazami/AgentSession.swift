@@ -119,9 +119,11 @@ final class AgentSession: ObservableObject {
     func questionState(of message: ChatMessage) -> QuestionState? {
         guard let state = conversation.questionState(of: message, closed: closedQuestions) else { return nil }
         if case .answered = state { return state }
-        // A send that failed leaves the question open, so the lead can answer again.
+        // Only while the answer is on its way or arrived: a failed send, kept or dismissed,
+        // leaves the question open so the lead can answer again.
         guard let answer = answered[message.id], let sent = questionSends[message.id],
-              !conversation.pending.contains(where: { $0.isFailed && $0.text == sent })
+              conversation.pending.contains(where: { !$0.isFailed && $0.text == sent })
+                || conversation.messages.contains(where: { $0.speaker == .user && $0.text == sent })
         else { return state }
         return .answered(answer)
     }
@@ -131,7 +133,7 @@ final class AgentSession: ObservableObject {
     /// An answer to an agent reply's options. Only the latest question gets the bare answer.
     func choose(_ answer: String, for question: ChatMessage) {
         let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, questionState(of: question) == .open else { return }
+        guard !text.isEmpty, address != nil, questionState(of: question) == .open else { return }
         let time = Self.timeFormatter.string(from: question.timestamp ?? Date())
         let sent = answerableMessageID == question.id ? text : ReplyTarget.message(question: question, answer: text, time: time)
         answered[question.id] = text

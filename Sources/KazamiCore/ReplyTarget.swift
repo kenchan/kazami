@@ -62,8 +62,6 @@ public enum QuestionState: Equatable, Sendable {
     case answered(String)
     /// The lead pressed 「もういい」.
     case closed
-    /// The agent asked again with the same options.
-    case superseded
     /// Left a day without an answer; whatever it asked has likely moved on.
     case expired
 }
@@ -73,7 +71,9 @@ extension Conversation {
 
     /// nil when the message offers no options.
     public func questionState(of question: ChatMessage, closed: Set<String> = [], now: Date = Date()) -> QuestionState? {
-        guard question.speaker == .agent, let choices = Choices.parse(question.text),
+        // Why not close a question the agent asks again with the same options: generic
+        // options (「進める」「今はいい」) recur on unrelated questions and would close them unseen.
+        guard question.speaker == .agent, Choices.parse(question.text) != nil,
               let at = messages.firstIndex(where: { $0.id == question.id })
         else { return nil }
         let later = messages[(at + 1)...]
@@ -84,9 +84,6 @@ extension Conversation {
             return .answered(next.text)
         }
         if closed.contains(question.id) { return .closed }
-        if later.contains(where: { $0.speaker == .agent && Choices.parse($0.text)?.options == choices.options }) {
-            return .superseded
-        }
         if let asked = question.timestamp, now.timeIntervalSince(asked) > Self.questionLifetime { return .expired }
         return .open
     }

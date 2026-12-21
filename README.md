@@ -74,8 +74,8 @@ question is sent as it is, and an answer to an earlier one gets a first line
 saying which question it is for (`[返事の宛先] 12:03 に聞いた「…」への返事（q:…）`),
 which the home's `CLAUDE.md` (section 「返事の宛先」) tells the agent how to read.
 「もういい」 closes a question without sending anything (kept in
-`~/kazami/.kazami/questions-closed.json`); a question asked again with the same
-options, or left unanswered for a day, closes by itself.
+`~/kazami/.kazami/questions-closed.json`); a question left unanswered for a day
+closes by itself.
 
 ## Heartbeat (見回り)
 
