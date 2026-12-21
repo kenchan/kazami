@@ -12,8 +12,8 @@ A macOS app in Swift. See README.md for what it does and how to build it.
 
 ## Code
 
-- How goes in the code. What goes in tests and `///` API docs. Why goes in the commit message.
-- Write a `//` comment only to say why not the obvious alternative ("Why not ...: ...").
+- Keep comments few. Do not write what reading the code already tells you.
+- What goes in tests and `///` API docs, and why goes in the commit message. A `//` comment is only for why not the obvious alternative ("Why not ...: ...").
 - Put tests in Tests/KazamiCoreTests. Keep logic in KazamiCore so it can be tested.
 
 ## Commits
