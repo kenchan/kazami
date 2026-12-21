@@ -65,6 +65,18 @@ For an agent started before the hook was installed, Kazami falls back to
 or `/clear`s. If the transcript cannot be found or read, Kazami says so in a red
 banner above the conversation.
 
+## Answering the agent's options
+
+When a reply ends with a line that is only `【選択肢】` followed by `- ` lines,
+Kazami shows the options as buttons with a field for a free answer. They stay
+pressable until answered, even after newer messages: an answer to the latest
+question is sent as it is, and an answer to an earlier one gets a first line
+saying which question it is for (`[返事の宛先] 12:03 に聞いた「…」への返事（q:…）`),
+which the home's `CLAUDE.md` (section 「返事の宛先」) tells the agent how to read.
+「もういい」 closes a question without sending anything (kept in
+`~/kazami/.kazami/questions-closed.json`); a question asked again with the same
+options, or left unanswered for a day, closes by itself.
+
 ## Heartbeat (見回り)
 
 Kazami itself starts no agent for patrols. kazami-agent keeps two patrol children

@@ -102,8 +102,9 @@ struct ChatView: View {
                                           onReply: { session.reply(to: m, text: $0) })
                         } else {
                             Bubble(message: m, agentName: agentName, userName: session.config.userName,
-                                   choicesActive: session.answerableMessageID == m.id,
-                                   onChoose: { session.send($0) })
+                                   question: session.questionState(of: m),
+                                   onChoose: { session.choose($0, for: m) },
+                                   onClose: { session.closeQuestion(m) })
                         }
                     }
                     ForEach(session.conversation.pending) { p in
@@ -161,8 +162,9 @@ struct Bubble: View {
     let message: ChatMessage
     let agentName: String
     let userName: String?
-    var choicesActive = false
+    var question: QuestionState? = nil
     var onChoose: ((String) -> Void)? = nil
+    var onClose: () -> Void = {}
     @Environment(\.openURL) private var openURL
     @Environment(\.terminalWords) private var terminals
     @State private var expanded = false
@@ -224,11 +226,15 @@ struct Bubble: View {
                 }
                 .buttonStyle(.plain)
                 .help("押すと全文を開きます")
-            } else if message.speaker == .agent, let onChoose, let choices = Choices.parse(message.text) {
+            } else if message.speaker == .agent, let onChoose, let question, let choices = Choices.parse(message.text) {
                 if !choices.body.isEmpty {
                     MessageText(text: choices.body).foregroundStyle(foreground)
                 }
-                ChoiceButtons(options: choices.options, active: choicesActive, onChoose: onChoose)
+                ChoiceButtons(options: choices.options, state: question, onChoose: onChoose, onClose: onClose)
+            } else if message.speaker == .user, let target = ReplyTarget.parse(message.text) {
+                Text("\(Image(systemName: "arrowshape.turn.up.left")) \(target.label)")
+                    .font(.caption2).foregroundStyle(foreground.opacity(0.8))
+                MessageText(text: target.body).foregroundStyle(foreground)
             } else {
                 MessageText(text: message.text)
                     .foregroundStyle(foreground)
@@ -570,27 +576,49 @@ struct FreeReplyField: View {
     }
 }
 
-/// The options under an agent's reply, sent as the user's answer when pressed.
+/// The options under an agent's reply, sent as the user's answer when pressed. They stay
+/// pressable until answered, closed, asked again or a day old.
 struct ChoiceButtons: View {
     let options: [String]
-    let active: Bool
+    let state: QuestionState
     let onChoose: (String) -> Void
+    var onClose: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                    Button { onChoose(option) } label: {
-                        Text(option).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            switch state {
+            case .answered(let answer):
+                outcome("→ \(answer)")
+            case .closed:
+                outcome("→ もういい")
+            case .superseded:
+                outcome("→ 後で聞き直した問いに移った")
+            case .open, .expired:
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                        Button { onChoose(option) } label: {
+                            Text(option).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                        }
+                        .buttonStyle(ChoiceButtonStyle())
                     }
-                    .buttonStyle(ChoiceButtonStyle())
+                }
+                if state == .open {
+                    FreeReplyField(onSend: onChoose)
+                    Button("もういい", action: onClose)
+                        .buttonStyle(.link).font(.caption)
+                        .help("何も送らずにこの問いを閉じます")
+                } else {
+                    outcome("答えないまま1日たったので閉じました")
                 }
             }
-            FreeReplyField(enabled: active, onSend: onChoose)
         }
-        .disabled(!active)
+        .disabled(state != .open)
         .padding(.top, 10)
         .padding(.bottom, 2)
+    }
+
+    private func outcome(_ text: String) -> some View {
+        Text(text).font(.caption).foregroundStyle(.secondary)
     }
 }
 

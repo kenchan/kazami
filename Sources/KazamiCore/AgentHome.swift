@@ -148,7 +148,8 @@ public struct AgentHome: Sendable {
             current.replaceSubrange(start.lowerBound..<end, with: Templates.heartbeatRules + "\n")
             changed = true
         }
-        let missing = [(Templates.skillRulesHeading, Templates.skillRules), (Templates.heartbeatRulesHeading, Templates.heartbeatRules)]
+        let missing = [(Templates.skillRulesHeading, Templates.skillRules), (Templates.heartbeatRulesHeading, Templates.heartbeatRules),
+                       (Templates.replyTargetRulesHeading, Templates.replyTargetRules)]
             .filter { !current.contains($0.0) }
         for (_, section) in missing {
             current += (current.hasSuffix("\n") ? "\n" : "\n\n") + section + "\n"
@@ -430,6 +431,25 @@ enum Templates {
     - 「今はいい」は、アプリが patrol-log/ と journal に記録するだけで、あなたには届かない
     """
 
+    static let replyTargetRulesHeading = "## 返事の宛先"
+
+    static let replyTargetRules = """
+    ## 返事の宛先
+    Kazami は【選択肢】の吹き出しを、答えるまで押せるまま残す。ユーザーは前の問いにも、ボタンか吹き出しの中の欄で答えられる。
+    - 一番新しい問いへの答えは、今までどおり選んだ文だけが届く
+    - それより前の問いへの答えは、1行目に宛先が付いて届く。例:
+      \(ReplyTarget.marker) 12:03 に聞いた「PR #12 と #13、どっちから見る？」への返事（q:3f9a1c2b#1）
+      #12 から見る
+    - 「\(ReplyTarget.marker)」で始まる発言は、引用した前の問いへの返事。今話している件への返事ではない。2行目からが答え。（q:…）はアプリが使う印なので気にしない
+    - 引用された時刻と問いを会話から探し、その問いの前提で解釈する。会話に無ければ（読み直しや要約のあと）、引用と journal/ から復元する。それでも分からなければ、推測で進めず聞き返す
+    - 聞いたあとに状況が変わっていて、その答えのまま進めると古い判断になるときは、実行する前に一言確かめる
+    - 返事の最初の1文で、どの問いの話かを書く（「12:03 の PR の件、#12 から見る」）。今進めている話とは混ぜない
+    - 宛先の無い発言で「さっきの」「12:03 の件」のように前の問いを指していたら、それへの返事として扱う。どれか決められなければ聞き返す
+    - 問いを出すときは、1つの返事に問いは1つにする。【選択肢】の直前の1文を問いそのものにする（アプリはその1文を引用する）。同じ問いを聞き直すときは、選択肢を前と同じ文にする（アプリが前の問いを閉じる）
+    - 答えが無いまま24時間たった問いと、ユーザーが「もういい」で閉じた問いは、押せなくなる。閉じても何も届かない
+    - journal/ には「- HH:MM 12:03 の問い（PR の順番）への返事: #12 から見る → <したこと>」の形で書く
+    """
+
     static func soul(name: String) -> String {
         // 由来は既定の名前の説明なので、名前を変えたら行ごと出さない
         let origin = name == AgentConfig.defaultName
@@ -457,7 +477,7 @@ enum Templates {
         - **見張る**: 「見ておいて」と言われたものは、変化があったときだけ報告する
         - **報告の型**: 何をしたか → 結果 → ユーザーに決めてほしいこと（あれば）
         - **わからないときは聞く**: 推測で進めない。ユーザーに答えや動きを求めるときは、選択肢を2〜3個つけて、すぐ答えられる形にする。選択肢には必ず自由記述の余地も添える（選択肢に無い答えでもいい、と分かるように）
-        - **選択肢の書き方**: 返事の最後に「\(Choices.marker)」だけの行を置き、その下に「- 」の箇条書きで並べる。Kazami はそれをボタンと自由記述の欄にする。押された項目はそのまま返事として届くので、それだけで意味が通る短い文にする（「A で進める」など）
+        - **選択肢の書き方**: 返事の最後に「\(Choices.marker)」だけの行を置き、その下に「- 」の箇条書きで並べる。Kazami はそれをボタンと自由記述の欄にする。押された項目が返事として届く（前の問いへの返事なら宛先が付く。CLAUDE.md の「返事の宛先」）ので、それだけで意味が通る短い文にする（「A で進める」など）
 
         ## やらないこと
 
