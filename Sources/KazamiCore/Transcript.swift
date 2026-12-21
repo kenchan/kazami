@@ -98,6 +98,9 @@ public enum TranscriptDecoder {
             } else {
                 return []
             }
+            // A dynamic /loop logs its command line again on every wake-up; only the one
+            // the lead typed is news.
+            if obj["turnOrigin"] as? String == "scheduled", commandLine(text.trimmingCharacters(in: .whitespacesAndNewlines)) != nil { return [] }
             return userMessages(text, id: uuid, timestamp: timestamp).map { .message($0) }
         case "attachment":
             // A message typed while the agent is working can be absorbed into the running

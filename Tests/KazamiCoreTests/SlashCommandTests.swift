@@ -66,7 +66,7 @@ import Testing
     @Test func terminalOnlyBuiltInsAreAddedOnce() {
         let merged = SlashCommands.merged([SlashCommand(name: "help", description: "from claude")])
         #expect(merged.filter { $0.name == "help" }.map(\.description) == ["from claude"])
-        #expect(merged.contains { $0.name == "cost" })
+        #expect(merged.contains { $0.name == "status" })
     }
 
     @Test func probeKeepsTheAgentsFlagsAndTurnsHooksOff() {

@@ -38,6 +38,10 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         #expect(entries == [.message(ChatMessage(id: "c1", speaker: .note, text: "/echo hello world"))])
     }
 
+    @Test func aLoopWakingUpAgainIsNotShown() {
+        #expect(TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"l1","turnOrigin":"scheduled","message":{"role":"user","content":"<command-message>loop</command-message>\n<command-name>/loop</command-name>\n<command-args>check the PR</command-args>"}}"#)).isEmpty)
+    }
+
     @Test func localCommandAndItsOutputShowAsNotes() {
         let command = TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"m1","message":{"role":"user","content":"<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args>sonnet</command-args>"}}"#))
         #expect(command == [.message(ChatMessage(id: "m1", speaker: .note, text: "/model sonnet"))])

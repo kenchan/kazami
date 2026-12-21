@@ -93,19 +93,21 @@ public enum SlashCommands {
     // screens, so these never come back from it.
     static let terminalOnly: [SlashCommand] = [
         SlashCommand(name: "help", description: "Show help and available commands"),
-        SlashCommand(name: "cost", description: "Show the total cost and duration of the current session"),
-        SlashCommand(name: "status", description: "Show Claude Code status"),
-        SlashCommand(name: "resume", description: "Resume a conversation", argumentHint: "[conversation id or search term]"),
-        SlashCommand(name: "permissions", description: "Manage allow & deny tool permission rules"),
-        SlashCommand(name: "memory", description: "Edit Claude memory files"),
-        SlashCommand(name: "hooks", description: "Manage hook configurations for tool events"),
+        SlashCommand(name: "status", description: "Show version, account, model, MCP servers, and setup warnings"),
+        SlashCommand(name: "resume", description: "Resume a previous session"),
+        SlashCommand(name: "btw", description: "Ask a side question without interrupting Claude"),
+        SlashCommand(name: "plan", description: "Turn on plan mode or view the plan"),
+        SlashCommand(name: "tasks", description: "View and manage this session's background work"),
+        SlashCommand(name: "skills", description: "List available skills"),
+        SlashCommand(name: "permissions", description: "Manage allow and deny tool permission rules"),
+        SlashCommand(name: "memory", description: "Edit CLAUDE.md files and memory settings"),
+        SlashCommand(name: "hooks", description: "View hook configurations for tool events"),
         SlashCommand(name: "plugin", description: "Manage Claude Code plugins"),
-        SlashCommand(name: "rewind", description: "Restore the code and/or conversation to a previous point"),
-        SlashCommand(name: "export", description: "Export the current conversation to a file or clipboard", argumentHint: "[filename]"),
-        SlashCommand(name: "add-dir", description: "Add a new working directory", argumentHint: "<path>"),
-        SlashCommand(name: "login", description: "Sign in with your Anthropic account"),
-        SlashCommand(name: "logout", description: "Sign out from your Anthropic account"),
-        SlashCommand(name: "exit", description: "Exit the REPL"),
+        SlashCommand(name: "rewind", description: "Restore earlier code, conversation, or both"),
+        SlashCommand(name: "export", description: "Export this session to a file or clipboard"),
+        SlashCommand(name: "copy", description: "Copy the last response to clipboard (/copy 2 for the one before)"),
+        SlashCommand(name: "add-dir", description: "Add a working directory"),
+        SlashCommand(name: "release-notes", description: "View release notes"),
     ]
 
     /// The arguments for asking the agent's Claude Code which commands it has, without a
