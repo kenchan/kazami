@@ -46,10 +46,19 @@ public enum TranscriptDecoder {
         guard let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
               let type = obj["type"] as? String
         else { return [] }
-        if obj["isSidechain"] as? Bool == true || obj["isMeta"] as? Bool == true { return [] }
+        if obj["isSidechain"] as? Bool == true { return [] }
 
         let uuid = obj["uuid"] as? String ?? UUID().uuidString
         let timestamp = (obj["timestamp"] as? String).flatMap(parseDate)
+
+        // Why before the isMeta check: a subagent's hand-back is a meta user line, and it
+        // is the only place its report reaches the transcript.
+        if type == "user", let origin = obj["origin"] as? [String: Any], let kind = origin["kind"] as? String, kind != "human" {
+            guard kind == "peer", let report = AgentMessage.report(origin: origin, content: (obj["message"] as? [String: Any])?["content"] as? String)
+            else { return [] }
+            return [.message(ChatMessage(id: uuid, speaker: .peer(AgentMessage.sender(name: origin["name"] as? String)), text: report, timestamp: timestamp))]
+        }
+        if obj["isMeta"] as? Bool == true { return [] }
 
         switch type {
         case "system":
@@ -63,7 +72,7 @@ public enum TranscriptDecoder {
             // unsent message; the report shows as the child's once the agent takes it.
             let unwrapped = HCTag.stripPasted(trimmed)
             // Its user line is hidden, so a pending bubble for it would never clear.
-            if hiddenPrefixes.contains(where: unwrapped.hasPrefix) { return [] }
+            if hiddenPrefixes.contains(where: unwrapped.hasPrefix) || AgentMessage.isAgentMessage(unwrapped) { return [] }
             if HCTag.unwrapFrom(unwrapped) != nil || ReloadPrompt.isPrompt(unwrapped) || Patrol.isAcceptMessage(unwrapped) { return [] }
             // A queued hc notice ("<hc>t1 is blocked…</hc>") has no text of the lead's; its
             // later user line holds only the notice, so an empty pending would never clear.
@@ -140,6 +149,10 @@ public enum TranscriptDecoder {
         if let (from, body) = HCTag.unwrapFrom(unwrapped) {
             return [ChatMessage(id: id, speaker: .peer(from), text: body, timestamp: timestamp)]
         }
+        if AgentMessage.isAgentMessage(unwrapped) {
+            guard let report = AgentMessage.report(origin: [:], content: unwrapped) else { return [] }
+            return [ChatMessage(id: id, speaker: .peer(AgentMessage.sender(name: nil)), text: report, timestamp: timestamp)]
+        }
 
         let (body, notes) = HCTag.splitNotes(unwrapped)
         var result: [ChatMessage] = []
@@ -156,6 +169,40 @@ public enum TranscriptDecoder {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f.date(from: s)
+    }
+}
+
+/// A message from another Claude session, such as the final report of a subagent (Agent tool).
+enum AgentMessage {
+    static let preface = "Another Claude session sent a message:"
+
+    static func isAgentMessage(_ s: String) -> Bool {
+        s.hasPrefix("<agent-message") || s.hasPrefix(preface)
+    }
+
+    static func sender(name: String?) -> String {
+        guard let name, !name.isEmpty else { return "サブエージェント" }
+        return "サブエージェント（\(name)）"
+    }
+
+    /// The report itself, without the frame Claude Code puts around it.
+    static func report(origin: [String: Any], content: String?) -> String? {
+        if let text = origin["handbackReportText"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard let content, let open = content.range(of: "<agent-message"),
+              let tagEnd = content.range(of: ">", range: open.upperBound..<content.endIndex)
+        else { return (origin["body"] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } }
+        var body = String(content[tagEnd.upperBound...])
+        if let close = body.range(of: "</agent-message>", options: .backwards) { body = String(body[..<close.lowerBound]) }
+        // The harness indents every line of a hand-back report under this line.
+        if let follows = body.range(of: "The report follows:\n") {
+            body = body[follows.upperBound...].split(separator: "\n", omittingEmptySubsequences: false)
+                .map { $0.hasPrefix("  ") ? String($0.dropFirst(2)) : String($0) }
+                .joined(separator: "\n")
+        }
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 }
 

@@ -63,14 +63,6 @@ import Testing
         #expect(ReloadPrompt.isPrompt("[wing 読み直し] 読み直す前の引き継ぎ"))
     }
 
-    @Test func patrolsStartedBeforeTheRenameAreStillOurOwn() {
-        let line = Data(#"{"channel":null,"seq":1,"terminals":[{"address":"t1","name":"wing-patrol-actions"},{"address":"t2","labels":{"wing.home":"/h"}},{"address":"t3","name":"web"}]}"#.utf8)
-        let own = WatchDecoder.decode(line: line).compactMap { event -> String? in
-            if case .known(let address, _, _, _, true) = event { return address }
-            return nil
-        }
-        #expect(own == ["t1", "t2"])
-    }
 
     @Test func anAgentStartedInTheOldHomeMatchesThroughTheLink() async throws {
         let dir = try tempDir()

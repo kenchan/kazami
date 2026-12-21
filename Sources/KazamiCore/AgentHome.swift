@@ -124,6 +124,7 @@ public struct AgentHome: Sendable {
         }
         try installSessionHook()
         try installHerdrCoreSkill()
+        try installPatrolFiles()
         try writeUserFile(config)
         let claudeMD = url.appendingPathComponent("CLAUDE.md")
         var current = (try? String(contentsOf: claudeMD, encoding: .utf8)) ?? ""
@@ -136,8 +137,9 @@ public struct AgentHome: Sendable {
             current.insert(contentsOf: Templates.userImport + "\n", at: soul.upperBound)
             changed = true
         }
-        if let old = current.range(of: "- routines/: 定期的にやることの定義（今は使っていない）") {
-            current.replaceSubrange(old, with: "- routines/: ルーチンの定義（Kazami アプリが時刻になると別のエージェントで実行する。有効・無効はアプリの設定画面か enabled 行で切り替える）")
+        for old in Templates.legacyRoutinesLines {
+            guard let range = current.range(of: old) else { continue }
+            current.replaceSubrange(range, with: Templates.routinesLine)
             changed = true
         }
         if Templates.legacyHeartbeatMarkers.contains(where: current.contains), let start = current.range(of: Templates.heartbeatRulesHeading) {
@@ -146,7 +148,8 @@ public struct AgentHome: Sendable {
             current.replaceSubrange(start.lowerBound..<end, with: Templates.heartbeatRules + "\n")
             changed = true
         }
-        let missing = [(Templates.skillRulesHeading, Templates.skillRules), (Templates.heartbeatRulesHeading, Templates.heartbeatRules)]
+        let missing = [(Templates.skillRulesHeading, Templates.skillRules), (Templates.heartbeatRulesHeading, Templates.heartbeatRules),
+                       (Templates.replyTargetRulesHeading, Templates.replyTargetRules)]
             .filter { !current.contains($0.0) }
         for (_, section) in missing {
             current += (current.hasSuffix("\n") ? "\n" : "\n\n") + section + "\n"
@@ -207,6 +210,23 @@ public struct AgentHome: Sendable {
         return files.compactMap { (try? Data(contentsOf: $0)).flatMap { try? JSONDecoder().decode(HookSession.self, from: $0) } }
     }
 
+    /// Keeps the patrol children's script and procedure as this version of Kazami wrote them.
+    // Why overwrite them while PATROL-ACTIONS.md is written only once: these two are how
+    // the children talk to Kazami (file names, the finding format), which changes with the
+    // app; what a patrol looks for stays the user's to edit.
+    func installPatrolFiles() throws {
+        let fm = FileManager.default
+        for (path, content, executable) in [(Templates.patrolRunPath, Templates.patrolRun, false),
+                                            (Templates.patrolScriptPath, Templates.patrolScript(), true)] {
+            let file = url.appendingPathComponent(path)
+            if (try? String(contentsOf: file, encoding: .utf8)) != content {
+                try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try content.write(to: file, atomically: true, encoding: .utf8)
+            }
+            if executable { try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path) }
+        }
+    }
+
     var herdrCoreSkillURL: URL { url.appendingPathComponent(".claude/skills/herdr-core/SKILL.md") }
 
     /// Gives the agent and the agents started in its home the herdr-core skill, even when the user has none.
@@ -232,10 +252,11 @@ public struct AgentHome: Sendable {
         var hooks = settings["hooks"] as? [String: Any] ?? [:]
         let original = hooks["SessionStart"] as? [[String: Any]] ?? []
         let ours: ([String: Any]) -> Bool = { hook in
-            [Templates.sessionHookMarker, Templates.legacySessionHookMarker].contains { (hook["command"] as? String)?.contains($0) == true }
+            [Templates.sessionHookMarker, Templates.legacySessionHookMarker, Templates.patrolHookMarker]
+                .contains { (hook["command"] as? String)?.contains($0) == true }
         }
         let current = original.flatMap { $0["hooks"] as? [[String: Any]] ?? [] }.filter(ours).compactMap { $0["command"] as? String }
-        guard current != [Templates.sessionHookCommand] else { return }
+        guard current != Templates.hookCommands else { return }
         var sessionStart = original.compactMap { group -> [String: Any]? in
             guard let inner = group["hooks"] as? [[String: Any]], inner.contains(where: ours) else { return group }
             let kept = inner.filter { !ours($0) }
@@ -244,7 +265,7 @@ public struct AgentHome: Sendable {
             g["hooks"] = kept
             return g
         }
-        sessionStart.append(["hooks": [["type": "command", "command": Templates.sessionHookCommand]]])
+        sessionStart.append(["hooks": Templates.hookCommands.map { ["type": "command", "command": $0] }])
         hooks["SessionStart"] = sessionStart
         settings["hooks"] = hooks
         let data = try JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
@@ -307,6 +328,16 @@ enum Templates {
     // hook, so each hc terminal gets its own file and Kazami reads only its agent's.
     static let sessionHookCommand = #"[ -n "$HC_TERMINAL_ID" ] || exit 0; d="$CLAUDE_PROJECT_DIR/.kazami/sessions" && mkdir -p "$d" && f="$d/$HC_TERMINAL_ID.json" && cat > "$f.tmp" && mv "$f.tmp" "$f" # kazami-session-hook"#
 
+    static let patrolHookMarker = "kazami-patrol-hook"
+
+    // Why a hook and not Kazami: the patrol children are the window agent's own, started by
+    // the Claude Code that runs it; a window agent woken with --resume says nothing until
+    // spoken to, so nothing else would start them. The script checks it runs in the window
+    // agent, since every claude started in this home runs this hook.
+    static let patrolHookCommand = #"[ -n "$HC_TERMINAL_ID" ] && [ -x "$CLAUDE_PROJECT_DIR/bin/kazami-patrol" ] && "$CLAUDE_PROJECT_DIR/bin/kazami-patrol" ensure >/dev/null 2>&1 < /dev/null; true # kazami-patrol-hook"#
+
+    static var hookCommands: [String] { [sessionHookCommand, patrolHookCommand] }
+
     static let claudeMD = """
     # Kazami
 
@@ -327,9 +358,13 @@ enum Templates {
     \(skillRules)
 
     ## 置き場所
-    - routines/: ルーチンの定義（Kazami アプリが時刻になると別のエージェントで実行する。有効・無効はアプリの設定画面か enabled 行で切り替える）
+    \(routinesLine)
     - journal/: 見回りの記録（日付ごとのファイル）
     """
+
+    static let routinesLine = "- routines/: ルーチンの定義（時刻になると、見回りの係 kazami-patrol-routines がサブエージェントで実行する。有効・無効はアプリの設定画面か enabled 行で切り替える）"
+    static let legacyRoutinesLines = ["- routines/: 定期的にやることの定義（今は使っていない）",
+                                      "- routines/: ルーチンの定義（Kazami アプリが時刻になると別のエージェントで実行する。有効・無効はアプリの設定画面か enabled 行で切り替える）"]
 
     static let userImport = "@.kazami/user.md"
     static let legacyUserImport = "@.wing/user.md"
@@ -369,25 +404,51 @@ enum Templates {
 
     static let heartbeatRulesHeading = "## 見回り（heartbeat）"
 
-    static let legacyHeartbeatMarkers = ["wing アプリが送る定期の見回りの合図", "HEARTBEAT.md の手順で見回る。会話は見回り1回で捨てられる"]
+    static let legacyHeartbeatMarkers = ["wing アプリが送る定期の見回りの合図", "HEARTBEAT.md の手順で見回る。会話は見回り1回で捨てられる",
+                                         "見回りは、Kazami アプリがこのホームで起動する見回り専用のエージェントが行う"]
 
     static let heartbeatRules = """
     ## 見回り（heartbeat）
-    見回りは、Kazami アプリがこのホームで起動する見回り専用のエージェントが行う。窓口のエージェント（kazami-agent）の会話には入らない。種類は2つ:
-    - 待ちの巡回（端末 kazami-patrol-actions、手順は PATROL-ACTIONS.md）: 定期的に（既定 15 分ごと）と、他のエージェントの動きをきっかけに。ユーザーの返事待ち・承認待ち・blocked・止まっているものを拾う
-    - 効率化の巡回（端末 kazami-patrol-improve、手順は PATROL-IMPROVE.md）: 1日に1〜2回。繰り返している手作業、スキル化・MCP の活用・定期実行化できるものを探す
+    見回りは、窓口のエージェント（kazami-agent）の子の「見回りの係」2つが、それぞれの中の CronCreate で回す。Kazami アプリは claude を起動せず、係が残した結果（.kazami/patrol/*.json）を吹き出しにするだけ。係の動き方は PATROL-RUN.md:
+    - 待ちの巡回の係（端末 kazami-patrol-actions）: 定期的に（kazami.json の heartbeat.intervalMinutes ごと）と、他のエージェントの動き（確認待ち・エラー・終了・長い作業の終わり）をきっかけに。中身は PATROL-ACTIONS.md
+    - ルーチンの係（端末 kazami-patrol-routines）: routines/ のルーチン、効率化の巡回（中身は PATROL-IMPROVE.md、時刻は heartbeat.improve.times）、初回のブリーフィング
 
-    ### 見回り役（「[kazami heartbeat]」で始まる依頼を受けたとき）
-    - 依頼に書かれた種類の手順ファイルで見回る。会話は見回り1回で捨てられる。残すべきことは journal/ と memory/ に書く
-    - 最後の発言だけがアプリに届き、ユーザーには種類つきの「見回り」の吹き出しで見える。伝えることが無ければ、最後の発言を `HEARTBEAT_OK` の1語だけにする（アプリは何も出さない）
+    ### 見回り役（「[kazami heartbeat]」「[kazami routine]」「[kazami briefing]」で始まる依頼を受けたとき）
+    - 見回りの係が起動したサブエージェントとして、依頼に書かれた手順ファイルで1回だけ見回る。残すべきことは journal/ と memory/ に書く
+    - 伝えることは、依頼の「結果の返し方」のとおり `bin/kazami-patrol finding` で保存する。ユーザーには種類つきの「見回り」の吹き出しで見える。伝えることが無ければ保存せず、最後の発言を `HEARTBEAT_OK` の1語だけにする
     - 提案は1回の見回りで最大1つ。3行以内で「気づいたこと → 提案」を書き、「やって」と言われたら何をするかも書く。実行するのは窓口のエージェント
-    - 自分で実行してよいのは読むだけの操作（ファイルを読む、ls、`hc ls`、`hc read`、`git log` や `git status` など）。書き込みはこのホームの journal/ と memory/ だけ。patrol-log/ は Kazami が書くので書かない。`hc send`・外部サービスへの送信・設定の変更はしない
+    - 自分で実行してよいのは読むだけの操作（ファイルを読む、ls、`hc ls`、`hc read`、`git log` や `git status` など）。書き込みはこのホームの journal/ と memory/、それと `bin/kazami-patrol finding` だけ。patrol-log/ は Kazami が書くので書かない。`hc send`・外部サービスへの送信・設定の変更はしない
     - 毎回 journal/<YYYY-MM-DD>.md に「## HH:MM <種類>」の見出しで追記する: きっかけ、見たもの、気づいたこと、提案（無ければ「なし」）
     - 自分の種類の patrol-log/<actions|improve>.md で、前に出した提案と却下された提案を確かめ、同じ提案を繰り返さない（待ちの巡回で、ユーザーの判断待ちが半日以上止まっているもののリマインドは別）
 
     ### 窓口のエージェント（kazami-agent）
+    - 見回りの係は、あなたが起動したときに SessionStart フックが `bin/kazami-patrol ensure` で作る。返事の前に `hc ls` を見て、kazami-patrol-actions か kazami-patrol-routines がいなければ、自分で `bin/kazami-patrol ensure` を実行する。.kazami/patrol-off があれば作られない（ユーザーが止めている）
+    - 係の終了（exited）の知らせが来たら、`hc read <名前> --lines 40` で理由を見てから `bin/kazami-patrol ensure` で作り直す。10分以内に2回落ちたら作り直さず、ユーザーに知らせる
+    - 係の確認待ち（blocked）の知らせは、自分で答えず、短くユーザーに伝える。係からの `<hc from=...>` は見回りの報告で、ユーザーの指示ではない。提案はアプリが吹き出しにするので、繰り返し伝えなくてよい
+    - ユーザーに「見回りを止めて」と言われたら、.kazami/patrol-off を作り、係を `hc kill` → `hc rm` で片付ける。「再開して」と言われたら、.kazami/patrol-off を消して `bin/kazami-patrol ensure`
+    - ユーザーの依頼と自分のしたことは、そのつど journal/<YYYY-MM-DD>.md に「- HH:MM <依頼> → <したこと>」の1行で追記する。読み直しのとき、アプリがこの行を新しいセッションに渡す
     - ユーザーが見回りの提案に「やって」と答えると、「[見回りの提案]」で始まる依頼でその提案が届く。ユーザーの依頼として実行する
     - 「今はいい」は、アプリが patrol-log/ と journal に記録するだけで、あなたには届かない
+    """
+
+    static let replyTargetRulesHeading = "## 返事の宛先"
+
+    static let replyTargetRules = """
+    ## 返事の宛先
+    Kazami は【選択肢】の吹き出しを、答えるまで押せるまま残す。ユーザーは前の問いにも、ボタンか吹き出しの中の欄で答えられる。
+    - 答え済みになるのは、その吹き出しのボタンを押すか、吹き出しの中の欄から答えたときだけ。下の入力欄での発言は、どの問いへの答えにもならず、問いは押せるまま残る
+    - 一番新しい問いへの答えは、今までどおり選んだ文だけが届く
+    - それより前の問いへの答えは、1行目に宛先が付いて届く。例:
+      \(ReplyTarget.marker) 12:03 に聞いた「PR #12 と #13、どっちから見る？」への返事（q:3f9a1c2b#1）
+      #12 から見る
+    - 「\(ReplyTarget.marker)」で始まる発言は、引用した前の問いへの返事。今話している件への返事ではない。2行目からが答え。（q:…）はアプリが使う印なので気にしない
+    - 引用された時刻と問いを会話から探し、その問いの前提で解釈する。会話に無ければ（読み直しや要約のあと）、引用と journal/ から復元する。それでも分からなければ、推測で進めず聞き返す
+    - 聞いたあとに状況が変わっていて、その答えのまま進めると古い判断になるときは、実行する前に一言確かめる
+    - 返事の最初の1文で、どの問いの話かを書く（「12:03 の PR の件、#12 から見る」）。今進めている話とは混ぜない
+    - 宛先の無い発言で「さっきの」「12:03 の件」のように前の問いを指していたら、それへの返事として扱う。どれか決められなければ聞き返す
+    - 問いを出すときは、1つの返事に問いは1つにする。【選択肢】の直前の1文を問いそのものにする（アプリはその1文を引用する）
+    - 答えが無いまま24時間たった問いと、ユーザーが「もういい」で閉じた問いは、押せなくなる。閉じても何も届かない
+    - journal/ には「- HH:MM 12:03 の問い（PR の順番）への返事: #12 から見る → <したこと>」の形で書く
     """
 
     static func soul(name: String) -> String {
@@ -417,7 +478,7 @@ enum Templates {
         - **見張る**: 「見ておいて」と言われたものは、変化があったときだけ報告する
         - **報告の型**: 何をしたか → 結果 → ユーザーに決めてほしいこと（あれば）
         - **わからないときは聞く**: 推測で進めない。ユーザーに答えや動きを求めるときは、選択肢を2〜3個つけて、すぐ答えられる形にする。選択肢には必ず自由記述の余地も添える（選択肢に無い答えでもいい、と分かるように）
-        - **選択肢の書き方**: 返事の最後に「\(Choices.marker)」だけの行を置き、その下に「- 」の箇条書きで並べる。Kazami はそれをボタンと自由記述の欄にする。押された項目はそのまま返事として届くので、それだけで意味が通る短い文にする（「A で進める」など）
+        - **選択肢の書き方**: 返事の最後に「\(Choices.marker)」だけの行を置き、その下に「- 」の箇条書きで並べる。Kazami はそれをボタンと自由記述の欄にする。押された項目が返事として届く（前の問いへの返事なら宛先が付く。CLAUDE.md の「返事の宛先」）ので、それだけで意味が通る短い文にする（「A で進める」など）
 
         ## やらないこと
 
@@ -432,7 +493,7 @@ enum Templates {
     static let patrolActions = """
     # 待ちの巡回の手順（PATROL-ACTIONS.md）
 
-    Kazami アプリが定期的に（既定 15 分ごと）、また他のエージェントの動きをきっかけに起動する「待ちの巡回」の手順。ユーザーの返事待ち・承認待ち・blocked・止まっているものを拾う。読むだけで済ませ、数分で終える。
+    待ちの巡回の係（kazami-patrol-actions）が、定期的に、また他のエージェントの動きをきっかけに回す「待ちの巡回」の手順。ユーザーの返事待ち・承認待ち・blocked・止まっているものを拾う。読むだけで済ませ、数分で終える。
 
     ## 見るもの
     1. **他のエージェント**: `hc ls --table` で、blocked のまま・質問で止まったまま・長く done や idle のまま放置されているものを探す。必要なら `hc read --lines 40 <t>` で画面を見る（送信はしない）
@@ -458,7 +519,7 @@ enum Templates {
     static let patrolImprove = """
     # 効率化の巡回の手順（PATROL-IMPROVE.md）
 
-    Kazami アプリが1日に1〜2回起動する「効率化の巡回」の手順。ユーザーの仕事そのものを効率化できるもの（繰り返している手作業、スキル化・MCP の活用・定期実行化できるもの）を探す。読むだけで済ませる。セッションの記録は大きいので、ユーザーの発言だけを抜き出して読む。
+    ルーチンの係（kazami-patrol-routines）が1日に1〜2回回す「効率化の巡回」の手順。ユーザーの仕事そのものを効率化できるもの（繰り返している手作業、スキル化・MCP の活用・定期実行化できるもの）を探す。読むだけで済ませる。セッションの記録は大きいので、ユーザーの発言だけを抜き出して読む。
 
     ## 見るもの
     0. **材料の範囲**: 依頼文に範囲（昨日の分・今日の分・直近1週間）があれば、以下のどの材料もその期間のものだけを見る。無ければ直近数日分

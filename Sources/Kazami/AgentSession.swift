@@ -22,7 +22,7 @@ final class AgentSession: ObservableObject {
     private var attachedTranscriptAt: Date?
     private var attachedAt: Date?
     @Published private(set) var answered: [String: String] = [:]
-    @Published private(set) var heartbeatNote: String?
+    @Published var heartbeatNote: String?
     var onFinding: ((ChatMessage) -> Void)?
     private(set) var lastLocalSend: Date?
 
@@ -54,66 +54,28 @@ final class AgentSession: ObservableObject {
         lastVoiceActivity = Date()
     }
 
-    @Published private(set) var running: Set<String> = []
     private var patrolFindings: [String: PatrolFinding] = [:]
     private var patrolStore: PatrolStore { PatrolStore(home: home) }
     var routineStore: RoutineStore { RoutineStore(home: home) }
-    var requestPatrol: ((PatrolKind, [String]) -> Void)?
-    var requestRoutine: ((Routine) -> Void)?
+    var requestPatrol: ((PatrolRequest) -> Void)?
 
-    func isRunning(_ kind: PatrolKind) -> Bool { running.contains(PatrolJob.patrol(kind).key) }
-    func isRunning(_ job: PatrolJob) -> Bool { running.contains(job.key) }
-
-    func jobStarted(_ job: PatrolJob, reasons: [String], at now: Date) {
-        var state = home.loadState()
-        switch job.kind {
-        case .actions: state.lastHeartbeat = now
-        case .improve:
-            state.lastImprove = now
-            if !reasons.contains(HeartbeatPrompt.manualReason) {
-                state.improveRuns = ((state.improveRuns ?? []) + [now]).filter { now.timeIntervalSince($0) < 86400 * 2 }
-            }
-        case nil:
-            if job.key.hasPrefix("routine:") {
-                var runs = state.routineRuns ?? [:]
-                runs[String(job.key.dropFirst("routine:".count))] = now
-                state.routineRuns = runs
-            }
-        }
-        try? home.saveState(state)
-        running.insert(job.key)
-        heartbeatNote = "最後の見回り \(Self.timeFormatter.string(from: now)) \(job.title)（\(reasons.joined(separator: " / "))）"
-    }
-
-    func jobFinished(_ job: PatrolJob, _ outcome: PatrolOutcome?, reasons: [String], startedAt: Date, problem: String? = nil) {
-        running.remove(job.key)
-        if let problem {
-            addLocalNote("\(job.title): \(problem)")
-            return
-        }
-        switch outcome {
-        case .finding(let text):
-            var shown = text
-            var recommended: [String]?
-            if job == .briefing {
-                let parsed = RoutinePrompt.parseBriefing(text)
-                shown = parsed.text
-                recommended = parsed.routines
-                var config = home.loadConfig()
-                config.briefedAt = Date()
-                updateConfig(config)
-            }
-            let finding = PatrolFinding(id: "\(PatrolStore.id(for: startedAt))-\(job.key.replacingOccurrences(of: ":", with: "-"))",
-                                        kind: job.kind ?? .actions, at: Date(), reasons: reasons, text: shown, job: job, routines: recommended)
+    /// Shows the suggestions the patrol children left, and announces the ones new since
+    /// Kazami last looked.
+    func ingestPatrolFindings() {
+        for var finding in patrolStore.findings(since: Date().addingTimeInterval(-3 * 86400)) where patrolFindings[finding.message.id] == nil {
+            show(finding)
+            guard finding.fresh == true else { continue }
+            finding.fresh = nil
+            patrolFindings[finding.message.id] = finding
             try? patrolStore.save(finding)
             try? home.appendPatrolLog(Patrol.logLine(suggested: finding), path: finding.log, title: finding.displayTitle)
-            show(finding)
+            if finding.isBriefing, config.briefedAt == nil {
+                var updated = home.loadConfig()
+                updated.briefedAt = Date()
+                updateConfig(updated)
+            }
             attention = true
             onFinding?(finding.message)
-        case .ok:
-            if reasons.contains(HeartbeatPrompt.manualReason) { addLocalNote("\(job.title)完了・特になし") }
-        case nil:
-            addLocalNote("\(job.title): 結果を読めませんでした")
         }
     }
 
@@ -140,7 +102,7 @@ final class AgentSession: ObservableObject {
         sendQuietly(Patrol.replyMessage(finding, reply: reply, user: config.callName))
     }
 
-    /// The agent reply whose options can still be answered: the last message, while
+    /// The agent reply an answer goes to without a target: the last message, while
     /// nothing of the user's is waiting.
     var answerableMessageID: String? {
         guard conversation.pending.isEmpty,
@@ -148,6 +110,30 @@ final class AgentSession: ObservableObject {
               last.speaker == .agent
         else { return nil }
         return last.id
+    }
+
+    @Published private(set) var questionRecords = QuestionRecords()
+    private var questionStore: QuestionStore { QuestionStore(home: home) }
+
+    /// nil when the message offers no options.
+    func questionState(of message: ChatMessage) -> QuestionState? {
+        conversation.questionState(of: message, records: questionRecords)
+    }
+
+    /// An answer from a question's own bubble. Only the latest question gets the bare answer.
+    func choose(_ answer: String, for question: ChatMessage) {
+        let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, address != nil, questionState(of: question) == .open else { return }
+        let time = Self.timeFormatter.string(from: question.timestamp ?? Date())
+        let sent = answerableMessageID == question.id ? text : ReplyTarget.message(question: question, answer: text, time: time)
+        questionRecords.answers[question.id] = QuestionRecords.Answer(answer: text, sent: sent)
+        try? questionStore.save(questionRecords)
+        send(sent)
+    }
+
+    func closeQuestion(_ question: ChatMessage) {
+        questionRecords.closed.insert(question.id)
+        try? questionStore.save(questionRecords)
     }
 
     func enableRoutines(_ ids: [String], from message: ChatMessage) {
@@ -175,10 +161,6 @@ final class AgentSession: ObservableObject {
     private func show(_ finding: PatrolFinding) {
         patrolFindings[finding.message.id] = finding
         conversation.addFinding(finding.message)
-    }
-
-    private func loadPatrolFindings() {
-        for finding in patrolStore.findings(since: Date().addingTimeInterval(-3 * 86400)) { show(finding) }
     }
 
     func answer(for message: ChatMessage) -> String? {
@@ -379,6 +361,7 @@ final class AgentSession: ObservableObject {
         do {
             try home.ensure()
             config = home.loadConfig()
+            questionRecords = questionStore.load()
             let address = try await runtime.ensureRunning()
             self.address = address
             attachedAt = Date()
@@ -492,7 +475,7 @@ final class AgentSession: ObservableObject {
         state.sessionID = id
         try? home.saveState(state)
         conversation.apply(tail?.poll() ?? [])
-        loadPatrolFindings()
+        ingestPatrolFindings()
     }
 
     private func updateTranscriptProblem() {

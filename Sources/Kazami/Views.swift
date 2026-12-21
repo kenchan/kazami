@@ -102,8 +102,9 @@ struct ChatView: View {
                                           onReply: { session.reply(to: m, text: $0) })
                         } else {
                             Bubble(message: m, agentName: agentName, userName: session.config.userName,
-                                   choicesActive: session.answerableMessageID == m.id,
-                                   onChoose: { session.send($0) })
+                                   question: session.questionState(of: m),
+                                   onChoose: { session.choose($0, for: m) },
+                                   onClose: { session.closeQuestion(m) })
                         }
                     }
                     ForEach(session.conversation.pending) { p in
@@ -161,8 +162,9 @@ struct Bubble: View {
     let message: ChatMessage
     let agentName: String
     let userName: String?
-    var choicesActive = false
+    var question: QuestionState? = nil
     var onChoose: ((String) -> Void)? = nil
+    var onClose: () -> Void = {}
     @Environment(\.openURL) private var openURL
     @Environment(\.terminalWords) private var terminals
     @State private var expanded = false
@@ -224,11 +226,15 @@ struct Bubble: View {
                 }
                 .buttonStyle(.plain)
                 .help("押すと全文を開きます")
-            } else if message.speaker == .agent, let onChoose, let choices = Choices.parse(message.text) {
+            } else if message.speaker == .agent, let onChoose, let question, let choices = Choices.parse(message.text) {
                 if !choices.body.isEmpty {
                     MessageText(text: choices.body).foregroundStyle(foreground)
                 }
-                ChoiceButtons(options: choices.options, active: choicesActive, onChoose: onChoose)
+                ChoiceButtons(options: choices.options, state: question, onChoose: onChoose, onClose: onClose)
+            } else if message.speaker == .user, let target = ReplyTarget.parse(message.text) {
+                Text("\(Image(systemName: "arrowshape.turn.up.left")) \(target.label)")
+                    .font(.caption2).foregroundStyle(foreground.opacity(0.8))
+                MessageText(text: target.body).foregroundStyle(foreground)
             } else {
                 MessageText(text: message.text)
                     .foregroundStyle(foreground)
@@ -479,15 +485,17 @@ struct SettingsSheet: View {
             }
             HStack {
                 ForEach(PatrolKind.allCases, id: \.self) { kind in
-                    Button(session.isRunning(kind) ? "\(kind.title)中…" : "今すぐ\(kind.title)") {
-                        session.requestPatrol?(kind, [HeartbeatPrompt.manualReason])
+                    Button("今すぐ\(kind.title)") {
+                        session.requestPatrol?(.patrol(kind))
                         dismiss()
                     }
-                    .disabled(session.isRunning(kind))
                 }
             }
-            Text(session.heartbeatNote ?? "待ち: \(Int(session.config.heartbeat.intervalMinutes)) 分ごと・効率化: \(session.config.heartbeat.improve.summary)（kazami.json の heartbeat で変更）")
+            Text("待ち: \(Int(session.config.heartbeat.intervalMinutes)) 分ごと・効率化: \(session.config.heartbeat.improve.times.joined(separator: "・"))（kazami.json の heartbeat で変更。窓口の子の見回りの係が回す）")
                 .font(.caption).foregroundStyle(.secondary)
+            if let note = session.heartbeatNote {
+                Text(note).font(.caption).foregroundStyle(.secondary)
+            }
             RoutineSettings(session: session)
             HStack {
                 Button(session.reload == nil ? "人格と記憶を読み直す" : "読み直し中…") {
@@ -568,43 +576,103 @@ struct FreeReplyField: View {
     }
 }
 
-/// The options under an agent's reply, sent as the user's answer when pressed.
+/// The options under an agent's reply, sent as the user's answer when pressed. They stay
+/// pressable until answered from this bubble, closed or a day old; after that the options
+/// stay in view, the chosen one marked, with a line that says what happened.
 struct ChoiceButtons: View {
     let options: [String]
-    let active: Bool
+    let state: QuestionState
     let onChoose: (String) -> Void
+    var onClose: () -> Void = {}
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                    Button { onChoose(option) } label: {
-                        Text(option).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    if state == .open {
+                        Button { onChoose(option) } label: { label(option) }
+                            .buttonStyle(ChoiceButtonStyle())
+                    } else {
+                        label(option, mark: chosen == option ? "checkmark.circle.fill" : nil)
+                            .modifier(ChoiceChrome(emphasis: chosen == option ? .chosen : .faded))
+                    }
+                }
+                if state == .open {
+                    Button(action: onClose) {
+                        Label("もういい（何も送らずに閉じる）", systemImage: "xmark")
+                            .foregroundStyle(.secondary)
                     }
                     .buttonStyle(ChoiceButtonStyle())
+                    .help("この問いには答えずに閉じます。エージェントには何も届きません")
                 }
             }
-            FreeReplyField(enabled: active, onSend: onChoose)
+            switch state {
+            case .open:
+                FreeReplyField(placeholder: "ほかの答えを書く（この問いへの答えとして届きます）", onSend: onChoose)
+            case .answered(let answer):
+                if options.contains(answer) {
+                    status("checkmark.circle", "答えた")
+                } else {
+                    status("pencil", "書いて答えた: \(answer)")
+                }
+            case .closed:
+                status("xmark.circle", "答えずに閉じた（何も送っていない）")
+            case .expired:
+                status("clock", "答えないまま1日たったので閉じた")
+            }
         }
-        .disabled(!active)
         .padding(.top, 10)
         .padding(.bottom, 2)
     }
+
+    private var chosen: String? {
+        if case .answered(let answer) = state { return answer }
+        return nil
+    }
+
+    private func label(_ text: String, mark: String? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if let mark { Image(systemName: mark).foregroundStyle(Color.accentColor) }
+            Text(text).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func status(_ symbol: String, _ text: String) -> some View {
+        Label(text, systemImage: symbol).font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+/// The frame of an option: pressable, the chosen answer, or one not chosen.
+struct ChoiceChrome: ViewModifier {
+    enum Emphasis { case normal, pressed, chosen, faded }
+    var emphasis: Emphasis = .normal
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 7).fill(fill))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(stroke, lineWidth: emphasis == .chosen ? 1 : 0.5))
+            .contentShape(RoundedRectangle(cornerRadius: 7))
+            .opacity(emphasis == .faded ? 0.4 : 1)
+    }
+
+    private var fill: Color {
+        switch emphasis {
+        case .pressed: Color.primary.opacity(0.14)
+        case .chosen: Color.accentColor.opacity(0.12)
+        default: Color.primary.opacity(0.05)
+        }
+    }
+
+    private var stroke: Color { emphasis == .chosen ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.18) }
 }
 
 /// A bordered button that wraps a long option inside the bubble and stays as wide as a short one.
 // Why not .bordered: macOS draws it on one line and cuts a long option off with "…".
 struct ChoiceButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(configuration.isPressed ? 0.14 : 0.05)))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5))
-            .contentShape(RoundedRectangle(cornerRadius: 7))
-            .opacity(isEnabled ? 1 : 0.5)
+        configuration.label.modifier(ChoiceChrome(emphasis: configuration.isPressed ? .pressed : .normal))
     }
 }
 
@@ -716,9 +784,8 @@ struct RoutineSettings: View {
                     }
                     Spacer()
                     if let routine = routine(r.id), routine.enabled {
-                        Button(session.isRunning(.routine(routine)) ? "実行中…" : "今すぐ") { session.requestRoutine?(routine) }
+                        Button("今すぐ") { session.requestPatrol?(.routine(routine)) }
                             .controlSize(.small)
-                            .disabled(session.isRunning(.routine(routine)))
                     }
                 }
             }

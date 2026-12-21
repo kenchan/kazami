@@ -236,3 +236,36 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         #expect(preview("一行だけど長すぎる報告です") == "一行だけど長すぎる報…")
     }
 }
+
+@Suite struct AgentMessageTests {
+    private let frame = #"Another Claude session sent a message:\n<agent-message from=\"a1b2c3\">\n[Subagent hand-back] The text below is the final report of a subagent. The report follows:\n  結論: 直した。\n  \n  - テストを足した\n</agent-message>"#
+
+    @Test func aSubagentHandBackIsTheSubagentsReportNotTheUsersWords() {
+        let json = #"{"type":"user","uuid":"h1","isMeta":true,"message":{"role":"user","content":"\#(frame)"},"origin":{"kind":"peer","from":"a1b2c3","handback":true,"handbackReportText":"結論: 直した。\n\n- テストを足した","name":"review-bot"}}"#
+        let entries = TranscriptDecoder.decode(line: line(json))
+        #expect(entries == [.message(ChatMessage(id: "h1", speaker: .peer("サブエージェント（review-bot）"), text: "結論: 直した。\n\n- テストを足した"))])
+    }
+
+    @Test func withoutTheReportTextTheFrameIsTakenOff() {
+        let json = #"{"type":"user","uuid":"h1","isMeta":true,"message":{"role":"user","content":"\#(frame)"},"origin":{"kind":"peer","from":"a1b2c3"}}"#
+        #expect(TranscriptDecoder.decode(line: line(json)) == [.message(ChatMessage(id: "h1", speaker: .peer("サブエージェント"), text: "結論: 直した。\n\n- テストを足した"))])
+    }
+
+    @Test func aQueuedAgentMessageIsNotTheUsersPendingMessage() {
+        let queued = #"{"type":"queue-operation","operation":"enqueue","content":"<agent-message from=\"a1b2c3\">\n[Subagent hand-back] …\n</agent-message>"}"#
+        #expect(TranscriptDecoder.decode(line: line(queued)).isEmpty)
+        let prefaced = #"{"type":"queue-operation","operation":"enqueue","content":"\#(frame)"}"#
+        #expect(TranscriptDecoder.decode(line: line(prefaced)).isEmpty)
+    }
+
+    @Test func anAgentMessageWithoutAnOriginStillShowsAsTheSubagents() {
+        let json = #"{"type":"user","uuid":"u","message":{"role":"user","content":"\#(frame)"}}"#
+        #expect(TranscriptDecoder.decode(line: line(json)) == [.message(ChatMessage(id: "u", speaker: .peer("サブエージェント"), text: "結論: 直した。\n\n- テストを足した"))])
+    }
+
+    @Test func otherLinesThatNobodyTypedStayOutOfTheChat() {
+        #expect(TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"role":"user","content":"x"},"origin":{"kind":"system"}}"#)).isEmpty)
+        #expect(TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","isMeta":true,"message":{"role":"user","content":"x"},"origin":{"kind":"human"}}"#)).isEmpty)
+        #expect(texts(TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"role":"user","content":"こんにちは"},"origin":{"kind":"human"}}"#))) == ["こんにちは"])
+    }
+}

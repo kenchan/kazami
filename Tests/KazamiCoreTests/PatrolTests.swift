@@ -11,22 +11,7 @@ private func home() throws -> AgentHome {
 @Suite struct PatrolTests {
     private func agent(_ text: String) -> TranscriptEntry { .message(ChatMessage(id: UUID().uuidString, speaker: .agent, text: text)) }
 
-    @Test func outcomeIsTheLastReplyOnceTheTurnEnds() {
-        let prompt = TranscriptEntry.message(ChatMessage(id: "p", speaker: .user, text: "[kazami heartbeat] …"))
-        #expect(Patrol.outcome(of: [prompt, agent("見回る")]) == nil)
-        #expect(Patrol.outcome(of: [prompt, agent("見回る"), agent("HEARTBEAT_OK"), .turnEnded]) == .ok)
-        #expect(Patrol.outcome(of: [prompt, agent("見回る"), agent("t81 が止まってる。見てくる？"), .turnEnded]) == .finding("t81 が止まってる。見てくる？"))
-        #expect(Patrol.outcome(of: [prompt, .turnEnded]) == .ok)
-    }
 
-    @Test func launchesAPatrolTerminalInTheHomeWithThePrompt() throws {
-        let h = try home()
-        defer { try? FileManager.default.removeItem(at: h.url) }
-        let args = Patrol.launchArguments(kind: .improve, home: h, prompt: "[kazami heartbeat] x")
-        let path = h.url.standardizedFileURL.path
-        #expect(args == ["run", "--bg", "--json", "--no-parent", "--name", "kazami-patrol-improve", "--label", "kazami.patrol=\(path)",
-                         "--cwd", path, "--", "claude", "[kazami heartbeat] x"])
-    }
 
     @Test func findingsRoundTripAndAnswersAreKept() throws {
         let h = try home()
@@ -94,7 +79,7 @@ private func home() throws -> AgentHome {
         #expect(claude.hasPrefix("# wing\n\n## スキル\n- s\n\n## 見回り（heartbeat）\n見回りは、"))
         #expect(!claude.contains("- 古い"))
         #expect(claude.components(separatedBy: "## 見回り（heartbeat）").count == 2)
-        #expect(claude.contains("kazami-patrol-improve"))
+        #expect(claude.contains("kazami-patrol-routines"))
     }
 
     @Test func previousPatrolSectionIsReplacedToo() throws {

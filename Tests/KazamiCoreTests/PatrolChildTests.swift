@@ -1,0 +1,245 @@
+import Foundation
+import Testing
+@testable import KazamiCore
+
+private func tempHome() throws -> AgentHome {
+    let h = AgentHome(url: FileManager.default.temporaryDirectory.appendingPathComponent("kazami-child-\(UUID().uuidString)"))
+    try h.ensure()
+    return h
+}
+
+/// Runs the home's bin/kazami-patrol with python3, as the patrol children do.
+private func patrol(_ home: AgentHome, _ args: [String], stdin: String = "", env: [String: String] = [:]) throws -> (out: String, status: Int32) {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+    p.arguments = [home.url.appendingPathComponent(Templates.patrolScriptPath).path] + args
+    p.environment = ProcessInfo.processInfo.environment.filter { $0.key != "HC_TERMINAL_ID" }.merging(env) { $1 }
+    let input = Pipe(), output = Pipe()
+    p.standardInput = input
+    p.standardOutput = output
+    p.standardError = FileHandle.nullDevice
+    try p.run()
+    input.fileHandleForWriting.write(Data(stdin.utf8))
+    try input.fileHandleForWriting.close()
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    return (String(decoding: data, as: UTF8.self), p.terminationStatus)
+}
+
+private func lines(_ s: String) -> [String] { s.split(separator: "\n").map(String.init) }
+
+private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, enabled: Bool = true) throws {
+    try Routine(id: id, title: id, schedule: schedule, enabled: enabled, steps: "x").text
+        .write(to: home.url.appendingPathComponent("routines/\(id).md"), atomically: true, encoding: .utf8)
+}
+
+@Suite struct PatrolFilesTests {
+    @Test func ensureKeepsTheScriptAndProcedureAsWritten() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        let script = h.url.appendingPathComponent(Templates.patrolScriptPath)
+        let run = h.url.appendingPathComponent(Templates.patrolRunPath)
+        let actions = h.url.appendingPathComponent("PATROL-ACTIONS.md")
+        try "old".write(to: script, atomically: true, encoding: .utf8)
+        try "old".write(to: run, atomically: true, encoding: .utf8)
+        try "mine".write(to: actions, atomically: true, encoding: .utf8)
+        try h.ensure()
+        #expect(try String(contentsOf: script, encoding: .utf8) == Templates.patrolScript())
+        #expect(try String(contentsOf: run, encoding: .utf8) == Templates.patrolRun)
+        #expect(try String(contentsOf: actions, encoding: .utf8) == "mine")
+        let mode = try FileManager.default.attributesOfItem(atPath: script.path)[.posixPermissions] as? Int
+        #expect(mode == 0o755)
+    }
+
+    @Test func scriptCarriesTheRoutineCatalog() {
+        let s = Templates.patrolScript()
+        #expect(!s.contains("__CATALOG__"))
+        for t in RoutineCatalog.all where !t.builtIn { #expect(s.contains("\"\(t.id)\"")) }
+        #expect(!s.contains("\"\(RoutineCatalog.waitingReminderID)\""))
+    }
+
+    @Test func theRoutinesLineNamesThePatrolChild() throws {
+        let h = AgentHome(url: FileManager.default.temporaryDirectory.appendingPathComponent("kazami-child-\(UUID().uuidString)"))
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        try FileManager.default.createDirectory(at: h.url, withIntermediateDirectories: true)
+        try ("# k\n\n## 置き場所\n" + Templates.legacyRoutinesLines[1] + "\n").write(to: h.url.appendingPathComponent("CLAUDE.md"), atomically: true, encoding: .utf8)
+        try h.ensure()
+        let claude = try String(contentsOf: h.url.appendingPathComponent("CLAUDE.md"), encoding: .utf8)
+        #expect(claude.contains(Templates.routinesLine))
+        #expect(!claude.contains("Kazami アプリが時刻になると"))
+    }
+
+    @Test func theSectionKazamiWroteBeforeIsReplaced() throws {
+        let h = AgentHome(url: FileManager.default.temporaryDirectory.appendingPathComponent("kazami-child-\(UUID().uuidString)"))
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        try FileManager.default.createDirectory(at: h.url, withIntermediateDirectories: true)
+        let before = "# k\n\n## 見回り（heartbeat）\n見回りは、Kazami アプリがこのホームで起動する見回り専用のエージェントが行う。\n- 古い\n\n## 置き場所\n- x\n"
+        try before.write(to: h.url.appendingPathComponent("CLAUDE.md"), atomically: true, encoding: .utf8)
+        try h.ensure()
+        let claude = try String(contentsOf: h.url.appendingPathComponent("CLAUDE.md"), encoding: .utf8)
+        #expect(claude.contains("bin/kazami-patrol ensure") && !claude.contains("- 古い") && claude.contains("## 置き場所\n- x"))
+    }
+}
+
+@Suite struct PatrolScriptTests {
+    @Test func aFindingIsWrittenForKazamiToShowOnce() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        try writeRoutine(h, "meeting-prep", schedule: "every 30m 08:30-18:30")
+        let env = ["KAZAMI_PATROL_NOW": "2026-12-18T09:08:00"]
+        _ = try patrol(h, ["finding", "routine", "meeting-prep"], stdin: "会議 10:00\n資料はこれ", env: env)
+        _ = try patrol(h, ["finding", "actions", "定期"], stdin: "HEARTBEAT_OK\n", env: env)
+        _ = try patrol(h, ["finding", "briefing"], stdin: "はじめまして\nROUTINES: morning-briefing, meeting-prep", env: ["KAZAMI_PATROL_NOW": "2026-12-18T09:09:00"])
+        let found = PatrolStore(home: h).findings(since: .distantPast)
+        #expect(found.map(\.id) == ["20261218-090800-routine-meeting-prep", "20261218-090900-briefing"])
+        #expect(found[0].text == "会議 10:00\n資料はこれ" && found[0].displayTitle == "meeting-prep" && found[0].log == "patrol-log/routines.md")
+        #expect(found[0].fresh == true && found[0].reasons == ["every 30m 08:30-18:30"])
+        #expect(found[1].isBriefing && found[1].routines == ["morning-briefing", "meeting-prep"] && found[1].text == "はじめまして")
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: h.url.appendingPathComponent(".kazami/patrol").path).filter { $0.hasPrefix(".") }
+        #expect(leftovers.isEmpty)
+    }
+
+    @Test func dueRunsEachSlotOnceWithinTwoHours() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        var c = h.loadConfig()
+        c.briefedAt = Date()
+        try h.saveConfig(c)
+        try writeRoutine(h, "morning", schedule: "weekdays 09:00")
+        try writeRoutine(h, "prep", schedule: "every 30m 08:30-18:30")
+        try writeRoutine(h, "off", schedule: "daily 09:00", enabled: false)
+        try writeRoutine(h, "weekly", schedule: "fri 17:00")
+        func due(_ now: String) throws -> [String] { lines(try patrol(h, ["due"], env: ["KAZAMI_PATROL_NOW": now]).out) }
+        func ran(_ job: String, _ now: String) throws { _ = try patrol(h, ["task"] + job.split(separator: " ").map(String.init), env: ["KAZAMI_PATROL_NOW": now]) }
+        #expect(try due("2026-12-18T09:05:00") == ["routine morning", "routine prep"])
+        try ran("routine morning", "2026-12-18T09:06:00")
+        try ran("routine prep", "2026-12-18T09:06:00")
+        #expect(try due("2026-12-18T09:20:00") == [])
+        #expect(try due("2026-12-18T09:31:00") == ["routine prep"])
+        #expect(try due("2026-12-18T11:31:00") == ["routine prep", "improve yesterday"])
+        #expect(try due("2026-12-19T09:05:00") == ["routine prep"])
+        #expect(try due("2026-12-18T18:30:00").contains("routine weekly"))
+        #expect(try due("2026-12-18T20:00:00").allSatisfy { !$0.contains("off") })
+    }
+
+    @Test func theFirstBriefingIsDueUntilItRan() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        #expect(lines(try patrol(h, ["due"], env: ["KAZAMI_PATROL_NOW": "2026-12-18T07:00:00"]).out) == ["briefing"])
+        let task = try patrol(h, ["task", "briefing"], env: ["KAZAMI_PATROL_NOW": "2026-12-18T07:00:00"]).out
+        #expect(task.contains("ROUTINES:") && task.contains("morning-briefing") && task.contains("finding briefing"))
+        #expect(lines(try patrol(h, ["due"], env: ["KAZAMI_PATROL_NOW": "2026-12-18T07:01:00"]).out) == [])
+    }
+
+    @Test func tasksCallTheUserByNameAndSayHowToReturn() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        var c = h.loadConfig()
+        c.userName = "ハルさん"
+        try h.saveConfig(c)
+        let env = ["KAZAMI_PATROL_NOW": "2026-12-16T11:31:00"]
+        let actions = try patrol(h, ["task", "actions"], env: env).out
+        #expect(actions.hasPrefix("[kazami heartbeat] 待ちの巡回 2026-12-16(水) 11:31 きっかけ: 定期"))
+        #expect(HeartbeatPrompt.isPrompt(actions) && actions.contains("ハルさんの判断待ち") && actions.contains("PATROL-ACTIONS.md"))
+        #expect(actions.contains("bin/kazami-patrol finding actions") && actions.contains("HEARTBEAT_OK"))
+        let improve = try patrol(h, ["task", "improve", "yesterday"], env: env).out
+        #expect(improve.contains("PATROL-IMPROVE.md") && improve.contains("昨日（前の日の 0:00〜24:00）") && !improve.contains("リマインド"))
+        #expect(try patrol(h, ["task", "improve", "week"], env: env).out.contains("直近1週間"))
+        #expect(try patrol(h, ["task", "routine", "missing"], env: env).status != 0)
+    }
+
+    @Test func theGateSkipsQuietHoursButNotAManualRun() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        #expect(try patrol(h, ["gate"], env: ["KAZAMI_PATROL_NOW": "2026-12-18T23:00:00"]).out.hasPrefix("skip: 静かな時間帯"))
+        #expect(try patrol(h, ["gate", "手動"], env: ["KAZAMI_PATROL_NOW": "2026-12-18T23:00:00"]).out.hasPrefix("run きっかけ: 手動"))
+        #expect(try patrol(h, ["gate", "t9（web）が確認待ち"], env: ["KAZAMI_PATROL_NOW": "2026-12-18T10:00:00"]).out.hasPrefix("run きっかけ: t9（web）が確認待ち"))
+        #expect(try patrol(h, ["task", "actions"], env: ["KAZAMI_PATROL_NOW": "2026-12-18T10:00:00"]).out.contains("きっかけ: t9（web）が確認待ち"))
+        #expect(PatrolAlive(home: h).last("actions") != nil)
+    }
+
+    @Test func cronsFollowTheIntervalAndQuietHours() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        var c = h.loadConfig()
+        c.heartbeat.intervalMinutes = 20
+        try h.saveConfig(c)
+        let jobs = try lines(patrol(h, ["crons", "actions"]).out).map { try JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any] }
+        #expect(jobs.map { $0["cron"] as? String } == ["*/20 8-21 * * *", "7 8 * * *"])
+        #expect(jobs.allSatisfy { $0["recurring"] as? Bool == true && ($0["prompt"] as? String ?? "").contains("PATROL-RUN.md") })
+        #expect(lines(try patrol(h, ["crons", "routines"]).out).count == 2)
+    }
+
+    @Test func watchPicksEventsForAWaitingPatrol() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        var c = h.loadConfig()
+        c.heartbeat.quietHours = nil
+        try h.saveConfig(c)
+        try FileManager.default.createDirectory(at: h.url.appendingPathComponent(".kazami/patrol"), withIntermediateDirectories: true)
+        try "slack-patrol\n".write(to: h.url.appendingPathComponent(".kazami/patrol/ignore.txt"), atomically: true, encoding: .utf8)
+        func t(_ a: String, parent: String? = nil, name: String, labels: [String: String] = [:], state: String = "working") -> [String: Any] {
+            ["address": a, "parent": parent as Any, "name": name, "labels": labels, "status": ["state": state]]
+        }
+        func json(_ o: Any) -> String { String(decoding: try! JSONSerialization.data(withJSONObject: o), as: UTF8.self) }
+        func status(_ a: String, _ s: String) -> String { json(["method": "event", "params": ["terminal": a, "type": "status", "data": ["status": ["state": s]]]]) }
+        let events = [
+            json(["terminals": [t("W", name: "kazami-agent", labels: ["kazami.home": "/h"], state: "done"),
+                                t("P", parent: "W", name: "kazami-patrol-actions", labels: ["kazami.patrol": "/h"]),
+                                t("X", parent: "P", name: "sub"), t("C", parent: "W", name: "child"), t("G", parent: "C", name: "grand"),
+                                t("S", parent: "W", name: "slack-patrol"), t("O", name: "other")]]),
+            status("C", "blocked"), status("G", "blocked"), status("G", "working"), status("G", "blocked"),
+            status("X", "blocked"), status("S", "blocked"),
+            status("W", "working"), status("W", "done"), status("C", "error"),
+            json(["method": "event", "params": ["terminal": "N", "type": "created", "data": t("N", parent: "G", name: "newgrand")]]),
+            json(["method": "event", "params": ["terminal": "N", "type": "finished", "data": [:]]]),
+            json(["method": "event", "params": ["terminal": "O", "type": "finished", "data": [:]]]),
+        ]
+        let out = try patrol(h, ["watch", "--stdin", "--window", "W"], stdin: events.joined(separator: "\n") + "\n", env: ["HC_TERMINAL_ID": "P"]).out
+        #expect(lines(out) == ["grand（G）が確認待ち", "child（C）がエラー", "newgrand（N）が終了"])
+        let pending = try String(contentsOf: h.url.appendingPathComponent(".kazami/patrol/pending.jsonl"), encoding: .utf8)
+        #expect(pending.contains("other（O）が終了") && pending.contains("grand（G）が確認待ち"))
+        #expect(try patrol(h, ["gate"], env: ["KAZAMI_PATROL_NOW": "2026-12-18T10:00:00"]).out.contains("other（O）が終了"))
+    }
+}
+
+@Suite struct PatrolAliveTests {
+    private let tokyo: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        return c
+    }()
+
+    private func at(_ hour: Int, _ minute: Int = 0) -> Date {
+        tokyo.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: hour, minute: minute))!
+    }
+
+    private func touch(_ home: AgentHome, _ child: String, _ date: Date) throws {
+        let file = home.url.appendingPathComponent(".kazami/patrol/alive-\(child)")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "x".write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+    }
+
+    @Test func aChildQuietTooLongIsStaleOutsideQuietHours() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        let s = HeartbeatSettings()
+        try touch(h, "actions", at(10))
+        try touch(h, "routines", at(10))
+        let alive = PatrolAlive(home: h)
+        #expect(!alive.isStale(now: at(10, 30), settings: s, since: at(9), calendar: tokyo))
+        #expect(!alive.isStale(now: at(11, 0), settings: s, since: at(9), calendar: tokyo))
+        #expect(alive.isStale(now: at(12, 0), settings: s, since: at(9), calendar: tokyo))
+        #expect(!alive.isStale(now: at(12, 0), settings: s, since: at(11, 30), calendar: tokyo))
+        #expect(!alive.isStale(now: at(23), settings: s, since: at(9), calendar: tokyo))
+        #expect(!alive.isStale(now: at(8, 20), settings: s, since: at(7), calendar: tokyo))
+        #expect(alive.note(now: at(10, 30)) == "見回りの係が最後に動いた時刻: 待ち 10:00・ルーチン 10:00" || TimeZone.current.identifier != "Asia/Tokyo")
+    }
+
+    @Test func manualRunsGoToTheChildThatRunsThem() {
+        #expect(PatrolRequest.patrol(.actions) == PatrolRequest(terminalName: "kazami-patrol-actions", message: "[kazami patrol] 手動", title: "待ちの巡回"))
+        #expect(PatrolRequest.patrol(.improve).terminalName == "kazami-patrol-routines")
+        #expect(PatrolRequest.routine(Routine(id: "prep", title: "準備", schedule: "daily 09:00", enabled: true, steps: "")).message == "[kazami patrol] 手動: routine prep")
+    }
+}
