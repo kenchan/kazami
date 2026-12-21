@@ -33,6 +33,26 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         #expect(TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"content":"<local-command-stdout></local-command-stdout>"}}"#)).isEmpty)
     }
 
+    @Test func promptCommandShowsAsANoteWithItsArguments() {
+        let entries = TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"c1","message":{"role":"user","content":"<command-message>echo</command-message>\n<command-name>/echo</command-name>\n<command-args>hello world</command-args>"}}"#))
+        #expect(entries == [.message(ChatMessage(id: "c1", speaker: .note, text: "/echo hello world"))])
+    }
+
+    @Test func localCommandAndItsOutputShowAsNotes() {
+        let command = TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"m1","message":{"role":"user","content":"<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args>sonnet</command-args>"}}"#))
+        #expect(command == [.message(ChatMessage(id: "m1", speaker: .note, text: "/model sonnet"))])
+        let output = TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"m2","message":{"role":"user","content":"<local-command-stdout>Set model to \u001b[1mSonnet 5.5\u001b[22m</local-command-stdout>"}}"#))
+        #expect(output == [.message(ChatMessage(id: "m2", speaker: .note, text: "Set model to Sonnet 5.5"))])
+    }
+
+    @Test func localCommandLoggedAsSystemLinesShowsToo() {
+        let command = TranscriptDecoder.decode(line: line(#"{"type":"system","uuid":"s1","isMeta":false,"content":"<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args></command-args>"}"#))
+        #expect(command == [.message(ChatMessage(id: "s1", speaker: .note, text: "/model"))])
+        let output = TranscriptDecoder.decode(line: line(#"{"type":"system","uuid":"s2","content":"<local-command-stdout>Kept model as `Haiku 5.5`</local-command-stdout>"}"#))
+        #expect(output == [.message(ChatMessage(id: "s2", speaker: .note, text: "Kept model as `Haiku 5.5`"))])
+        #expect(TranscriptDecoder.decode(line: line(#"{"type":"system","uuid":"s3","content":"Hook ran"}"#)).isEmpty)
+    }
+
     @Test func compactSummaryBecomesANoteInsteadOfTheUsersWords() {
         let entries = TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"c1","isCompactSummary":true,"isVisibleInTranscriptOnly":true,"message":{"role":"user","content":"This session is being continued from a previous conversation that ran out of context."}}"#))
         #expect(entries == [.message(ChatMessage(id: "c1", speaker: .note, text: "会話を要約した"))])

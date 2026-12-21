@@ -126,7 +126,7 @@ private final class FakeHC: HCCommands, @unchecked Sendable {
         return "t99"
     }
     func detail(_ terminal: String) async throws -> TerminalDetail { fatalError() }
-    func send(_ terminal: String, text: String) async throws {}
+    func send(_ terminal: String, text: String) async throws -> Bool { true }
     func events(_ terminal: String) -> AsyncStream<HCEvent> { AsyncStream { $0.finish() } }
     func openViewer(_ terminal: String, spaceName: String, folder: String, commandFile: URL) async throws { viewers.append(terminal) }
     func adoptInHerdr(_ terminal: String, spaceName: String, folder: String, space: String?) async throws -> String {

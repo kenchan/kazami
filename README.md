@@ -65,6 +65,22 @@ For an agent started before the hook was installed, Kazami falls back to
 or `/clear`s. If the transcript cannot be found or read, Kazami says so in a red
 banner above the conversation.
 
+## Slash commands
+
+Text starting with `/` goes to the agent's Claude Code as a slash command, as if typed in
+its terminal. The command (with its arguments) and what a local command such as `/model`
+prints show as small notes in the chat. A command that opens a screen instead, such as
+`/cost` or `/model` without arguments, brings the agent's terminal forward; close the
+screen there before sending anything else.
+
+Typing `/` lists the commands that match (↑↓ to pick, Tab or Return to fill in, Esc to
+hide). Kazami asks a short-lived headless Claude Code in the home for them (an SDK
+`initialize` request, with hooks off and no session saved), so the list holds the
+built-ins, `~/.claude` and the home's `.claude` commands and skills, and the enabled
+plugins', as Claude Code itself sees them; a few built-ins that only work in the
+terminal (`/cost`, `/help`, `/resume`…) are added. The list is refreshed at most every
+five minutes while you type `/`.
+
 ## Heartbeat (見回り)
 
 Kazami itself starts no agent for patrols. kazami-agent keeps two patrol children

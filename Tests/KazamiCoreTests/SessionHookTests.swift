@@ -156,7 +156,7 @@ private struct NoHC: HCCommands {
     func listTerminals() async throws -> [TerminalSummary] { [] }
     func launch(_ arguments: [String]) async throws -> String { "t1" }
     func detail(_ address: String) async throws -> TerminalDetail { throw HCError.notFound("hc") }
-    func send(_ address: String, text: String) async throws {}
+    func send(_ address: String, text: String) async throws -> Bool { true }
     func events(_ address: String) -> AsyncStream<HCEvent> { AsyncStream { $0.finish() } }
     func openViewer(_ address: String, spaceName: String, folder: String, commandFile: URL) async throws {}
 }

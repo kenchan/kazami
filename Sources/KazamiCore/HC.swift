@@ -148,8 +148,10 @@ public struct HCClient: Sendable {
         _ = try? await run(hcPath, ["rm", terminal])
     }
 
-    public func send(_ terminal: String, text: String) async throws {
-        _ = try await run(hcPath, ["send", "--json", terminal, text])
+    @discardableResult public func send(_ terminal: String, text: String) async throws -> Bool {
+        struct Sent: Decodable { var started: Bool? }
+        let out = try await run(hcPath, ["send", "--json", terminal, text])
+        return (try? JSONDecoder().decode(Sent.self, from: out))?.started ?? true
     }
 
     /// Shows the agent's own terminal in Herdr, so its sub-agents list under it, and

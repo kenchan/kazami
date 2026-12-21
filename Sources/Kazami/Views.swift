@@ -22,6 +22,8 @@ struct RootView: View {
 struct ChatView: View {
     @ObservedObject var session: AgentSession
     @State private var draft = ""
+    @State private var commandChoice = 0
+    @State private var commandsDismissedFor: String?
     @State private var showingSettings = false
     @State private var showingJournal = false
     @FocusState private var inputFocused: Bool
@@ -133,20 +135,69 @@ struct ChatView: View {
         }
     }
 
+    private var commandSuggestions: [SlashCommand] {
+        guard commandsDismissedFor != draft else { return [] }
+        return SlashCommands.suggestions(for: draft, in: session.slashCommands)
+    }
+
     private var input: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("\(agentName) に話しかける（⌥↩ で改行）", text: $draft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .lineLimit(1...8)
-                .focused($inputFocused)
-                .onSubmit(submit)
-                .padding(8)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
-            Button(action: submit) { Image(systemName: "paperplane.fill") }
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || session.exited)
+        VStack(alignment: .leading, spacing: 0) {
+            let suggestions = commandSuggestions
+            if !suggestions.isEmpty {
+                SlashCommandList(commands: suggestions, selected: min(commandChoice, suggestions.count - 1)) { choose($0) }
+                    .padding(.horizontal, 10)
+                    .padding(.top, 6)
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField("\(agentName) に話しかける（⌥↩ で改行、/ でコマンド）", text: $draft, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...8)
+                    .focused($inputFocused)
+                    .onSubmit(submit)
+                    // Why not a separate key monitor: these keys are taken only while the
+                    // list shows, so ⌥↩, IME confirmation and sending keep their usual paths.
+                    .onKeyPress(keys: [.upArrow, .downArrow, .tab, .return, .escape]) { press in
+                        handleCommandKey(press)
+                    }
+                    .onChange(of: draft) {
+                        commandChoice = 0
+                        if draft.hasPrefix("/") { session.refreshSlashCommands() }
+                    }
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
+                Button(action: submit) { Image(systemName: "paperplane.fill") }
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || session.exited)
+            }
+            .padding(10)
         }
-        .padding(10)
+    }
+
+    private func handleCommandKey(_ press: KeyPress) -> KeyPress.Result {
+        let suggestions = commandSuggestions
+        guard !suggestions.isEmpty, press.modifiers.isEmpty else { return .ignored }
+        let current = min(commandChoice, suggestions.count - 1)
+        switch press.key {
+        case .upArrow:
+            commandChoice = (current + suggestions.count - 1) % suggestions.count
+        case .downArrow:
+            commandChoice = (current + 1) % suggestions.count
+        case .tab:
+            choose(suggestions[current])
+        case .return:
+            guard SlashCommands.returnCompletes(draft: draft, choice: suggestions[current]) else { return .ignored }
+            choose(suggestions[current])
+        case .escape:
+            commandsDismissedFor = draft
+        default:
+            return .ignored
+        }
+        return .handled
+    }
+
+    private func choose(_ command: SlashCommand) {
+        draft = SlashCommands.complete(command)
+        inputFocused = true
     }
 
     private func submit() {
@@ -772,5 +823,38 @@ struct JournalSheet: View {
                 .sorted { $0.lastPathComponent > $1.lastPathComponent }
             selected = files.first
         }
+    }
+}
+
+/// The slash commands that match what the lead is typing, above the input.
+struct SlashCommandList: View {
+    let commands: [SlashCommand]
+    let selected: Int
+    let onChoose: (SlashCommand) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(commands.enumerated()), id: \.offset) { i, command in
+                Button { onChoose(command) } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("/\(command.name)").font(.system(.body, design: .monospaced))
+                        if !command.argumentHint.isEmpty {
+                            Text(command.argumentHint).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text(command.description).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(i == selected ? Color.accentColor.opacity(0.2) : Color.clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.2)))
     }
 }

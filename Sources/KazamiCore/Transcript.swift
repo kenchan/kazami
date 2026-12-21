@@ -62,7 +62,10 @@ public enum TranscriptDecoder {
 
         switch type {
         case "system":
-            return obj["subtype"] as? String == "turn_duration" ? [.turnEnded] : []
+            if obj["subtype"] as? String == "turn_duration" { return [.turnEnded] }
+            // Some Claude Code versions log a local command and its output as system lines.
+            guard let content = obj["content"] as? String, commandLine(content) != nil || commandOutput(content) != nil else { return [] }
+            return userMessages(content, id: uuid, timestamp: timestamp).map { .message($0) }
         case "queue-operation":
             guard obj["operation"] as? String == "enqueue",
                   let content = obj["content"] as? String
@@ -128,10 +131,11 @@ public enum TranscriptDecoder {
 
     static func userMessages(_ raw: String, id: String, timestamp: Date?) -> [ChatMessage] {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("<command-name>"),
-           let end = trimmed.range(of: "</command-name>") {
-            let command = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 14)..<end.lowerBound])
+        if let command = commandLine(trimmed) {
             return [ChatMessage(id: id, speaker: .note, text: command, timestamp: timestamp)]
+        }
+        if let output = commandOutput(trimmed) {
+            return output.isEmpty ? [] : [ChatMessage(id: id, speaker: .note, text: output, timestamp: timestamp)]
         }
         if hiddenPrefixes.contains(where: trimmed.hasPrefix) { return [] }
         let unwrapped = HCTag.stripPasted(trimmed)
@@ -163,6 +167,31 @@ public enum TranscriptDecoder {
             result.append(ChatMessage(id: "\(id)#note\(i)", speaker: .note, text: note, timestamp: timestamp))
         }
         return result
+    }
+
+    /// `/name args` of the line Claude Code logs for a slash command, whichever order its tags come in.
+    static func commandLine(_ s: String) -> String? {
+        guard s.hasPrefix("<command-"), let name = tag("command-name", in: s) else { return nil }
+        let args = tag("command-args", in: s) ?? ""
+        return args.isEmpty ? name : "\(name) \(args)"
+    }
+
+    /// What a local command such as `/model` printed, without terminal colors.
+    static func commandOutput(_ s: String) -> String? {
+        guard s.hasPrefix("<local-command-stdout>") || s.hasPrefix("<local-command-stderr>") else { return nil }
+        let body = tag("local-command-stdout", in: s) ?? tag("local-command-stderr", in: s) ?? ""
+        let ns = body as NSString
+        return ansi.stringByReplacingMatches(in: body, range: NSRange(location: 0, length: ns.length), withTemplate: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static let ansi = try! NSRegularExpression(pattern: "\u{1B}\\[[0-9;?]*[A-Za-z]")
+
+    private static func tag(_ name: String, in s: String) -> String? {
+        guard let open = s.range(of: "<\(name)>"),
+              let close = s.range(of: "</\(name)>", range: open.upperBound..<s.endIndex)
+        else { return nil }
+        return String(s[open.upperBound..<close.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func parseDate(_ s: String) -> Date? {

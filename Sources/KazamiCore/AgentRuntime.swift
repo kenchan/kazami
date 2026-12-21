@@ -3,7 +3,9 @@ import Foundation
 public protocol AgentRuntime: Sendable {
     func ensureRunning() async throws -> String
     func detail(_ address: String) async throws -> TerminalDetail
-    func send(_ address: String, text: String) async throws
+    /// Returns false when Claude Code took the text without starting a turn, as it does for
+    /// a local command such as `/cost`, or for text typed into a screen it has open.
+    @discardableResult func send(_ address: String, text: String) async throws -> Bool
     func events(_ address: String) -> AsyncStream<HCEvent>
     func openInTerminal(_ address: String) async throws
     func terminals() async throws -> [TerminalSummary]
@@ -14,7 +16,7 @@ public protocol HCCommands: Sendable {
     func listTerminals() async throws -> [TerminalSummary]
     func launch(_ arguments: [String]) async throws -> String
     func detail(_ terminal: String) async throws -> TerminalDetail
-    func send(_ terminal: String, text: String) async throws
+    @discardableResult func send(_ terminal: String, text: String) async throws -> Bool
     func events(_ terminal: String) -> AsyncStream<HCEvent>
     func openViewer(_ terminal: String, spaceName: String, folder: String, commandFile: URL) async throws
     func focusInHerdr(_ terminal: String) async throws
@@ -139,7 +141,7 @@ public struct HCClaudeRuntime: AgentRuntime {
         try await hc.detail(address)
     }
 
-    public func send(_ address: String, text: String) async throws {
+    @discardableResult public func send(_ address: String, text: String) async throws -> Bool {
         try await hc.send(address, text: text)
     }
 

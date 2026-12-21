@@ -19,6 +19,28 @@ import Testing
         #expect(c.pending.isEmpty)
     }
 
+    @Test func slashCommandWithArgumentsIsResolvedByItsNote() {
+        var c = Conversation()
+        c.addPending("/echo hello world")
+        c.apply([.message(ChatMessage(id: "u", speaker: .note, text: "/echo hello world"))])
+        #expect(c.pending.isEmpty)
+    }
+
+    @Test func pluginSkillTypedByItsShortNameIsResolved() {
+        var c = Conversation()
+        c.addPending("/pdf")
+        c.apply([.message(ChatMessage(id: "u", speaker: .note, text: "/anthropic-skills:pdf"))])
+        #expect(c.pending.isEmpty)
+    }
+
+    @Test func stillSendingUntilQueuedOrShown() {
+        var c = Conversation()
+        let id = c.addPending("/cost")
+        #expect(c.stillSending(id))
+        c.apply([.queued("/cost")])
+        #expect(!c.stillSending(id))
+    }
+
     @Test func enqueueMarksPendingAsQueued() {
         var c = Conversation()
         c.addPending("待って")

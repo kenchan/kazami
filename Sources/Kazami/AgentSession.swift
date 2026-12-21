@@ -202,12 +202,52 @@ final class AgentSession: ObservableObject {
         }
         Task {
             do {
-                try await runtime.send(address, text: trimmed)
+                let started = try await runtime.send(address, text: trimmed)
+                if !started { await checkUnstarted(id, text: trimmed, address: address) }
             } catch let error as HCError {
                 conversation.markFailed(id, reason: error.isBlocked ? "確認待ちのため送れませんでした。端末で開いて答えてください" : error.localizedDescription)
             } catch {
                 conversation.markFailed(id, reason: error.localizedDescription)
             }
+        }
+    }
+
+    /// Follows up a send that started no turn once the transcript had time to show it.
+    /// A slash command that left nothing there opened a screen in the terminal (`/cost`), and
+    /// plain text that left nothing there went into such a screen.
+    private func checkUnstarted(_ id: UUID, text: String, address: String) async {
+        // Long enough for /clear, whose line lands in the next session's transcript.
+        try? await Task.sleep(nanoseconds: 6_000_000_000)
+        guard conversation.stillSending(id), status?.state != "working" else { return }
+        guard SlashCommands.name(of: text) != nil else {
+            conversation.markFailed(id, reason: "届いていないようです。端末で何かの画面が開いていないか確かめてください")
+            return
+        }
+        conversation.dismiss(id)
+        addLocalNote("\(text) の結果は端末に出ています。その画面を閉じるまで、ほかの送信は届きません")
+        do {
+            try await runtime.openInTerminal(address)
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    @Published private(set) var slashCommands: [SlashCommand] = SlashCommands.merged([])
+    private var slashCommandsFetchedAt: Date?
+    private var fetchingSlashCommands = false
+
+    /// Refreshes the commands offered after `/`, at most once every few minutes, so a skill
+    /// added meanwhile shows up.
+    func refreshSlashCommands() {
+        guard !fetchingSlashCommands, Date().timeIntervalSince(slashCommandsFetchedAt ?? .distantPast) > 300 else { return }
+        fetchingSlashCommands = true
+        let command = config.agentCommand, cwd = home.url
+        Task {
+            let fetched = await SlashCommands.fetch(agentCommand: command, cwd: cwd)
+            fetchingSlashCommands = false
+            guard let fetched else { return }
+            slashCommandsFetchedAt = Date()
+            slashCommands = SlashCommands.merged(fetched)
         }
     }
 
@@ -350,6 +390,7 @@ final class AgentSession: ObservableObject {
             rootPid = detail.pid
             resolveTranscript()
             listen(address)
+            refreshSlashCommands()
         } catch {
             lastError = error.localizedDescription
         }

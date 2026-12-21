@@ -54,6 +54,11 @@ public struct Conversation: Sendable {
         messages.append(ChatMessage(id: "local-\(UUID().uuidString)", speaker: .note, text: text, timestamp: date))
     }
 
+    /// Whether a send has neither been queued nor shown up in the transcript yet.
+    public func stillSending(_ id: UUID) -> Bool {
+        pending.contains { $0.id == id && $0.state == .sending }
+    }
+
     public mutating func dismiss(_ id: UUID) {
         pending.removeAll { $0.id == id }
     }
@@ -129,7 +134,7 @@ public struct Conversation: Sendable {
     private func matchingPending(_ text: String) -> Int? {
         let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return pending.firstIndex {
-            !$0.isFailed && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == key
+            !$0.isFailed && ($0.text.trimmingCharacters(in: .whitespacesAndNewlines) == key || SlashCommands.sameCommand($0.text, key))
         }
     }
 }
