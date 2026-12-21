@@ -69,13 +69,14 @@ banner above the conversation.
 
 When a reply ends with a line that is only `【選択肢】` followed by `- ` lines,
 Kazami shows the options as buttons with a field for a free answer. They stay
-pressable until answered, even after newer messages: an answer to the latest
+pressable until answered from that bubble, even after newer messages (what is
+typed in the input below answers no question): an answer to the latest
 question is sent as it is, and an answer to an earlier one gets a first line
 saying which question it is for (`[返事の宛先] 12:03 に聞いた「…」への返事（q:…）`),
 which the home's `CLAUDE.md` (section 「返事の宛先」) tells the agent how to read.
-「もういい」 closes a question without sending anything (kept in
-`~/kazami/.kazami/questions-closed.json`); a question left unanswered for a day
-closes by itself.
+「もういい」 closes a question without sending anything; answers and closed
+questions are kept in `~/kazami/.kazami/questions.json`. A question left
+unanswered for a day closes by itself.
 
 ## Heartbeat (見回り)
 

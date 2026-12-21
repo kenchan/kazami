@@ -50,20 +50,44 @@ import Testing
         #expect(c.questionState(of: q, now: Self.noon) == .open)
     }
 
-    @Test func aPlainReplyRightAfterTheQuestionAnswersIt() {
+    @Test func whatTheLeadTypesBelowDoesNotAnswerTheQuestionAboveIt() {
         var c = Conversation()
         let q = question()
-        c.apply([.message(q), .message(ChatMessage(id: "u", speaker: .user, text: "#12 から見る"))])
-        #expect(c.questionState(of: q, now: Self.noon) == .answered("#12 から見る"))
+        c.apply([.message(q), .message(ChatMessage(id: "u", speaker: .user, text: "テステス"))])
+        #expect(c.questionState(of: q, now: Self.noon) == .open)
     }
 
-    @Test func aPlainReplyAfterSomethingElseDoesNotAnswerAnEarlierQuestion() {
+    @Test func anAnswerFromTheBubbleCountsWhileOnItsWayAndOnceArrived() {
         var c = Conversation()
         let q = question()
-        c.apply([.message(q),
-                 .message(ChatMessage(id: "p", speaker: .peer("t2 child"), text: "終わった")),
-                 .message(ChatMessage(id: "u", speaker: .user, text: "ありがとう"))])
-        #expect(c.questionState(of: q, now: Self.noon) == .open)
+        let records = QuestionRecords(answers: [q.id: .init(answer: "#12 から見る", sent: "#12 から見る")])
+        c.apply([.message(q)])
+        #expect(c.questionState(of: q, records: records, now: Self.noon) == .open)
+        c.addPending("#12 から見る")
+        #expect(c.questionState(of: q, records: records, now: Self.noon) == .answered("#12 から見る"))
+        c.apply([.message(ChatMessage(id: "u", speaker: .user, text: "#12 から見る"))])
+        #expect(c.pending.isEmpty)
+        #expect(c.questionState(of: q, records: records, now: Self.noon) == .answered("#12 から見る"))
+    }
+
+    @Test func anAnswerThatFailedToSendLeavesTheQuestionOpen() {
+        var c = Conversation()
+        let q = question()
+        let records = QuestionRecords(answers: [q.id: .init(answer: "#12 から見る", sent: "#12 から見る")])
+        c.apply([.message(q)])
+        let id = c.addPending("#12 から見る")
+        c.markFailed(id, reason: "blocked")
+        #expect(c.questionState(of: q, records: records, now: Self.noon) == .open)
+        c.dismiss(id)
+        #expect(c.questionState(of: q, records: records, now: Self.noon) == .open)
+    }
+
+    @Test func theSameWordsSaidBeforeTheQuestionDoNotAnswerIt() {
+        var c = Conversation()
+        let q = question()
+        let records = QuestionRecords(answers: [q.id: .init(answer: "#12 から見る", sent: "#12 から見る")])
+        c.apply([.message(ChatMessage(id: "u", speaker: .user, text: "#12 から見る")), .message(q)])
+        #expect(c.questionState(of: q, records: records, now: Self.noon) == .open)
     }
 
     @Test func aTargetedReplyAnswersItsQuestionWhereverItComes() {
@@ -105,7 +129,7 @@ import Testing
     @Test func anAnswerStillShowsAfterADay() {
         var c = Conversation()
         let q = question()
-        c.apply([.message(q), .message(ChatMessage(id: "u", speaker: .user, text: "#12 から見る"))])
+        c.apply([.message(q), .message(ChatMessage(id: "u", speaker: .user, text: ReplyTarget.message(question: q, answer: "#12 から見る", time: "12:03")))])
         #expect(c.questionState(of: q, now: Self.noon.addingTimeInterval(48 * 3600)) == .answered("#12 から見る"))
     }
 
@@ -113,7 +137,7 @@ import Testing
         var c = Conversation()
         let q = question()
         c.apply([.message(q)])
-        #expect(c.questionState(of: q, closed: [q.id], now: Self.noon) == .closed)
+        #expect(c.questionState(of: q, records: QuestionRecords(closed: [q.id]), now: Self.noon) == .closed)
     }
 
     @Test func aReplyWithoutOptionsIsNotAQuestion() {
@@ -151,14 +175,14 @@ import Testing
 
     // MARK: - closed questions and the agent's rules
 
-    @Test func closedQuestionsAreKeptInTheHome() throws {
+    @Test func answersAndClosedQuestionsAreKeptInTheHome() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let store = ClosedQuestionStore(home: AgentHome(url: dir))
-        #expect(store.load().isEmpty)
-        try store.close("q1")
-        try store.close("q2")
-        #expect(ClosedQuestionStore(home: AgentHome(url: dir)).load() == ["q1", "q2"])
+        let store = QuestionStore(home: AgentHome(url: dir))
+        #expect(store.load() == QuestionRecords())
+        let records = QuestionRecords(answers: ["q1": .init(answer: "A", sent: "A")], closed: ["q2"])
+        try store.save(records)
+        #expect(QuestionStore(home: AgentHome(url: dir)).load() == records)
     }
 
     @Test func anExistingHomeGetsTheReplyTargetRules() throws {

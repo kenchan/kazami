@@ -577,7 +577,8 @@ struct FreeReplyField: View {
 }
 
 /// The options under an agent's reply, sent as the user's answer when pressed. They stay
-/// pressable until answered, closed or a day old.
+/// pressable until answered from this bubble, closed or a day old; after that the options
+/// stay in view, the chosen one marked, with a line that says what happened.
 struct ChoiceButtons: View {
     let options: [String]
     let state: QuestionState
@@ -585,54 +586,93 @@ struct ChoiceButtons: View {
     var onClose: () -> Void = {}
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            switch state {
-            case .answered(let answer):
-                outcome("→ \(answer)")
-            case .closed:
-                outcome("→ もういい")
-            case .open, .expired:
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                        Button { onChoose(option) } label: {
-                            Text(option).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                        }
-                        .buttonStyle(ChoiceButtonStyle())
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                    if state == .open {
+                        Button { onChoose(option) } label: { label(option) }
+                            .buttonStyle(ChoiceButtonStyle())
+                    } else {
+                        label(option, mark: chosen == option ? "checkmark.circle.fill" : nil)
+                            .modifier(ChoiceChrome(emphasis: chosen == option ? .chosen : .faded))
                     }
                 }
                 if state == .open {
-                    FreeReplyField(onSend: onChoose)
-                    Button("もういい", action: onClose)
-                        .buttonStyle(.link).font(.caption)
-                        .help("何も送らずにこの問いを閉じます")
-                } else {
-                    outcome("答えないまま1日たったので閉じました")
+                    Button(action: onClose) {
+                        Label("もういい（何も送らずに閉じる）", systemImage: "xmark")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(ChoiceButtonStyle())
+                    .help("この問いには答えずに閉じます。エージェントには何も届きません")
                 }
             }
+            switch state {
+            case .open:
+                FreeReplyField(placeholder: "ほかの答えを書く（この問いへの答えとして届きます）", onSend: onChoose)
+            case .answered(let answer):
+                if options.contains(answer) {
+                    status("checkmark.circle", "答えた")
+                } else {
+                    status("pencil", "書いて答えた: \(answer)")
+                }
+            case .closed:
+                status("xmark.circle", "答えずに閉じた（何も送っていない）")
+            case .expired:
+                status("clock", "答えないまま1日たったので閉じた")
+            }
         }
-        .disabled(state != .open)
         .padding(.top, 10)
         .padding(.bottom, 2)
     }
 
-    private func outcome(_ text: String) -> some View {
-        Text(text).font(.caption).foregroundStyle(.secondary)
+    private var chosen: String? {
+        if case .answered(let answer) = state { return answer }
+        return nil
     }
+
+    private func label(_ text: String, mark: String? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if let mark { Image(systemName: mark).foregroundStyle(Color.accentColor) }
+            Text(text).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func status(_ symbol: String, _ text: String) -> some View {
+        Label(text, systemImage: symbol).font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+/// The frame of an option: pressable, the chosen answer, or one not chosen.
+struct ChoiceChrome: ViewModifier {
+    enum Emphasis { case normal, pressed, chosen, faded }
+    var emphasis: Emphasis = .normal
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 7).fill(fill))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(stroke, lineWidth: emphasis == .chosen ? 1 : 0.5))
+            .contentShape(RoundedRectangle(cornerRadius: 7))
+            .opacity(emphasis == .faded ? 0.4 : 1)
+    }
+
+    private var fill: Color {
+        switch emphasis {
+        case .pressed: Color.primary.opacity(0.14)
+        case .chosen: Color.accentColor.opacity(0.12)
+        default: Color.primary.opacity(0.05)
+        }
+    }
+
+    private var stroke: Color { emphasis == .chosen ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.18) }
 }
 
 /// A bordered button that wraps a long option inside the bubble and stays as wide as a short one.
 // Why not .bordered: macOS draws it on one line and cuts a long option off with "…".
 struct ChoiceButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(configuration.isPressed ? 0.14 : 0.05)))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5))
-            .contentShape(RoundedRectangle(cornerRadius: 7))
-            .opacity(isEnabled ? 1 : 0.5)
+        configuration.label.modifier(ChoiceChrome(emphasis: configuration.isPressed ? .pressed : .normal))
     }
 }
 

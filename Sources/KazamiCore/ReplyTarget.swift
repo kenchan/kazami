@@ -66,13 +66,38 @@ public enum QuestionState: Equatable, Sendable {
     case expired
 }
 
+/// What the lead did in a question's own bubble, kept so it shows after a restart.
+public struct QuestionRecords: Codable, Equatable, Sendable {
+    public struct Answer: Codable, Equatable, Sendable {
+        public var answer: String
+        /// The text sent to the agent: the answer, or the answer under its target line.
+        public var sent: String
+
+        public init(answer: String, sent: String) {
+            self.answer = answer
+            self.sent = sent
+        }
+    }
+
+    public var answers: [String: Answer] = [:]
+    /// Closed with 「もういい」.
+    public var closed: Set<String> = []
+
+    public init(answers: [String: Answer] = [:], closed: Set<String> = []) {
+        self.answers = answers
+        self.closed = closed
+    }
+}
+
 extension Conversation {
     public static let questionLifetime: TimeInterval = 24 * 3600
 
     /// nil when the message offers no options.
-    public func questionState(of question: ChatMessage, closed: Set<String> = [], now: Date = Date()) -> QuestionState? {
-        // Why not close a question the agent asks again with the same options: generic
-        // options (「進める」「今はいい」) recur on unrelated questions and would close them unseen.
+    // Why not count the lead's next message as the answer: it is often about something
+    // else ("テステス"), and the question would close though it was never answered.
+    // Why not close a question the agent asks again with the same options: generic
+    // options (「進める」「今はいい」) recur on unrelated questions and would close them unseen.
+    public func questionState(of question: ChatMessage, records: QuestionRecords = QuestionRecords(), now: Date = Date()) -> QuestionState? {
         guard question.speaker == .agent, Choices.parse(question.text) != nil,
               let at = messages.firstIndex(where: { $0.id == question.id })
         else { return nil }
@@ -80,33 +105,39 @@ extension Conversation {
         if let reply = later.lazy.compactMap({ $0.speaker == .user ? ReplyTarget.parse($0.text) : nil }).first(where: { $0.isAnswer(to: question) }) {
             return .answered(reply.body)
         }
-        if let next = later.first(where: { $0.speaker != .note }), next.speaker == .user, ReplyTarget.parse(next.text) == nil {
-            return .answered(next.text)
+        // Only while the answer is on its way or arrived: a failed send, kept or dismissed,
+        // leaves the question open so the lead can answer again.
+        if let recorded = records.answers[question.id],
+           pending.contains(where: { !$0.isFailed && $0.text == recorded.sent })
+            || later.contains(where: { $0.speaker == .user && $0.text == recorded.sent }) {
+            return .answered(recorded.answer)
         }
-        if closed.contains(question.id) { return .closed }
+        if records.closed.contains(question.id) { return .closed }
         if let asked = question.timestamp, now.timeIntervalSince(asked) > Self.questionLifetime { return .expired }
         return .open
     }
 }
 
-/// The questions the lead closed with 「もういい」, kept so they stay closed after a restart.
-public struct ClosedQuestionStore: Sendable {
+public struct QuestionStore: Sendable {
     public let home: AgentHome
 
     public init(home: AgentHome) {
         self.home = home
     }
 
-    var url: URL { home.url.appendingPathComponent(".kazami/questions-closed.json") }
+    var url: URL { home.url.appendingPathComponent(".kazami/questions.json") }
 
-    public func load() -> Set<String> {
-        guard let data = try? Data(contentsOf: url), let ids = try? JSONDecoder().decode([String].self, from: data) else { return [] }
-        return Set(ids)
+    public func load() -> QuestionRecords {
+        guard let data = try? Data(contentsOf: url), let records = try? JSONDecoder().decode(QuestionRecords.self, from: data) else {
+            return QuestionRecords()
+        }
+        return records
     }
 
-    public func close(_ id: String) throws {
-        let ids = load().union([id]).sorted()
+    public func save(_ records: QuestionRecords) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(ids).write(to: url, options: .atomic)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(records).write(to: url, options: .atomic)
     }
 }

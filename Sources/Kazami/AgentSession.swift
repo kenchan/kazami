@@ -112,38 +112,28 @@ final class AgentSession: ObservableObject {
         return last.id
     }
 
-    @Published private(set) var closedQuestions: Set<String> = []
-    private var closedQuestionStore: ClosedQuestionStore { ClosedQuestionStore(home: home) }
+    @Published private(set) var questionRecords = QuestionRecords()
+    private var questionStore: QuestionStore { QuestionStore(home: home) }
 
     /// nil when the message offers no options.
     func questionState(of message: ChatMessage) -> QuestionState? {
-        guard let state = conversation.questionState(of: message, closed: closedQuestions) else { return nil }
-        if case .answered = state { return state }
-        // Only while the answer is on its way or arrived: a failed send, kept or dismissed,
-        // leaves the question open so the lead can answer again.
-        guard let answer = answered[message.id], let sent = questionSends[message.id],
-              conversation.pending.contains(where: { !$0.isFailed && $0.text == sent })
-                || conversation.messages.contains(where: { $0.speaker == .user && $0.text == sent })
-        else { return state }
-        return .answered(answer)
+        conversation.questionState(of: message, records: questionRecords)
     }
 
-    private var questionSends: [String: String] = [:]
-
-    /// An answer to an agent reply's options. Only the latest question gets the bare answer.
+    /// An answer from a question's own bubble. Only the latest question gets the bare answer.
     func choose(_ answer: String, for question: ChatMessage) {
         let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, address != nil, questionState(of: question) == .open else { return }
         let time = Self.timeFormatter.string(from: question.timestamp ?? Date())
         let sent = answerableMessageID == question.id ? text : ReplyTarget.message(question: question, answer: text, time: time)
-        answered[question.id] = text
-        questionSends[question.id] = sent
+        questionRecords.answers[question.id] = QuestionRecords.Answer(answer: text, sent: sent)
+        try? questionStore.save(questionRecords)
         send(sent)
     }
 
     func closeQuestion(_ question: ChatMessage) {
-        closedQuestions.insert(question.id)
-        try? closedQuestionStore.close(question.id)
+        questionRecords.closed.insert(question.id)
+        try? questionStore.save(questionRecords)
     }
 
     func enableRoutines(_ ids: [String], from message: ChatMessage) {
@@ -371,7 +361,7 @@ final class AgentSession: ObservableObject {
         do {
             try home.ensure()
             config = home.loadConfig()
-            closedQuestions = closedQuestionStore.load()
+            questionRecords = questionStore.load()
             let address = try await runtime.ensureRunning()
             self.address = address
             attachedAt = Date()
