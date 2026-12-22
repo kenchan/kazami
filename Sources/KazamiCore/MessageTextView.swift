@@ -85,6 +85,8 @@ public final class MessageTextView: NSTextView {
     public var source = ""
     /// The mouse's next move after a press on a link; tests hand in their own.
     var nextMouseEvent: (NSWindow) -> NSEvent? = { $0.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) }
+    /// Where the context menu's items copy to.
+    var pasteboard = NSPasteboard.general
     private var natural: CGSize?
     private var wrapped: (width: CGFloat, size: CGSize)?
 
@@ -257,12 +259,14 @@ public final class MessageTextView: NSTextView {
 
     @objc private func copyLink(_ item: NSMenuItem) {
         guard let link = item.representedObject as? URL else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(link.isFileURL ? link.path : link.absoluteString, forType: .string)
+        pasteboard.clearContents()
+        // Why not the path of every file link: it drops a remote host, a query and a fragment.
+        let isPlainPath = link.isFileURL && (link.host ?? "").isEmpty && link.query == nil && link.fragment == nil
+        pasteboard.setString(isPlainPath ? link.path : link.absoluteString, forType: .string)
     }
 
     @objc private func copySource() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(source, forType: .string)
+        pasteboard.clearContents()
+        pasteboard.setString(source, forType: .string)
     }
 }

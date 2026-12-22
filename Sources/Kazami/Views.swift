@@ -341,14 +341,15 @@ enum LinkIcons {
         let attachment = NSTextAttachment()
         if let image = image(for: kind) {
             // Why not the image's own height: SwiftUI's Text makes lines with these icons taller.
-            let size = CGSize(width: image.size.width, height: image.size.height + (image.isTemplate ? 2 : 2.5))
+            let size = CGSize(width: image.size.width, height: image.size.height + 2)
             attachment.image = drawn(image, in: size, tint: image.isTemplate ? color : nil)
             attachment.bounds = CGRect(origin: CGPoint(x: 0, y: -2), size: size)
         } else if let symbol = NSImage(systemSymbolName: kind.symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(textStyle: .body)) {
             let size = CGSize(width: symbol.size.width + 0.5, height: symbol.size.height)
             attachment.image = drawn(symbol, in: size, tint: NSColor(kind.color))
-            attachment.bounds = CGRect(origin: CGPoint(x: 0, y: min(-2.5, 13 - size.height)), size: size)
+            // Why not -2.5 for all: the tallest symbols would make their lines taller.
+            attachment.bounds = CGRect(origin: CGPoint(x: 0, y: min(-2.5, NSFont.systemFontSize - size.height)), size: size)
         } else {
             return nil
         }

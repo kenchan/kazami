@@ -59,8 +59,8 @@ import Testing
 
     /// A click on a link hung a TextKit 2 view.
     @Test func theViewUsesTextKit1() throws {
-        let (view, _) = try view("[記録](https://example.com/a)")
-        #expect(view.textLayoutManager == nil)
+        // Not through view(_:): asking a TextKit 2 view for its layout manager makes it a TextKit 1 view.
+        #expect(MessageTextView.make().textLayoutManager == nil)
     }
 
     @Test func aClickOnALinkOpensIt() throws {
@@ -104,6 +104,7 @@ import Testing
         press(view, window, from: place("def", in: view), clicks: 2)
         #expect(copied(view) == "def")
         #expect(opened == 1)
+        #expect(window.firstResponder === view)
     }
 
     @Test func aShiftClickOnALinkExtendsTheSelection() throws {
@@ -139,6 +140,27 @@ import Testing
         menu.performActionForItem(at: 3)
         view.clicked(onLink: link, at: 0)
         #expect(opened == [link, link])
+    }
+
+    @Test func theMenuCopiesTheSourceOrTheLink() throws {
+        let (view, window) = try view("前の文 [記録](https://example.com/a)")
+        view.pasteboard = .withUniqueName()
+        defer { view.pasteboard.releaseGlobally() }
+        view.source = "前の文 [記録](https://example.com/a)"
+        let menu = try #require(view.menu(for: event(.rightMouseDown, place("記録", in: view), window)))
+        menu.performActionForItem(at: 0)
+        #expect(view.pasteboard.string(forType: .string) == view.source)
+        menu.performActionForItem(at: 3)
+        #expect(view.pasteboard.string(forType: .string) == "https://example.com/a")
+    }
+
+    @Test(arguments: [("file:///tmp/a%20b.md", "/tmp/a b.md"), ("file://remote.example/a%20b.md#x", "file://remote.example/a%20b.md#x")])
+    func aCopiedFileLinkIsAPathOnlyWhenThatSaysItAll(_ url: String, _ expected: String) throws {
+        let (view, window) = try view("[記録](\(url))")
+        view.pasteboard = .withUniqueName()
+        defer { view.pasteboard.releaseGlobally() }
+        try #require(view.menu(for: event(.rightMouseDown, place("記録", in: view), window))).performActionForItem(at: 3)
+        #expect(view.pasteboard.string(forType: .string) == expected)
     }
 
     @Test func leavingABubbleClearsItsSelection() throws {
