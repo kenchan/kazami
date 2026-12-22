@@ -78,6 +78,11 @@ which the home's `CLAUDE.md` (section 「返事の宛先」) tells the agent how
 questions are kept in `~/kazami/.kazami/questions.json`. A question left
 unanswered for a day closes by itself.
 
+The section 「次の一手」 of the home's `CLAUDE.md` asks the agent to end every
+reply with one next step for you, as options when a press or a word is enough.
+Kazami adds the section at launch to a home that does not have it, and leaves
+`soul.md` alone.
+
 ## Heartbeat (見回り)
 
 Kazami itself starts no agent for patrols. kazami-agent keeps two patrol children
