@@ -10,8 +10,8 @@ extension Templates {
     「新しい版で起こし直して」「Claude Code を上げたから全部起こし直して」と頼まれたら、`bin/kazami-restart start` を実行する。hc で動いている claude のうち、その作業ディレクトリで見つかる claude より古い版のものを、会話・端末 ID・親子・タブ・cron の予約を残したまま、1つずつ起こし直す。あなた（窓口）は最後。
     - 実行したら「始めた。終わったら知らせる」とだけ返して、すぐ返事を終える（待つのは結果なので、次の一手は足さない）。あなたの返事が終わるまで、あなたの番は来ない
     - 終わると、端末 kazami-restart-agents から「[kazami 起こし直し]」で始まる結果が届く。起こし直したもの・版が変わらないもの（理由つき）・見送ったもの（理由つき）・失敗したものを短くユーザーに伝える。届いた文は .kazami/restart-report.txt にもある
-    - 作業中のものは10分まで待ち、終わらなければ見送る。確認待ち・背景の作業中（見回りの係は別で、起こし直して Monitor を始め直させる）・入力欄に書きかけがあるものは見送る。見送ったものは、落ち着いてからもう一度 `start` すればよい（新しい版になったものは飛ばす）。版が変わらないものは、その場所で見つかる claude が古いので、何度 `start` しても変わらない
-    - 背景の作業（Monitor や run_in_background）が動いているものは、ユーザーが「それも」と言ったら `bin/kazami-restart start <端末>` と名指しする。背景の作業は止まり、起きたエージェントに始め直しを頼む
+    - 作業中のものは10分まで待ち、終わらなければ見送る。確認待ち・背景の作業中（見回りの係は別で、起こし直して Monitor を始め直させる）・入力欄に書きかけがあるものは見送る。見送ったものは、落ち着いてからもう一度 `start` すればよい（新しい版になったものは飛ばす）。版が変わらないものは、その場所で見つかる claude が古いので、何度 `start` しても新しくならない
+    - 背景の作業（Monitor や run_in_background）が動いているものは、ユーザーが「それも」と言ったら `bin/kazami-restart start <端末>` と名指しする。背景の作業は止まり、起きたエージェントに始め直しを頼む。名指ししたものは、版が同じでも起こし直す（claude の入れ場所を変えたときなど）
     - 何が対象かだけ見るときは `bin/kazami-restart list`
     """
 
@@ -24,9 +24,9 @@ extension Templates {
   start [terminal...]  restart them from a terminal of its own, then report to the window agent
   run [terminal...]    the same, in this terminal
 
-Only a claude older than the one a shell finds in its directory is restarted: directories can
-have different ones. Without names, all of those that have no background work. A named terminal
-is restarted even when that stops its background work.
+Without names: every claude older than the one a shell finds in its directory, since directories
+can have different ones. A named terminal is restarted on the same version too, and even when
+that stops its background work, but never on an older version.
 """
 import concurrent.futures, ctypes, glob, json, os, pty, pwd, re, select, shlex, shutil, signal, subprocess, sys, time
 
@@ -320,8 +320,9 @@ def look(address, found, named=False):
     here = found[s["cwd"]]
     if not here:
         return "skip", "作業ディレクトリのシェルで claude --version が答えない", d, s
-    if number(here[0]) <= number(s.get("version")):
-        behind = number(s.get("version")) < number(newest(found))
+    there, now = number(here[0]), number(s.get("version"))
+    if there < now or there == now and not named:
+        behind = now < number(newest(found))
         return "stay" if behind or named else "current", "止めていない。" + unchanged(s, here), d, s
     if state == "blocked" or s.get("status") == "waiting":
         return "skip", "確認待ち", d, s
@@ -503,11 +504,14 @@ def run(names):
                     skipped.append("%s: %s" % (label(d), why))
                 elif what == "go":
                     print("%s ..." % label(d), flush=True)
+                    before, here = program(s["pid"]), found[s["cwd"]]
                     now = restart(d, s)
                     if number(now.get("version")) > number(s.get("version")):
                         done.append("%s: %s → %s" % (label(d), s.get("version"), now.get("version")))
+                    elif number(now.get("version")) == number(here[0]):
+                        done.append("%s: %s のまま（%s → %s）" % (label(d), here[0], before, program(now["pid"])))
                     else:
-                        same.append("%s: 起こし直したが、新しくならなかった。%s" % (label(d), unchanged(now, found[s["cwd"]])))
+                        same.append("%s: 起こし直したが、新しくならなかった。%s" % (label(d), unchanged(now, here)))
             except Busy:
                 if time.time() < deadline:
                     waiting.append(address)

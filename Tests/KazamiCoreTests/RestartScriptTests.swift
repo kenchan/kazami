@@ -183,7 +183,7 @@ private final class Rig {
         #expect(!out.contains("box/t2"))
         try rig.state(version: "2.1.10")
         #expect(try rig.list().contains("新しい版で動いている"))
-        #expect(try rig.list("review").contains("版が変わらない（止めていない。"))
+        #expect(try rig.list("review").contains("起こし直す\n"))
     }
 
     @Test func theModelStaysOfTheSameKind() throws {
@@ -300,15 +300,22 @@ private final class Rig {
         #expect(out.contains("この場所で見つかる claude は 2.1.10（\(rig.shellClaude)）。動いているのは 2.1.9（/bin/bash）"))
     }
 
-    @Test(arguments: ["2.1.9", "2.1.8"])
-    func anAgentWhoseDirectoryHasNothingNewerIsNotStopped(there: String) throws {
+    @Test func aNamedAgentIsRestartedOnTheSameVersion() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        try rig.directoryHas(version: "2.1.9")
+        try rig.comesBack(version: "2.1.9")
+        #expect(try rig.run("t1").contains("起こし直した 1、版が変わらない 0、見送り 0、失敗 0\n起こし直した\n- review（t1）: 2.1.9 のまま（/bin/bash → /bin/bash）"))
+    }
+
+    @Test(arguments: [("2.1.9", []), ("2.1.8", []), ("2.1.8", ["t1"])])
+    func anAgentWhoseDirectoryHasNothingNewerIsNotStopped(there: String, names: [String]) throws {
         let rig = try Rig()
         defer { rig.close() }
         try rig.directoryHas(version: there)
-        for out in [try rig.run(), try rig.run("t1")] {
-            #expect(out.contains("起こし直した 0、版が変わらない 1、見送り 0、失敗 0"))
-            #expect(out.contains("- review（t1）: 止めていない。この場所で見つかる claude は \(there)（\(rig.shellClaude)）。動いているのは 2.1.9（/bin/bash）"))
-        }
+        let out = try names.isEmpty ? rig.run() : rig.run(names[0])
+        #expect(out.contains("起こし直した 0、版が変わらない 1、見送り 0、失敗 0"))
+        #expect(out.contains("- review（t1）: 止めていない。この場所で見つかる claude は \(there)（\(rig.shellClaude)）。動いているのは 2.1.9（/bin/bash）"))
         #expect(rig.isRunning)
         #expect(try !rig.calls.contains { $0.hasPrefix("keep") })
     }

@@ -137,7 +137,8 @@ kazami-agent gets at the end (also in `~/kazami/.kazami/restart-report.txt`, the
 when kazami-agent itself did not come back). The patrol
 children always have background work, so they are restarted all the same and told to start
 it again. Name a terminal (`kazami-restart start t12`) to restart it
-in spite of its background work;
+in spite of its background work, and even on the same version, as after moving `claude` to
+another place;
 `kazami-restart list` shows what would happen without touching anything. For the few seconds
 an agent is down its terminal is a shell, and a message sent to it then is lost to that shell.
 
