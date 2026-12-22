@@ -111,7 +111,7 @@ public enum Linkify {
 public enum LinkKind: Equatable, Sendable {
     case terminal, file, folder, slack, code, googleDocument, googleSheet, googleSlides, googleDrive, web
 
-    public static func of(_ url: URL, isDirectory: (String) -> Bool = { path in
+    public static func of(_ url: URL, githubHosts: Set<String> = GitHubHosts.configured, isDirectory: (String) -> Bool = { path in
         var dir: ObjCBool = false
         return FileManager.default.fileExists(atPath: path, isDirectory: &dir) && dir.boolValue
     }) -> LinkKind? {
@@ -120,7 +120,7 @@ public enum LinkKind: Equatable, Sendable {
         guard url.scheme == "http" || url.scheme == "https", let host = url.host?.lowercased() else { return nil }
         let path = url.path
         if host == "slack.com" || host.hasSuffix(".slack.com") { return .slack }
-        if host == "github.com" || host.hasSuffix(".github.com") || host.hasPrefix("git.") || host.hasPrefix("github.") { return .code }
+        if host == "github.com" || host.hasSuffix(".github.com") || githubHosts.contains(host) { return .code }
         if host == "docs.google.com" {
             if path.hasPrefix("/spreadsheets") { return .googleSheet }
             if path.hasPrefix("/presentation") { return .googleSlides }
@@ -128,6 +128,22 @@ public enum LinkKind: Equatable, Sendable {
         }
         if host == "drive.google.com" { return .googleDrive }
         return .web
+    }
+}
+
+/// The GitHub Enterprise hosts the user signed in to with the gh CLI. Read once per launch.
+public enum GitHubHosts {
+    public static let configured: Set<String> = {
+        let environment = ProcessInfo.processInfo.environment
+        let directory = environment["GH_CONFIG_DIR"] ?? environment["XDG_CONFIG_HOME"].map { $0 + "/gh" } ?? NSHomeDirectory() + "/.config/gh"
+        return (try? String(contentsOfFile: directory + "/hosts.yml", encoding: .utf8)).map(parse) ?? []
+    }()
+
+    /// The top-level keys of gh's hosts.yml; everything under them, tokens included, is skipped.
+    static func parse(_ yaml: String) -> Set<String> {
+        Set(yaml.split(whereSeparator: \.isNewline).compactMap { line in
+            line.wholeMatch(of: #/["']?([A-Za-z0-9.-]+)["']?:\s*/#).map { $0.1.lowercased() }
+        })
     }
 }
 

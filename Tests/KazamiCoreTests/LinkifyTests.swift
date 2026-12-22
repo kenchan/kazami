@@ -75,7 +75,7 @@ import Testing
 
 @Suite struct LinkKindTests {
     func kind(_ s: String, dirs: Set<String> = []) -> LinkKind? {
-        LinkKind.of(URL(string: s)!, isDirectory: dirs.contains)
+        LinkKind.of(URL(string: s)!, githubHosts: ["git.example.com"], isDirectory: dirs.contains)
     }
 
     @Test func linksAreSortedByWhereTheyLead() {
@@ -91,6 +91,27 @@ import Testing
         #expect(kind("https://drive.google.com/file/d/x") == .googleDrive)
         #expect(kind("https://script.google.com/a/macros/example.com/s/x/exec") == .web)
         #expect(kind("mailto:a@example.com") == nil)
+    }
+
+    @Test(arguments: ["https://github.example.net/o/r", "https://git.example.net/o/r", "https://github.com.example.net/o/r",
+                      "https://notgithub.com/o/r", "https://github.com@example.net/o/r"])
+    func aHostThatOnlyLooksLikeGitHubIsAWebLink(_ url: String) {
+        #expect(kind(url) == .web)
+    }
+
+    @Test func enterpriseHostsComeFromTheTopLevelOfGhHosts() {
+        let yaml = """
+        github.com:
+            users:
+                someone:
+                    oauth_token: x
+            git_protocol: https
+        "Git.Example.com":
+            user: someone
+        # note:
+        """
+        #expect(GitHubHosts.parse(yaml) == ["github.com", "git.example.com"])
+        #expect(GitHubHosts.parse("") == [])
     }
 }
 
