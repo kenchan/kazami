@@ -10,7 +10,7 @@ extension Templates {
     「新しい版で起こし直して」「Claude Code を上げたから全部起こし直して」と頼まれたら、`bin/kazami-restart start` を実行する。hc で動いている claude のうち、その作業ディレクトリで見つかる claude より古い版のものを、会話・端末 ID・親子・タブ・cron の予約を残したまま、1つずつ起こし直す。あなた（窓口）は最後。
     - 実行したら「始めた。終わったら知らせる」とだけ返して、すぐ返事を終える（待つのは結果なので、次の一手は足さない）。あなたの返事が終わるまで、あなたの番は来ない
     - 終わると、端末 kazami-restart-agents から「[kazami 起こし直し]」で始まる結果が届く。起こし直したもの・版が変わらないもの（理由つき）・見送ったもの（理由つき）・失敗したものを短くユーザーに伝える。届いた文は .kazami/restart-report.txt にもある
-    - 作業中のものは10分まで待ち、終わらなければ見送る。確認待ち・背景の作業中（見回りの係は別で、起こし直して Monitor を始め直させる）・入力欄に書きかけがあるものは見送る。見送ったものは、落ち着いてからもう一度 `start` すればよい（新しい版になったものは飛ばす）。版が変わらないものは、その場所で見つかる claude が古いので、何度 `start` しても新しくならない
+    - 作業中のものは10分まで待ち、終わらなければ見送る。確認待ち・背景の作業中（見回りの係は別で、起こし直して Monitor を始め直させる）・入力欄に書きかけがあるものは見送る。見送ったものは、落ち着いてからもう一度 `start` すればよい（新しい版になったものは飛ばす）。版が変わらないものは、「止めていない」とある行は、その場所で見つかる claude が古いので、何度 `start` しても新しくならない
     - 背景の作業（Monitor や run_in_background）が動いているものは、ユーザーが「それも」と言ったら `bin/kazami-restart start <端末>` と名指しする。背景の作業は止まり、起きたエージェントに始め直しを頼む。名指ししたものは、版が同じでも起こし直す（claude の入れ場所を変えたときなど）
     - 何が対象かだけ見るときは `bin/kazami-restart list`
     """
@@ -89,7 +89,7 @@ def load(path):
 
 
 def number(version):
-    return tuple(map(int, re.findall(r"\d+", version or "")))
+    return tuple(map(int, re.findall(r"\d+", str(version or ""))))
 
 
 def installed(directory):
@@ -98,11 +98,12 @@ def installed(directory):
     # PATH, and what is found from there can be another installation than the shell's.
     shell = os.environ.get("SHELL") or pwd.getpwuid(os.getuid()).pw_shell
     try:
-        out = subprocess.run([shell, "-l", "-i", "-c", "command -v claude; claude --version"], capture_output=True, text=True, cwd=directory,
-                             stdin=subprocess.DEVNULL, start_new_session=True, timeout=30).stdout
+        ran = subprocess.run([shell, "-l", "-i", "-c", "command -v claude; claude --version"], capture_output=True, text=True, cwd=directory,
+                             stdin=subprocess.DEVNULL, start_new_session=True, timeout=30)
+        out = ran.stdout if ran.returncode == 0 else ""
     except (OSError, ValueError, subprocess.TimeoutExpired):
         out = ""
-    versions, paths = re.findall(r"(\d+\.\d+\.\S+) \(Claude Code\)", out), re.findall(r"^/.*", out, re.M)
+    versions, paths = re.findall(r"^(\d+\.\d+\.\d+[\w.+-]*) \(Claude Code\)$", out, re.M), re.findall(r"^/.*", out, re.M)
     return (versions[-1], paths[-1] if paths else "claude") if versions else None
 
 
@@ -314,7 +315,8 @@ def look(address, found, named=False):
         is_claude = (d.get("status") or {}).get("app") == "claude-code"
         return ("skip", "セッション ID が分からない", d, s) if is_claude else ("none", "", d, s)
     if not os.path.isdir(s.get("cwd") or ""):
-        return "skip", "作業ディレクトリが無い", d, s
+        behind = number(s.get("version")) < number(newest(found))
+        return "skip" if behind or named else "current", "作業ディレクトリが無い", d, s
     if s["cwd"] not in found:
         found[s["cwd"]] = installed(s["cwd"])
     here = found[s["cwd"]]
@@ -574,8 +576,10 @@ def main(args):
     if cmd == "run":
         return run(names)
     if cmd == "start":
-        # Ends here, in front of the caller, when a name is wrong.
+        # Both end here, in front of the caller, when something is wrong.
         targets(names)
+        if not installed(HOME):
+            sys.exit("kazami-restart: シェルの claude --version が答えない")
         # Why a terminal with no parent: run from the window agent it would be part of what gets killed.
         hc("run", "--bg", "--json", "--rm", "--no-parent", "--no-notify", "--name", RUNNER, "--cwd", HOME, "--",
            sys.executable, os.path.realpath(__file__), "run", *names)

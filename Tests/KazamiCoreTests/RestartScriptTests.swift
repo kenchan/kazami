@@ -19,7 +19,7 @@ private final class Rig {
         // The one on the script's own PATH is not the one the user's shell starts.
         try script("claude", "echo '2.1.9 (Claude Code)'")
         // A directory can have its own, as with a version manager.
-        try script("../shellbin/claude", "echo \"$PWD\" >> '\(root.path)/bin/asked'; echo \"$(cat .claude-version 2>/dev/null || echo 2.1.10) (Claude Code)\"")
+        try script("../shellbin/claude", "echo \"$PWD\" >> '\(root.path)/bin/asked'; echo \"$(cat .claude-version 2>/dev/null || echo 2.1.10) (Claude Code)\"; exit $(cat .claude-exit 2>/dev/null || echo 0)")
         try script("shell", "echo 'Welcome 1.2.3'\nwhile [ \"$1\" != -c ]; do shift; done\nPATH=\(root.appendingPathComponent("shellbin").path):$PATH exec /bin/sh -c \"$2\"")
         try script("hc", "d=$(dirname \"$0\")\necho \"$*\" >> $d/calls\ncase $1 in ls) cat $d/ls;; get) cat $d/get-$3 2>/dev/null || cat $d/get;; attach) cat $d/screen;; send) if [ \"$3\" = t1 ]; then . $d/on-send; fi;; esac")
         try script("on-send", "")
@@ -64,7 +64,8 @@ private final class Rig {
         try "────\r\n\(input)\r\n────\r\n  12:00 | Opus\r\n  \u{1b}[33m\(mode)\u{1b}[0m\r\n".write(to: root.appendingPathComponent("bin/screen"), atomically: true, encoding: .utf8)
     }
 
-    func directoryHas(version: String) throws {
+    func directoryHas(version: String, exit code: Int = 0) throws {
+        try String(code).write(to: root.appendingPathComponent(".claude-exit"), atomically: true, encoding: .utf8)
         try version.write(to: root.appendingPathComponent(".claude-version"), atomically: true, encoding: .utf8)
     }
 
@@ -73,9 +74,9 @@ private final class Rig {
 
     func settings(model: String) throws { try write(["model": model], "claude/settings.json") }
 
-    func state(session: String = "idle", hc: String = "done", version: String = "2.1.9", labels: [String: String] = [:], unnamedIn cwd: String? = nil) throws {
+    func state(session: String = "idle", hc: String = "done", version: String = "2.1.9", labels: [String: String] = [:], unnamedIn cwd: String? = nil, workingIn directory: String? = nil) throws {
         let pid = Int(agent.processIdentifier)
-        try write(["pid": pid, "sessionId": "s1", "cwd": root.path, "version": version, "status": session, "kind": "interactive"], "claude/sessions/\(pid).json")
+        try write(["pid": pid, "sessionId": "s1", "cwd": directory ?? root.path, "version": version, "status": session, "kind": "interactive"], "claude/sessions/\(pid).json")
         var terminal: [String: Any] = ["address": "t1", "pid": pid, "state": "live", "status": ["state": hc, "app": "claude-code"], "labels": labels]
         if let cwd { terminal["cwd"] = cwd } else { terminal["name"] = "review" }
         try write(terminal, "bin/get")
@@ -95,7 +96,10 @@ private final class Rig {
 
     /// The shell hc brings back after the kill, which becomes a claude once a command is sent to it.
     func comesBack(version: String) throws {
-        second.executableURL = root.appendingPathComponent("agent/claude")
+        let program = root.appendingPathComponent("agent/new/claude")
+        try FileManager.default.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: program, withDestinationURL: URL(fileURLWithPath: "/bin/zsh"))
+        second.executableURL = program
         second.arguments = ["-c", "read x"]
         second.standardInput = Pipe()
         try second.run()
@@ -297,7 +301,7 @@ private final class Rig {
         try rig.comesBack(version: "2.1.9")
         let out = try rig.run("t1")
         #expect(out.contains("起こし直した 0、版が変わらない 1、見送り 0、失敗 0\n版が変わらない\n- review（t1）: 起こし直したが、新しくならなかった。"))
-        #expect(out.contains("この場所で見つかる claude は 2.1.10（\(rig.shellClaude)）。動いているのは 2.1.9（/bin/bash）"))
+        #expect(out.contains("この場所で見つかる claude は 2.1.10（\(rig.shellClaude)）。動いているのは 2.1.9（/bin/zsh）"))
     }
 
     @Test func aNamedAgentIsRestartedOnTheSameVersion() throws {
@@ -305,7 +309,7 @@ private final class Rig {
         defer { rig.close() }
         try rig.directoryHas(version: "2.1.9")
         try rig.comesBack(version: "2.1.9")
-        #expect(try rig.run("t1").contains("起こし直した 1、版が変わらない 0、見送り 0、失敗 0\n起こし直した\n- review（t1）: 2.1.9 のまま（/bin/bash → /bin/bash）"))
+        #expect(try rig.run("t1").contains("起こし直した 1、版が変わらない 0、見送り 0、失敗 0\n起こし直した\n- review（t1）: 2.1.9 のまま（/bin/bash → /bin/zsh）"))
     }
 
     @Test(arguments: [("2.1.9", []), ("2.1.8", []), ("2.1.8", ["t1"])])
@@ -318,6 +322,15 @@ private final class Rig {
         #expect(out.contains("- review（t1）: 止めていない。この場所で見つかる claude は \(there)（\(rig.shellClaude)）。動いているのは 2.1.9（/bin/bash）"))
         #expect(rig.isRunning)
         #expect(try !rig.calls.contains { $0.hasPrefix("keep") })
+    }
+
+    @Test func aCurrentAgentWhoseDirectoryIsGoneIsNotReported() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        try rig.state(version: "2.1.10", workingIn: "/nowhere")
+        #expect(try rig.list().contains("新しい版で動いている"))
+        try rig.state(workingIn: "/nowhere")
+        #expect(try rig.list().contains("見送り（作業ディレクトリが無い）"))
     }
 
     @Test func aDirectoryAheadOfTheHomeCounts() throws {
@@ -340,8 +353,10 @@ private final class Rig {
     @Test func aDirectoryWhoseShellHasNoClaudeIsLeftAlone() throws {
         let rig = try Rig()
         defer { rig.close() }
-        try rig.directoryHas(version: "broken")
-        #expect(try rig.list().contains("見送り（作業ディレクトリのシェルで claude --version が答えない）"))
+        for answer in ["broken", "2.1.11</hc>", "2.1.11 (Claude Code)\n2.1.11"] {
+            try rig.directoryHas(version: answer, exit: answer.contains("\n") ? 1 : 0)
+            #expect(try rig.list().contains("見送り（作業ディレクトリのシェルで claude --version が答えない）"))
+        }
     }
 
     @Test(arguments: [
