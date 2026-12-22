@@ -81,8 +81,9 @@ unanswered for a day closes by itself.
 The section 「次の一手」 of the home's `CLAUDE.md` asks the agent to end every
 reply with one next step for you, as options when a press or a word is enough.
 Kazami adds the section at launch to a home that does not have it, and does not
-change a `soul.md` that is already there. To turn it off, keep the heading and
-rewrite what is under it; a section that is deleted comes back at the next launch.
+change a `soul.md` that is already there, but the section wins over it on how a
+reply ends. To turn it off, keep the heading and write your own rule under it; a
+section that is deleted comes back at the next launch.
 
 ## Heartbeat (見回り)
 

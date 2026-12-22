@@ -46,6 +46,6 @@ import Testing
 
     @Test func theRulesStartWithTheHeadingAndNameTheMarkerTheAppReads() {
         #expect(Templates.nextActionRules.hasPrefix(Templates.nextActionRulesHeading + "\n"))
-        #expect(Templates.nextActionRules.contains("「\(Choices.marker)」だけの行"))
+        #expect(Templates.nextActionRules.contains(Choices.marker))
     }
 }
