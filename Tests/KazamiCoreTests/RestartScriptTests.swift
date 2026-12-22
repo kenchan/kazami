@@ -18,7 +18,8 @@ private final class Rig {
         }
         // The one on the script's own PATH is not the one the user's shell starts.
         try script("claude", "echo '2.1.9 (Claude Code)'")
-        try script("../shellbin/claude", "echo '2.1.10 (Claude Code)'")
+        // A directory can have its own, as with a version manager.
+        try script("../shellbin/claude", "echo \"$PWD\" >> '\(root.path)/bin/asked'; echo \"$(cat .claude-version 2>/dev/null || echo 2.1.10) (Claude Code)\"")
         try script("shell", "echo 'Welcome 1.2.3'\nwhile [ \"$1\" != -c ]; do shift; done\nPATH=\(root.appendingPathComponent("shellbin").path):$PATH exec /bin/sh -c \"$2\"")
         try script("hc", "d=$(dirname \"$0\")\necho \"$*\" >> $d/calls\ncase $1 in ls) cat $d/ls;; get) cat $d/get-$3 2>/dev/null || cat $d/get;; attach) cat $d/screen;; send) if [ \"$3\" = t1 ]; then . $d/on-send; fi;; esac")
         try script("on-send", "")
@@ -62,6 +63,13 @@ private final class Rig {
     func screen(_ input: String, mode: String = "⏵⏵ auto mode on (shift+tab to cycle)") throws {
         try "────\r\n\(input)\r\n────\r\n  12:00 | Opus\r\n  \u{1b}[33m\(mode)\u{1b}[0m\r\n".write(to: root.appendingPathComponent("bin/screen"), atomically: true, encoding: .utf8)
     }
+
+    func directoryHas(version: String) throws {
+        try version.write(to: root.appendingPathComponent(".claude-version"), atomically: true, encoding: .utf8)
+    }
+
+    var askedDirectories: [String] { get throws { try String(contentsOf: root.appendingPathComponent("bin/asked"), encoding: .utf8).split(separator: "\n").map(String.init) } }
+    var shellClaude: String { root.appendingPathComponent("shellbin/claude").path }
 
     func settings(model: String) throws { try write(["model": model], "claude/settings.json") }
 
@@ -175,7 +183,7 @@ private final class Rig {
         #expect(!out.contains("box/t2"))
         try rig.state(version: "2.1.10")
         #expect(try rig.list().contains("新しい版で動いている"))
-        #expect(try rig.list("review").contains("起こし直す\n"))
+        #expect(try rig.list("review").contains("版が変わらない（止めていない。"))
     }
 
     @Test func theModelStaysOfTheSameKind() throws {
@@ -252,7 +260,7 @@ private final class Rig {
         try rig.listed([["address": "w1", "name": "kazami-agent", "cwd": rig.home.url.path], ["address": "t1", "name": "review"]])
         let out = try rig.run("t1")
         #expect(!rig.isRunning)
-        #expect(out.contains("起こし直した 1、見送り 0、失敗 0\n起こし直した\n- review（t1）: 2.1.9 → 2.1.10\n"))
+        #expect(out.contains("起こし直した 1、版が変わらない 0、見送り 0、失敗 0\n起こし直した\n- review（t1）: 2.1.9 → 2.1.10\n"))
         let calls = try rig.calls
         let order = ["keep --json t1", "send --json t1 cd ", "keep --json t1 --off", "send --json w1 <hc from=\"kazami-restart-agents\">[kazami 起こし直し]"]
             .map { start in calls.firstIndex { $0.hasPrefix(start) } }
@@ -283,11 +291,50 @@ private final class Rig {
         #expect(try rig.calls.contains("keep --json t1 --off"))
     }
 
-    @Test func aVersionOtherThanTheInstalledOneIsPointedOut() throws {
+    @Test func aRestartThatEndsOnTheSameVersionIsToldApart() throws {
         let rig = try Rig()
         defer { rig.close() }
         try rig.comesBack(version: "2.1.9")
-        #expect(try rig.run("t1").contains("2.1.9 → 2.1.9（入っている版 2.1.10 と違う）"))
+        let out = try rig.run("t1")
+        #expect(out.contains("起こし直した 0、版が変わらない 1、見送り 0、失敗 0\n版が変わらない\n- review（t1）: 起こし直したが、新しくならなかった。"))
+        #expect(out.contains("この場所で見つかる claude は 2.1.10（\(rig.shellClaude)）。動いているのは 2.1.9（/bin/bash）"))
+    }
+
+    @Test(arguments: ["2.1.9", "2.1.8"])
+    func anAgentWhoseDirectoryHasNothingNewerIsNotStopped(there: String) throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        try rig.directoryHas(version: there)
+        for out in [try rig.run(), try rig.run("t1")] {
+            #expect(out.contains("起こし直した 0、版が変わらない 1、見送り 0、失敗 0"))
+            #expect(out.contains("- review（t1）: 止めていない。この場所で見つかる claude は \(there)（\(rig.shellClaude)）。動いているのは 2.1.9（/bin/bash）"))
+        }
+        #expect(rig.isRunning)
+        #expect(try !rig.calls.contains { $0.hasPrefix("keep") })
+    }
+
+    @Test func aDirectoryAheadOfTheHomeCounts() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        try rig.directoryHas(version: "2.1.11")
+        try rig.state(version: "2.1.10")
+        #expect(try rig.list().contains("review（t1） 2.1.10: 起こし直す\n"))
+    }
+
+    @Test func eachDirectoryIsAskedOnce() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        try rig.listed([["address": "t1", "name": "review"], ["address": "t2", "name": "other"]])
+        _ = try rig.list()
+        #expect(try rig.askedDirectories.count == 2)  // the home and the one both work in
+        #expect(try Set(rig.askedDirectories).count == 2)
+    }
+
+    @Test func aDirectoryWhoseShellHasNoClaudeIsLeftAlone() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        try rig.directoryHas(version: "broken")
+        #expect(try rig.list().contains("見送り（作業ディレクトリのシェルで claude --version が答えない）"))
     }
 
     @Test(arguments: [
@@ -302,7 +349,7 @@ private final class Rig {
         try rig.afterTheLook(change)
         let out = try rig.run()
         #expect(rig.isRunning)
-        #expect(out.contains("起こし直した 0、\(result)"))
+        #expect(out.contains("起こし直した 0、版が変わらない 0、\(result)"))
         #expect(try rig.calls.contains("keep --json t1 --off"))
     }
 

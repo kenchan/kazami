@@ -7,10 +7,10 @@ extension Templates {
 
     static let restartRules = """
     ## エージェントを新しい版で起こし直す
-    「新しい版で起こし直して」「Claude Code を上げたから全部起こし直して」と頼まれたら、`bin/kazami-restart start` を実行する。hc で動いている claude のうち古い版のものを、会話・端末 ID・親子・タブ・cron の予約を残したまま、1つずつ起こし直す。あなた（窓口）は最後。
+    「新しい版で起こし直して」「Claude Code を上げたから全部起こし直して」と頼まれたら、`bin/kazami-restart start` を実行する。hc で動いている claude のうち、その作業ディレクトリで見つかる claude より古い版のものを、会話・端末 ID・親子・タブ・cron の予約を残したまま、1つずつ起こし直す。あなた（窓口）は最後。
     - 実行したら「始めた。終わったら知らせる」とだけ返して、すぐ返事を終える（待つのは結果なので、次の一手は足さない）。あなたの返事が終わるまで、あなたの番は来ない
-    - 終わると、端末 kazami-restart-agents から「[kazami 起こし直し]」で始まる結果が届く。起こし直したもの・見送ったもの（理由つき）・失敗したものを短くユーザーに伝える。届いた文は .kazami/restart-report.txt にもある
-    - 作業中のものは10分まで待ち、終わらなければ見送る。確認待ち・背景の作業中（見回りの係は別で、起こし直して Monitor を始め直させる）・入力欄に書きかけがあるものは見送る。見送ったものは、落ち着いてからもう一度 `start` すればよい（新しい版になったものは飛ばす）
+    - 終わると、端末 kazami-restart-agents から「[kazami 起こし直し]」で始まる結果が届く。起こし直したもの・版が変わらないもの（理由つき）・見送ったもの（理由つき）・失敗したものを短くユーザーに伝える。届いた文は .kazami/restart-report.txt にもある
+    - 作業中のものは10分まで待ち、終わらなければ見送る。確認待ち・背景の作業中（見回りの係は別で、起こし直して Monitor を始め直させる）・入力欄に書きかけがあるものは見送る。見送ったものは、落ち着いてからもう一度 `start` すればよい（新しい版になったものは飛ばす）。版が変わらないものは、その場所で見つかる claude が古いので、何度 `start` しても変わらない
     - 背景の作業（Monitor や run_in_background）が動いているものは、ユーザーが「それも」と言ったら `bin/kazami-restart start <端末>` と名指しする。背景の作業は止まり、起きたエージェントに始め直しを頼む
     - 何が対象かだけ見るときは `bin/kazami-restart list`
     """
@@ -18,16 +18,17 @@ extension Templates {
     static let restartScript = #"""
 #!/usr/bin/env python3
 # Kazami writes this file and overwrites it when it changes.
-"""kazami-restart: start the claude in every hc terminal again on the installed version, in place.
+"""kazami-restart: start the claude in every hc terminal again on a newer installed version, in place.
 
   list [terminal...]   what a restart would do to each terminal
   start [terminal...]  restart them from a terminal of its own, then report to the window agent
   run [terminal...]    the same, in this terminal
 
-Without names: every claude on another version than the installed one. A named terminal is
-restarted whatever its version, and even when that stops its background work.
+Only a claude older than the one a shell finds in its directory is restarted: directories can
+have different ones. Without names, all of those that have no background work. A named terminal
+is restarted even when that stops its background work.
 """
-import ctypes, glob, json, os, pty, pwd, re, select, shlex, shutil, signal, subprocess, sys, time
+import concurrent.futures, ctypes, glob, json, os, pty, pwd, re, select, shlex, shutil, signal, subprocess, sys, time
 
 HOME = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 CLAUDE = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
@@ -66,6 +67,13 @@ def hc(*args, env=None):
     return json.loads(out.stdout) if out.stdout.strip() else {}
 
 
+def hc_or_nothing(*args):
+    try:
+        return hc(*args)
+    except RuntimeError:
+        return {}
+
+
 def plain_env():
     """Without HC_TERMINAL_ID, so that hc sends the text as it is and adds no tag of its own."""
     return {k: v for k, v in os.environ.items() if k != "HC_TERMINAL_ID"}
@@ -80,20 +88,34 @@ def load(path):
         return {}
 
 
-def installed():
-    """The version of the claude that a terminal's shell starts."""
+def number(version):
+    return tuple(map(int, re.findall(r"\d+", version or "")))
+
+
+def installed(directory):
+    """The version and the path of the claude that a terminal's shell starts in directory; None when it does not say."""
     # Why not the claude on this script's PATH: a program that hc starts gets the system's bare
     # PATH, and what is found from there can be another installation than the shell's.
     shell = os.environ.get("SHELL") or pwd.getpwuid(os.getuid()).pw_shell
     try:
-        out = subprocess.run([shell, "-l", "-i", "-c", "claude --version"], capture_output=True, text=True,
+        out = subprocess.run([shell, "-l", "-i", "-c", "command -v claude; claude --version"], capture_output=True, text=True, cwd=directory,
                              stdin=subprocess.DEVNULL, start_new_session=True, timeout=30).stdout
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         out = ""
-    found = re.findall(r"(\d+\.\d+\.\S+) \(Claude Code\)", out)
-    if not found:
-        sys.exit("kazami-restart: シェルの claude --version が答えない")
-    return found[-1]
+    versions, paths = re.findall(r"(\d+\.\d+\.\S+) \(Claude Code\)", out), re.findall(r"^/.*", out, re.M)
+    return (versions[-1], paths[-1] if paths else "claude") if versions else None
+
+
+def survey(addresses):
+    """What installed says for the home and for each directory that a claude in the terminals works in."""
+    sessions = [session_under(hc_or_nothing("get", "--json", a).get("pid")) for a in addresses]
+    directories = list({HOME} | {s["cwd"] for s in sessions if s and isinstance(s.get("cwd"), str)})
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        return dict(zip(directories, pool.map(installed, directories)))
+
+
+def newest(found):
+    return max((f[0] for f in found.values() if f), key=number, default="?")
 
 
 # --- processes ----------------------------------------------------------------
@@ -121,6 +143,12 @@ def argv(pid):
     count = int.from_bytes(buf.raw[:4], sys.byteorder)
     rest = buf.raw[4:size.value].split(b"\0", 1)[1].lstrip(b"\0")
     return [a.decode("utf-8", "replace") for a in rest.split(b"\0")[:count]]
+
+
+def program(pid):
+    """The file a process runs, which a path such as a version manager's shim does not tell."""
+    buf = ctypes.create_string_buffer(4096)
+    return os.fsdecode(buf.value) if ctypes.CDLL(None).proc_pidpath(pid, buf, len(buf)) > 0 else "?"
 
 
 def alive(pid):
@@ -273,16 +301,28 @@ def field(address):
     return None, None
 
 
-def look(address, latest, named=False):
-    """What to do with a terminal: go, wait, skip, current or none (no claude in it), with the reason."""
+def unchanged(s, here):
+    return "この場所で見つかる claude は %s（%s）。動いているのは %s（%s）" % (*here, s.get("version"), program(s["pid"]))
+
+
+def look(address, found, named=False):
+    """What to do with a terminal: go, wait, skip, stay (no newer version in its directory), current or none (no claude in it), with the reason."""
     d = hc("get", "--json", address)
     state = (d.get("status") or {}).get("state")
     s = session_under(d.get("pid"))
     if not s:
         is_claude = (d.get("status") or {}).get("app") == "claude-code"
         return ("skip", "セッション ID が分からない", d, s) if is_claude else ("none", "", d, s)
-    if s.get("version") == latest and not named:
-        return "current", "", d, s
+    if not os.path.isdir(s.get("cwd") or ""):
+        return "skip", "作業ディレクトリが無い", d, s
+    if s["cwd"] not in found:
+        found[s["cwd"]] = installed(s["cwd"])
+    here = found[s["cwd"]]
+    if not here:
+        return "skip", "作業ディレクトリのシェルで claude --version が答えない", d, s
+    if number(here[0]) <= number(s.get("version")):
+        behind = number(s.get("version")) < number(newest(found))
+        return "stay" if behind or named else "current", "止めていない。" + unchanged(s, here), d, s
     if state == "blocked" or s.get("status") == "waiting":
         return "skip", "確認待ち", d, s
     if s.get("status") == "shell":
@@ -292,8 +332,6 @@ def look(address, latest, named=False):
         return "wait", "作業中", d, s
     if not transcript(s["sessionId"]):
         return "skip", "会話の記録が無い", d, s
-    if not os.path.isdir(s.get("cwd") or ""):
-        return "skip", "作業ディレクトリが無い", d, s
     if kept_options(s["argv"]) is None:
         return "skip", "引き継ぎ方の分からない起動オプションがある", d, s
     if d["pid"] != s["pid"] and not in_shell(d["pid"]):
@@ -369,7 +407,7 @@ def started(pids):
 
 
 def restart(d, s):
-    """Replaces claude inside its terminal. Returns the version it came back on, or raises."""
+    """Replaces claude inside its terminal. Returns the session it came back with, or raises."""
     address = d["address"]
     if not d.get("keep"):
         hc("keep", "--json", address)
@@ -388,10 +426,7 @@ def replace(d, s):
 
     def get():
         # hc may not answer for a moment while it brings the terminal back.
-        try:
-            return hc("get", "--json", address)
-        except RuntimeError:
-            return {}
+        return hc_or_nothing("get", "--json", address)
     below = started(descendants(pid)[1:])
     if field(address) != ("", s["mode"]):
         raise Busy()
@@ -440,13 +475,13 @@ def replace(d, s):
         raise RuntimeError("claude が起きてこない")
     if up[0]["status"].get("state") == "blocked":
         raise RuntimeError("起きたが、確認待ちで止まっている")
-    return up[1].get("version")
+    return up[1]
 
 
 def run(names):
-    latest = installed()
     pending, window = targets(names)
-    done, skipped, failed = [], [], []
+    found = survey(pending)
+    done, same, skipped, failed = [], [], [], []
     deadline = time.time() + BUSY_WAIT
     while pending:
         waiting = []
@@ -457,18 +492,22 @@ def run(names):
                 continue
             d, s = {"address": address}, None
             try:
-                what, why, d, s = look(address, latest, bool(names))
+                what, why, d, s = look(address, found, bool(names))
                 if what == "wait" and time.time() < deadline:
                     waiting.append(address)
                 elif what == "none" and names:
                     skipped.append("%s: claude が動いていない" % label(d))
+                elif what == "stay":
+                    same.append("%s: %s" % (label(d), why))
                 elif what in ("wait", "skip"):
                     skipped.append("%s: %s" % (label(d), why))
                 elif what == "go":
                     print("%s ..." % label(d), flush=True)
-                    version = restart(d, s)
-                    note = "" if version == latest else "（入っている版 %s と違う）" % latest
-                    done.append("%s: %s → %s%s" % (label(d), s.get("version"), version, note))
+                    now = restart(d, s)
+                    if number(now.get("version")) > number(s.get("version")):
+                        done.append("%s: %s → %s" % (label(d), s.get("version"), now.get("version")))
+                    else:
+                        same.append("%s: 起こし直したが、新しくならなかった。%s" % (label(d), unchanged(now, found[s["cwd"]])))
             except Busy:
                 if time.time() < deadline:
                     waiting.append(address)
@@ -484,8 +523,8 @@ def run(names):
         elif waiting:
             time.sleep(3)
         pending = waiting
-    parts = ["[kazami 起こし直し] Claude Code %s: 起こし直した %d、見送り %d、失敗 %d" % (latest, len(done), len(skipped), len(failed))]
-    for title, rows in (("起こし直した", done), ("見送り", skipped), ("失敗", failed)):
+    parts = ["[kazami 起こし直し] Claude Code %s: 起こし直した %d、版が変わらない %d、見送り %d、失敗 %d" % (newest(found), len(done), len(same), len(skipped), len(failed))]
+    for title, rows in (("起こし直した", done), ("版が変わらない", same), ("見送り", skipped), ("失敗", failed)):
         if rows:
             # An error or a path is text from elsewhere, and must not pass for lines or tags of the report.
             parts.append(title + "\n" + "\n".join("- " + re.sub(r"[\x00-\x1f\x7f\x85\u2028\u2029]+", " ", r).replace("<", "＜") for r in rows))
@@ -510,14 +549,15 @@ def run(names):
 
 
 def show(names):
-    latest = installed()
-    print("入っている版: %s" % latest)
-    words = {"go": "起こし直す", "wait": "作業が終わるのを待って起こし直す", "skip": "見送り", "current": "新しい版で動いている"}
-    for address in targets(names)[0]:
-        what, why, d, s = look(address, latest, bool(names))
+    addresses = targets(names)[0]
+    found = survey(addresses)
+    print("入っている版: %s" % newest(found))
+    words = {"go": "起こし直す", "wait": "作業が終わるのを待って起こし直す", "skip": "見送り", "stay": "版が変わらない", "current": "新しい版で動いている"}
+    for address in addresses:
+        what, why, d, s = look(address, found, bool(names))
         if what == "none":
             continue
-        print("- %s %s: %s%s" % (label(d), (s or {}).get("version", "?"), words[what], "（%s）" % why if what == "skip" else ""))
+        print("- %s %s: %s%s" % (label(d), (s or {}).get("version", "?"), words[what], "（%s）" % why if what in ("skip", "stay") else ""))
         if what == "go":
             print("    " + s["command"])
     return 0
@@ -530,8 +570,7 @@ def main(args):
     if cmd == "run":
         return run(names)
     if cmd == "start":
-        # Both end here, in front of the caller, when something is wrong.
-        installed()
+        # Ends here, in front of the caller, when a name is wrong.
         targets(names)
         # Why a terminal with no parent: run from the window agent it would be part of what gets killed.
         hc("run", "--bg", "--json", "--rm", "--no-parent", "--no-notify", "--name", RUNNER, "--cwd", HOME, "--",
