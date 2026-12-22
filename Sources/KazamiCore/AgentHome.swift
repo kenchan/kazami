@@ -149,7 +149,8 @@ public struct AgentHome: Sendable {
             changed = true
         }
         let missing = [(Templates.skillRulesHeading, Templates.skillRules), (Templates.heartbeatRulesHeading, Templates.heartbeatRules),
-                       (Templates.replyTargetRulesHeading, Templates.replyTargetRules)]
+                       (Templates.replyTargetRulesHeading, Templates.replyTargetRules),
+                       (Templates.restartRulesHeading, Templates.restartRules)]
             .filter { !current.contains($0.0) }
         for (_, section) in missing {
             current += (current.hasSuffix("\n") ? "\n" : "\n\n") + section + "\n"
@@ -210,14 +211,15 @@ public struct AgentHome: Sendable {
         return files.compactMap { (try? Data(contentsOf: $0)).flatMap { try? JSONDecoder().decode(HookSession.self, from: $0) } }
     }
 
-    /// Keeps the patrol children's script and procedure as this version of Kazami wrote them.
-    // Why overwrite them while PATROL-ACTIONS.md is written only once: these two are how
+    /// Keeps the patrol children's script and procedure, and the restart script, as this version of Kazami wrote them.
+    // Why overwrite them while PATROL-ACTIONS.md is written only once: the first two are how
     // the children talk to Kazami (file names, the finding format), which changes with the
     // app; what a patrol looks for stays the user's to edit.
     func installPatrolFiles() throws {
         let fm = FileManager.default
         for (path, content, executable) in [(Templates.patrolRunPath, Templates.patrolRun, false),
-                                            (Templates.patrolScriptPath, Templates.patrolScript(), true)] {
+                                            (Templates.patrolScriptPath, Templates.patrolScript(), true),
+                                            (Templates.restartScriptPath, Templates.restartScript, true)] {
             let file = url.appendingPathComponent(path)
             if (try? String(contentsOf: file, encoding: .utf8)) != content {
                 try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

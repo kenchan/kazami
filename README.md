@@ -111,6 +111,22 @@ sends the suggestion to kazami-agent; 「今はいい」 is only logged, so that
 not suggest it again. 「今すぐ」 in Settings asks the child to run once. If a child
 has not run for a while outside the quiet hours, Kazami says so in the chat.
 
+## Restarting the agents on a new Claude Code
+
+A running `claude` stays on the version it was started with. After an update, ask
+kazami-agent 「エージェントを新しい版で起こし直して」. It runs `~/kazami/bin/kazami-restart start`,
+which goes through every `claude` in hc on this Mac, Kazami's or not, and replaces each one that
+is on another version with `claude --resume` inside the same terminal, kazami-agent
+last. The terminal keeps its address, so names, labels, Herdr tabs, and parents and
+children stay as they were, and the session keeps its scheduled tasks. The model stays
+of the same kind (an Opus conversation gets the current Opus).
+
+A working agent is given ten minutes to finish. One that waits for an answer, has
+background work or has an unsent draft is left alone and listed in the report that
+kazami-agent gets at the end (also in `~/kazami/.kazami/restart-report.txt`). Name a terminal
+(`kazami-restart start t12`) to restart it in spite of its background work;
+`kazami-restart list` shows what would happen without touching anything.
+
 ## Routines and the first briefing
 
 While a home has no `briefedAt` in `kazami.json`, `kazami-patrol-routines` runs the
