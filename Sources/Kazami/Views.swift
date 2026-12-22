@@ -197,6 +197,8 @@ struct Bubble: View {
         }
     }
 
+    private var textColor: NSColor { message.speaker == .user ? .white : .labelColor }
+
     private var folds: Bool {
         switch message.speaker {
         case .peer, .app: true
@@ -228,16 +230,15 @@ struct Bubble: View {
                 .help("押すと全文を開きます")
             } else if message.speaker == .agent, let onChoose, let question, let choices = Choices.parse(message.text) {
                 if !choices.body.isEmpty {
-                    MessageText(text: choices.body).foregroundStyle(foreground)
+                    MessageText(text: choices.body, color: textColor)
                 }
                 ChoiceButtons(options: choices.options, state: question, onChoose: onChoose, onClose: onClose)
             } else if message.speaker == .user, let target = ReplyTarget.parse(message.text) {
                 Text("\(Image(systemName: "arrowshape.turn.up.left")) \(target.label)")
                     .font(.caption2).foregroundStyle(foreground.opacity(0.8))
-                MessageText(text: target.body).foregroundStyle(foreground)
+                MessageText(text: target.body, color: textColor)
             } else {
-                MessageText(text: message.text)
-                    .foregroundStyle(foreground)
+                MessageText(text: message.text, color: textColor)
                 if folds, message.foldedPreview() != nil {
                     Button { expanded = false } label: {
                         Text("畳む \(Image(systemName: "chevron.up"))").font(.caption2).foregroundStyle(.secondary)
@@ -271,46 +272,44 @@ extension EnvironmentValues {
     }
 }
 
-/// A message body. Text with links is not made selectable.
+/// A message body, selectable across its paragraphs, with links that open on a click.
 struct MessageText: View {
     let text: String
+    var color: NSColor = .labelColor
     @Environment(\.terminalWords) private var terminals
 
     var body: some View {
-        let rendered = Bubble.render(text, terminals: terminals)
-        // Why not .textSelection(.enabled) on linked text: clicking a link in a selectable
-        // SwiftUI Text spins forever inside NSTextView's link tracking (TextKit 2,
-        // textSelectionsInteractingAtPoint). Such text stays a plain Text, whose links open
-        // without NSTextView, and the context menu copies it instead.
-        if rendered.runs.contains(where: { $0.link != nil }) {
-            Self.marked(rendered)
-                .contextMenu {
-                    Button("テキストをコピー") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(text, forType: .string)
-                    }
-                }
-        } else {
-            Text(rendered).textSelection(.enabled)
-        }
+        SelectableText(source: text, rendered: Bubble.render(text, terminals: terminals), color: color)
+    }
+}
+
+private struct SelectableText: NSViewRepresentable {
+    let source: String
+    let rendered: AttributedString
+    let color: NSColor
+
+    final class Coordinator {
+        var shown: (AttributedString, NSColor)?
     }
 
-    /// The text with an icon before each link that says where it leads.
-    static func marked(_ attributed: AttributedString) -> Text {
-        var result = Text("")
-        var previous: URL?
-        for run in attributed.runs {
-            var piece = AttributedString(attributed[run.range])
-            if let link = run.link, let kind = LinkKind.of(link) {
-                if link != previous {
-                    result = result + LinkIcons.text(for: kind)
-                }
-                if kind == .terminal { piece.font = .system(.body, design: .monospaced) }
-            }
-            previous = run.link
-            result = result + Text(piece)
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> MessageTextView { .make() }
+
+    func updateNSView(_ view: MessageTextView, context: Context) {
+        let openURL = context.environment.openURL
+        view.onOpen = { openURL($0) }
+        view.source = source
+        if let shown = context.coordinator.shown, shown == (rendered, color) { return }
+        context.coordinator.shown = (rendered, color)
+        if color == .white {
+            view.selectedTextAttributes = [.backgroundColor: NSColor.white.withAlphaComponent(0.35)]
         }
-        return result
+        view.show(MessageBody.attributed(rendered, color: color) { LinkIcons.attachment(for: $0, color: color) })
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: MessageTextView, context: Context) -> CGSize? {
+        nsView.size(fitting: proposal.width ?? .infinity)
     }
 }
 
@@ -336,25 +335,55 @@ extension LinkKind {
 /// Icons drawn before links, looked up once per kind.
 @MainActor
 enum LinkIcons {
-    private static var cache: [LinkKind: Image] = [:]
+    private static var cache: [LinkKind: NSImage] = [:]
+
+    static func attachment(for kind: LinkKind, color: NSColor) -> NSTextAttachment {
+        let attachment = NSTextAttachment()
+        if let image = image(for: kind) {
+            // The room above keeps lines with an icon as tall as SwiftUI's Text makes them.
+            let size = CGSize(width: image.size.width, height: image.size.height + (image.isTemplate ? 2 : 2.5))
+            attachment.image = drawn(image, in: size, tint: image.isTemplate ? color : nil)
+            attachment.bounds = CGRect(origin: CGPoint(x: 0, y: -2), size: size)
+        } else if let symbol = NSImage(systemSymbolName: kind.symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(textStyle: .body)) {
+            let size = CGSize(width: symbol.size.width + 0.5, height: symbol.size.height)
+            attachment.image = drawn(symbol, in: size, tint: NSColor(kind.color))
+            attachment.bounds = CGRect(origin: CGPoint(x: 0, y: -2.5), size: size)
+        }
+        return attachment
+    }
+
+    /// Drawn anew each time, so the tint follows light and dark mode.
+    private static func drawn(_ image: NSImage, in size: CGSize, tint: NSColor?) -> NSImage {
+        let result = NSImage(size: size, flipped: false) { rect in
+            image.draw(in: CGRect(origin: .zero, size: image.size))
+            if let tint {
+                tint.set()
+                rect.fill(using: .sourceAtop)
+            }
+            return true
+        }
+        result.cacheMode = .never
+        return result
+    }
 
     static func text(for kind: LinkKind) -> Text {
-        if let image = image(for: kind) { return Text(image).baselineOffset(-2) }
+        if let image = image(for: kind) { return Text(Image(nsImage: image)).baselineOffset(-2) }
         return Text(Image(systemName: kind.symbol)).foregroundColor(kind.color)
     }
 
-    private static func image(for kind: LinkKind) -> Image? {
+    private static func image(for kind: LinkKind) -> NSImage? {
         if let cached = cache[kind] { return cached }
-        let found: Image?
+        let found: NSImage?
         switch kind.iconSource(appInstalled: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }) {
         case .app(let id):
             found = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map {
-                Image(nsImage: sized(NSWorkspace.shared.icon(forFile: $0.path)))
+                sized(NSWorkspace.shared.icon(forFile: $0.path))
             }
         case .githubMark:
             found = NSImage(data: Data(GitHubMark.svg.utf8)).map {
                 $0.isTemplate = true
-                return Image(nsImage: sized($0)).renderingMode(.template)
+                return sized($0)
             }
         case .symbol:
             found = nil
@@ -378,6 +407,7 @@ struct PendingBubble: View {
             Spacer(minLength: 40)
             VStack(alignment: .trailing, spacing: 2) {
                 Text(item.text)
+                    .textSelection(.enabled)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .foregroundStyle(.white)
