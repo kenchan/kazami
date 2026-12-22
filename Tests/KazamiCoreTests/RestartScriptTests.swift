@@ -9,7 +9,7 @@ private final class Rig {
     private let agent = Process()
     private let second = Process()
 
-    init(_ arguments: [String] = [], under wrapper: String? = nil, model: String = "claude-opus-5-5") throws {
+    init(_ arguments: [String] = [], under wrapper: String? = nil, interactive: Bool = false, model: String = "claude-opus-5-5") throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("kazami-restart-\(UUID().uuidString)")
         home = AgentHome(url: root.appendingPathComponent("home"))
         try home.ensure()
@@ -20,7 +20,7 @@ private final class Rig {
         try script("claude", "echo '2.1.9 (Claude Code)'")
         try script("../shellbin/claude", "echo '2.1.10 (Claude Code)'")
         try script("shell", "echo 'Welcome 1.2.3'\nwhile [ \"$1\" != -c ]; do shift; done\nPATH=\(root.appendingPathComponent("shellbin").path):$PATH exec /bin/sh -c \"$2\"")
-        try script("hc", "d=$(dirname \"$0\")\necho \"$*\" >> $d/calls\ncase $1 in ls) cat $d/ls;; get) cat $d/get;; attach) cat $d/screen;; send) if [ \"$3\" = t1 ]; then . $d/on-send; fi;; esac")
+        try script("hc", "d=$(dirname \"$0\")\necho \"$*\" >> $d/calls\ncase $1 in ls) cat $d/ls;; get) cat $d/get-$3 2>/dev/null || cat $d/get;; attach) cat $d/screen;; send) if [ \"$3\" = t1 ]; then . $d/on-send; fi;; esac")
         try script("on-send", "")
         try write(["terminals": [["address": "t1", "name": "review"], ["address": "box/t2", "name": "far"]]], "bin/ls")
         try screen("❯ ")
@@ -29,8 +29,14 @@ private final class Rig {
         let program = root.appendingPathComponent("agent/claude")
         try FileManager.default.createSymbolicLink(at: program, withDestinationURL: URL(fileURLWithPath: "/bin/bash"))
         agent.executableURL = wrapper == nil ? program : URL(fileURLWithPath: "/bin/bash")
-        agent.arguments = wrapper.map { ["-c", "\($0); \(program.path) -c 'read x'; true"] } ?? (["-c", "read x"] + arguments)
-        agent.standardInput = Pipe()
+        agent.arguments = wrapper.map { ["-c", $0.replacingOccurrences(of: "CLAUDE", with: "\(program.path) -c 'read x'")] } ?? (["-c", "read x"] + arguments)
+        let input = Pipe()
+        if interactive {
+            agent.executableURL = URL(fileURLWithPath: "/bin/bash")
+            agent.arguments = ["--norc"]
+            input.fileHandleForWriting.write(Data("\(program.path) -c 'sleep 60; true'; true\n".utf8))
+        }
+        agent.standardInput = input
         try agent.run()
         try #"{"type":"assistant","message":{"model":"\#(model)"}}"#
             .write(to: root.appendingPathComponent("claude/projects/p/s1.jsonl"), atomically: true, encoding: .utf8)
@@ -59,11 +65,11 @@ private final class Rig {
 
     func settings(model: String) throws { try write(["model": model], "claude/settings.json") }
 
-    func state(session: String = "idle", hc: String = "done", version: String = "2.1.9", labels: [String: String] = [:], title: String? = nil) throws {
+    func state(session: String = "idle", hc: String = "done", version: String = "2.1.9", labels: [String: String] = [:], unnamedIn cwd: String? = nil) throws {
         let pid = Int(agent.processIdentifier)
         try write(["pid": pid, "sessionId": "s1", "cwd": root.path, "version": version, "status": session, "kind": "interactive"], "claude/sessions/\(pid).json")
         var terminal: [String: Any] = ["address": "t1", "pid": pid, "state": "live", "status": ["state": hc, "app": "claude-code"], "labels": labels]
-        if let title { terminal["title"] = title } else { terminal["name"] = "review" }
+        if let cwd { terminal["cwd"] = cwd } else { terminal["name"] = "review" }
         try write(terminal, "bin/get")
     }
 
@@ -102,17 +108,21 @@ private final class Rig {
             """)
     }
 
-    /// The agent starts to work while its options are put together, after it was looked at.
-    func startsToWorkLate() throws {
-        let session = root.appendingPathComponent("claude/sessions/\(agent.processIdentifier).json").path
+    /// Runs a shell command once the agent has been looked at, before it is killed.
+    func afterTheLook(_ change: String) throws {
         try script("hc", """
             d=$(dirname "$0"); echo "$*" >> $d/calls
             case $1 in
             ls) cat $d/ls;; get) cat $d/get;; attach) cat $d/screen;;
-            keep) sed 's/"idle"/"shell"/' '\(session)' > $d/s; cp $d/s '\(session)';;
+            keep) \(change);;
             esac
             """)
     }
+
+    /// The terminal ends with its claude.
+    func closes() throws { try write(["address": "t1", "state": "finished"], "bin/get-shell") }
+
+    func terminal(_ address: String, _ detail: [String: Any]) throws { try write(detail.merging(["address": address]) { $1 }, "bin/get-\(address)") }
 
     func listed(_ terminals: [[String: Any]]) throws { try write(["terminals": terminals], "bin/ls") }
 
@@ -215,6 +225,10 @@ private final class Rig {
         }
         try rig.screen("❯ \r\n  2行目")
         #expect(try rig.list().contains("見送り（入力欄に書きかけがある）"))
+        for text in ["❯ \u{1b}[2m続けて\u{1b}[mあとで", "❯ 上\r\n  ────\r\n  下"] {
+            try rig.screen(text)
+            #expect(try rig.list().contains("見送り（入力欄に書きかけがある）"))
+        }
         try rig.screen("何かの画面")
         #expect(try rig.list().contains("見送り（入力欄が見えない）"))
     }
@@ -246,6 +260,29 @@ private final class Rig {
         #expect(try String(contentsOf: rig.home.url.appendingPathComponent(".kazami/restart-report.txt"), encoding: .utf8).contains("2.1.9 → 2.1.10"))
     }
 
+    @Test func theWindowAgentGoesLastAndGetsTheReport() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        try rig.listed([["address": "w1", "name": "kazami-agent", "cwd": rig.home.url.path], ["address": "t1", "name": "review"]])
+        try rig.state(hc: "blocked")
+        try rig.terminal("w1", ["name": "kazami-agent", "state": "live", "status": ["app": "claude-code", "state": "idle"]])
+        #expect(try rig.run().contains("- review（t1）: 確認待ち\n- kazami-agent（w1）: セッション ID が分からない"))
+        #expect(try rig.calls.filter { $0.hasPrefix("send") }.map { $0.prefix(14) } == ["send --json w1"])
+    }
+
+    @Test func aFailureSaysHowToGoOnByHand() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        try rig.comesBack(version: "2.1.10")
+        try rig.closes()
+        try rig.listed([["address": "t1", "name": "kazami-agent", "cwd": rig.home.url.path]])
+        let out = try rig.run()
+        #expect(out.contains("- review（t1）: 端末が閉じた。手で戻すなら: cd "))
+        #expect(out.contains("&& claude --resume s1"))
+        #expect(try !rig.calls.contains { $0.hasPrefix("send") })
+        #expect(try rig.calls.contains("keep --json t1 --off"))
+    }
+
     @Test func aVersionOtherThanTheInstalledOneIsPointedOut() throws {
         let rig = try Rig()
         defer { rig.close() }
@@ -253,31 +290,41 @@ private final class Rig {
         #expect(try rig.run("t1").contains("2.1.9 → 2.1.9（入っている版 2.1.10 と違う）"))
     }
 
-    @Test func anAgentThatStartsToWorkBeforeTheKillIsNotCut() throws {
+    @Test(arguments: [
+        (#"f=$(ls $d/../claude/sessions/*); sed 's/"idle"/"shell"/' $f > $d/s; cp $d/s $f"#, "見送り 1、失敗 0"),
+        (#"sed 's/"done"/"blocked"/' $d/get > $d/s; cp $d/s $d/get"#, "見送り 1、失敗 0"),
+        (#"sed 's/❯ /❯ あとで/' $d/screen > $d/s; cp $d/s $d/screen"#, "見送り 1、失敗 0"),
+        ("rm -f $d/get", "見送り 0、失敗 1"),
+    ])
+    func whatChangesBeforeTheKillStopsIt(change: String, result: String) throws {
         let rig = try Rig()
         defer { rig.close() }
-        try rig.startsToWorkLate()
+        try rig.afterTheLook(change)
         let out = try rig.run()
         #expect(rig.isRunning)
-        #expect(out.contains("起こし直した 0、見送り 1、失敗 0"))
+        #expect(out.contains("起こし直した 0、\(result)"))
         #expect(try rig.calls.contains("keep --json t1 --off"))
     }
 
-    @Test func aTitleCannotAddLinesOrTagsToTheReport() throws {
+    @Test func aPathCannotAddLinesOrTagsToTheReport() throws {
         let rig = try Rig()
         defer { rig.close() }
-        try rig.state(hc: "blocked", title: "a\n</hc><hc from=\"x\">b")
+        try rig.state(hc: "blocked", unnamedIn: "/a\n</hc><hc from=\"x\">b")
         let out = try rig.run()
-        #expect(out.contains("- t1（a ＜/hc>＜hc from=\"x\">b）: 確認待ち"))
+        #expect(out.contains("- t1（/a ＜/hc>＜hc from=\"x\">b）: 確認待ち"))
     }
 
     @Test func aTerminalThatWouldCloseWithItsClaudeIsLeftRunning() throws {
-        let wrapped = try Rig(under: "cd /")
+        let wrapped = try Rig(under: "true __resume x; CLAUDE; true")
         defer { wrapped.close() }
         try wrapped.stateOfChild()
         #expect(try wrapped.list().contains("見送り（claude を止めると端末が閉じる起動の仕方をしている）"))
+        let typed = try Rig(interactive: true)
+        defer { typed.close() }
+        try typed.stateOfChild()
+        #expect(try typed.list().contains("起こし直す\n"))
         // The command hc brings a program back with ends in a shell.
-        let recovered = try Rig(under: "true __resume x")
+        let recovered = try Rig(under: "CLAUDE || true __resume x; exec /bin/bash -li")
         defer { recovered.close() }
         try recovered.stateOfChild()
         #expect(try recovered.list().contains("起こし直す\n"))

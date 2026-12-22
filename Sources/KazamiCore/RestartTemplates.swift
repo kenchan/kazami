@@ -51,10 +51,16 @@ def tool(name):
                                        if os.access(p, os.X_OK)), name)
 
 
+class HCError(RuntimeError):
+    def __init__(self, text, code):
+        super().__init__(text)
+        self.code = code
+
+
 def hc(*args, env=None):
     out = subprocess.run([tool("hc"), *args], capture_output=True, text=True, env=env)
     if out.returncode != 0:
-        raise RuntimeError(out.stderr.strip() or "hc %s failed" % args[0])
+        raise HCError(out.stderr.strip() or "hc %s failed" % args[0], out.returncode)
     return json.loads(out.stdout) if out.stdout.strip() else {}
 
 
@@ -127,7 +133,7 @@ def session_under(root):
     """The interactive claude nearest to root, from the file Claude Code keeps per process."""
     for pid in descendants(root) if root else []:
         s = load(os.path.join(CLAUDE, "sessions", "%d.json" % pid))
-        known = re.fullmatch(r"[\w-]+", str(s.get("sessionId") or ""))
+        known = isinstance(s.get("sessionId"), str) and re.fullmatch(r"[\w-]+", s["sessionId"])
         args = argv(pid) if known and s.get("kind", "interactive") == "interactive" else []
         if args and "claude" in os.path.basename(args[0]):
             return dict(s, pid=pid, argv=args)
@@ -145,7 +151,7 @@ def kept_options(args):
         i += 1
         values = []
         if name in KEEP_LIST:
-            while i < len(args) and not args[i].startswith("-"):
+            while "=" not in a and i < len(args) and not args[i].startswith("-"):
                 values.append(args[i])
                 i += 1
         elif "=" not in a and (name in KEEP_VALUE or name in ("--resume", "-r", "--session-id") and not "".join(args[i:i + 1]).startswith("-")):
@@ -241,7 +247,7 @@ def typed(line):
             text += "" if dim or inverse else part
         elif part.endswith("m"):
             # The numbers of a color are no styles of their own.
-            for code in re.sub(r"\b[34]8;(5;\d+|2;\d+;\d+;\d+)", "", part[2:-1]).split(";"):
+            for code in re.sub(r"\b[34]8;(5;\d+|2;\d+;\d+;\d+)", "", part[2:-1] or "0").split(";"):
                 dim = code == "2" or dim and code not in ("0", "22")
                 inverse = code == "7" or inverse and code not in ("0", "27")
     return text.strip()
@@ -250,11 +256,12 @@ def typed(line):
 def draft(address):
     """What a person has typed in the input field and not sent; None when the field is not on the screen."""
     lines = painted(address).split("\n")
-    rules = [i for i, line in enumerate(lines) if "───" in line]
+    bare = [re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\r", "", line) for line in lines]
+    # The lines of a draft are indented; the field's borders are not.
+    rules = [i for i, line in enumerate(bare) if line.startswith("───")]
     for top, bottom in reversed(list(zip(rules, rules[1:]))):
-        field = lines[top + 1:bottom]
-        if field and re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", field[0]).strip()[:1] in ("❯", "!"):
-            return "\n".join(map(typed, field)).strip().lstrip("❯").strip()
+        if bare[top + 1].strip()[:1] in ("❯", "!"):
+            return "\n".join(map(typed, lines[top + 1:bottom])).strip().lstrip("❯").strip()
     return None
 
 
@@ -289,17 +296,21 @@ def look(address, latest, named=False):
     return "go", "", d, s
 
 
+def is_shell(args):
+    return bool(args) and os.path.basename(args[0]).lstrip("-") in SHELLS
+
+
 def in_shell(root):
     """Whether the terminal goes back to a shell when what runs under root is killed."""
     args = argv(root)
-    if not args or os.path.basename(args[0]).lstrip("-") not in SHELLS:
+    if not is_shell(args):
         return False
     # hc's own command for bringing a program back ends in a shell.
-    return any(" __resume " in a for a in args) or all(re.match(r"-[^-c]+$|--(?!command)", a) for a in args[1:])
+    return any(re.search(r" __resume [^;]*; exec [^;]*$", a) for a in args) or all(re.match(r"-[^-c]+$|--(?!command)", a) for a in args[1:])
 
 
 def label(d):
-    return "%s（%s）" % (d["name"], d["address"]) if d.get("name") else "%s（%s）" % (d["address"], d.get("title") or d.get("cwd"))
+    return "%s（%s）" % (d["name"], d["address"]) if d.get("name") else "%s（%s）" % (d["address"], d.get("cwd"))
 
 
 def targets(names):
@@ -333,7 +344,7 @@ def until(seconds, check, every=0.5):
 
 
 class Busy(Exception):
-    """The agent started to work after it was looked at."""
+    """The agent started to work, or a person to type, after it was looked at."""
 
 
 def started(pids):
@@ -368,9 +379,12 @@ def replace(d, s, command):
         except RuntimeError:
             return {}
     below = started(descendants(pid)[1:])
-    state = (get().get("status") or {}).get("state")
+    if draft(address) != "":
+        raise Busy()
+    state = (hc("get", "--json", address).get("status") or {}).get("state")
     now = load(os.path.join(CLAUDE, "sessions", "%d.json" % pid))
-    if (now.get("sessionId"), now.get("status")) != (s["sessionId"], s.get("status")) or state == "blocked" or state == "working" and s.get("status") != "shell":
+    same = (now.get("sessionId"), now.get("status"), argv(pid)) == (s["sessionId"], s.get("status"), s["argv"])
+    if not same or state == "blocked" or state == "working" and s.get("status") != "shell":
         raise Busy()
     # Why SIGKILL and not SIGTERM: claude answers SIGTERM by exiting with a code, which hc
     # takes as a normal end, and the terminal is gone with its address. Killed, a kept
@@ -378,9 +392,17 @@ def replace(d, s, command):
     # parent and Herdr its tab. The claude is idle, and its transcript is on disk.
     os.kill(pid, signal.SIGKILL)
 
+    in_front = {}
+
     def shell_back():
         now = get()
-        ready = now.get("pid") and not alive(pid) and not now.get("status") and (now.get("foreground") or {}).get("pid")
+        front = (now.get("foreground") or {}).get("pid")
+        ready = front and not alive(pid)
+        if ready and now.get("status"):
+            # Why not take a shell in front as ready: it may still be starting, and loses what is sent then.
+            # hc clears the status once it is at its prompt, but not for a shell inside the terminal's own.
+            in_front.setdefault(front, time.time())
+            ready = is_shell(argv(front)) and time.time() - in_front[front] > 5
         return now if now.get("state") == "finished" or ready and now["pid"] != pid else None
     back = until(20, shell_back)
     for p, start in started(list(below)).items():
@@ -424,6 +446,8 @@ def run(names):
                 what, why, d, s = look(address, latest, bool(names))
                 if what == "wait" and time.time() < deadline:
                     waiting.append(address)
+                elif what == "none" and names:
+                    skipped.append("%s: claude が動いていない" % label(d))
                 elif what in ("wait", "skip"):
                     skipped.append("%s: %s" % (label(d), why))
                 elif what == "go":
@@ -437,7 +461,8 @@ def run(names):
                 else:
                     skipped.append("%s: 作業中" % label(d))
             except Exception as e:
-                window = None if address == window else window
+                if address == window and s and not alive(s["pid"]):
+                    window = None
                 hand = "。手で戻すなら: cd %s && claude --resume %s" % (quoted(s["cwd"]), s["sessionId"]) if s else ""
                 failed.append("%s: %s%s" % (label(d), e, hand))
         if waiting == [window] and pending != [window]:
@@ -448,8 +473,8 @@ def run(names):
     parts = ["[kazami 起こし直し] Claude Code %s: 起こし直した %d、見送り %d、失敗 %d" % (latest, len(done), len(skipped), len(failed))]
     for title, rows in (("起こし直した", done), ("見送り", skipped), ("失敗", failed)):
         if rows:
-            # A title or an error is text from elsewhere, and must not pass for lines or tags of the report.
-            parts.append(title + "\n" + "\n".join("- " + re.sub(r"[\x00-\x1f\x7f]+", " ", r).replace("<", "＜") for r in rows))
+            # An error or a path is text from elsewhere, and must not pass for lines or tags of the report.
+            parts.append(title + "\n" + "\n".join("- " + re.sub(r"[\x00-\x1f\x7f\x85\u2028\u2029]+", " ", r).replace("<", "＜") for r in rows))
     text = "\n".join(parts)
     print(text, flush=True)
     os.makedirs(os.path.dirname(REPORT), exist_ok=True)
@@ -460,9 +485,9 @@ def run(names):
         def sent():
             try:
                 return hc("send", "--json", window, '<hc from="%s">%s</hc>' % (RUNNER, text), env=plain_env()) or True
-            except RuntimeError:
-                return None
-        # hc refuses it while the agent waits for an answer.
+            except HCError as e:
+                # 9: the agent waits for an answer. After any other failure the text may have arrived.
+                return None if e.code == 9 else True
         until(BUSY_WAIT, sent, every=5)
     return 1 if failed else 0
 
