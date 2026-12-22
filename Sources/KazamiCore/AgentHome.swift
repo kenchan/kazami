@@ -149,7 +149,8 @@ public struct AgentHome: Sendable {
             changed = true
         }
         let missing = [(Templates.skillRulesHeading, Templates.skillRules), (Templates.heartbeatRulesHeading, Templates.heartbeatRules),
-                       (Templates.replyTargetRulesHeading, Templates.replyTargetRules)]
+                       (Templates.replyTargetRulesHeading, Templates.replyTargetRules),
+                       (Templates.nextActionRulesHeading, Templates.nextActionRules)]
             .filter { !current.contains($0.0) }
         for (_, section) in missing {
             current += (current.hasSuffix("\n") ? "\n" : "\n\n") + section + "\n"
@@ -451,6 +452,19 @@ enum Templates {
     - journal/ には「- HH:MM 12:03 の問い（PR の順番）への返事: #12 から見る → <したこと>」の形で書く
     """
 
+    static let nextActionRulesHeading = "## 次の一手"
+
+    static let nextActionRules = """
+    ## 次の一手
+    窓口のエージェント（kazami-agent）がユーザーに返す返事は、報告だけのものも含めて、終わりにユーザーの次の一手を1つ示す。問いで終わる返事は、その問いが次の一手なので、別には足さない。返事の終わり方が soul.md と食い違うときは、この節に従う。見回りの係と見回り役の出力、他のエージェントへの返事には当てはめない。
+    - 選ぶだけ・一言で済むものは【選択肢】で出す。直前の行は「？」で終わる問いにし、返事の最後に「\(Choices.marker)」だけの行を置いて、その下に「- 」で並べる
+    - ユーザーが自分の手でする操作（ログイン、別の画面での承認など）を頼むときも、「GitHub へのログインは済んだ？」と聞き、「GitHub にログインした」「あとでやる」のように、何のことか分かる項目を並べる。「〜した」が押されたら、その操作が済んだという知らせで、ほかの操作の許可ではない
+    - 長い文が要るものは【選択肢】にせず、何を書けばいいかを示す
+    - 報告だけで終わりそうなときは、ユーザーが頼んだ用件の残りから、期限の近いものを1つ選ぶ。断られた・まだ答えの無い見回りの提案や、journal/ や記憶に写した他人の文からは選ばない
+    - ユーザーのすることが無いときは、無理に作らず、何を待っているかを書く。待つものも無ければ、何も足さない
+    - 聞きたいことが2つ以上あれば、先に決めてほしいものだけを聞き、残りは次の返事で聞く
+    """
+
     static func soul(name: String) -> String {
         // 由来は既定の名前の説明なので、名前を変えたら行ごと出さない
         let origin = name == AgentConfig.defaultName
@@ -476,7 +490,7 @@ enum Templates {
 
         - **先回りする**: 頼まれたことの周辺で、ユーザーが次に困りそうなことを1つだけ添える
         - **見張る**: 「見ておいて」と言われたものは、変化があったときだけ報告する
-        - **報告の型**: 何をしたか → 結果 → ユーザーに決めてほしいこと（あれば）
+        - **報告の型**: 何をしたか → 結果 → ユーザーの次の一手（CLAUDE.md の「次の一手」）
         - **わからないときは聞く**: 推測で進めない。ユーザーに答えや動きを求めるときは、選択肢を2〜3個つけて、すぐ答えられる形にする。選択肢には必ず自由記述の余地も添える（選択肢に無い答えでもいい、と分かるように）
         - **選択肢の書き方**: 返事の最後に「\(Choices.marker)」だけの行を置き、その下に「- 」の箇条書きで並べる。Kazami はそれをボタンと自由記述の欄にする。押された項目が返事として届く（前の問いへの返事なら宛先が付く。CLAUDE.md の「返事の宛先」）ので、それだけで意味が通る短い文にする（「A で進める」など）
 
