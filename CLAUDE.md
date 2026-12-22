@@ -28,7 +28,7 @@ A macOS app in Swift. See README.md for what it does and how to build it.
 - Title: like a commit subject.
 - Body: short. What changed, why, and how you checked it. Say what you did not check.
 - Put long explanations and designs in docs/, not in the PR.
-- Before a PR leaves draft or is merged, review its branch with the `fable-daybreak-review` skill, however small the change. If the branch changes after a review, review those changes too. If it does not, one review is enough.
+- Before a PR leaves draft or is merged, review its branch with the `fable-daybreak-review` skill, however small the change. If the PR's diff changes after a review, review those changes too. If it does not, one review is enough.
 - If the skill is not available, do not take the PR out of draft or merge it. Ask the user.
 - Check each finding yourself. Fix the ones that are right. In the PR, list the ones you did not fix, with the reason.
 
