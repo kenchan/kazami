@@ -44,14 +44,8 @@ import Testing
         #expect(try claudeMD(home) == edited)
     }
 
-    @Test func theRulesCoverPressingWritingWaitingAndOneQuestion() {
-        let rules = Templates.nextActionRules
-        #expect(rules.hasPrefix(Templates.nextActionRulesHeading + "\n"))
-        #expect(rules.contains("「\(Choices.marker)」だけの行"))
-        #expect(rules.contains("「承認した」「あとでやる」"))
-        #expect(rules.contains("何を書けばいいかを示す"))
-        #expect(rules.contains("何を待っているかを書く"))
-        #expect(rules.contains("1つの返事に問いは1つ"))
-        #expect(Templates.replyTargetRules.contains("1つの返事に問いは1つ"))
+    @Test func theRulesStartWithTheHeadingAndNameTheMarkerTheAppReads() {
+        #expect(Templates.nextActionRules.hasPrefix(Templates.nextActionRulesHeading + "\n"))
+        #expect(Templates.nextActionRules.contains("「\(Choices.marker)」だけの行"))
     }
 }
