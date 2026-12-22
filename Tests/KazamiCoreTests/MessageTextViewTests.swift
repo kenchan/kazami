@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import KazamiCore
 
@@ -35,33 +36,39 @@ import Testing
         return view.convert(CGPoint(x: rect.minX + rect.width * edge, y: rect.midY), to: nil)
     }
 
-    private func event(_ type: NSEvent.EventType, _ point: CGPoint, _ window: NSWindow, clicks: Int = 1) -> NSEvent {
-        NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+    private func event(_ type: NSEvent.EventType, _ point: CGPoint, _ window: NSWindow, clicks: Int = 1, flags: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
                            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
     }
 
-    private func press(_ view: MessageTextView, _ window: NSWindow, from: CGPoint, to: CGPoint? = nil, clicks: Int = 1) {
+    private func press(_ view: MessageTextView, _ window: NSWindow, from: CGPoint, to: CGPoint? = nil, clicks: Int = 1, flags: NSEvent.ModifierFlags = []) {
         var moves = [event(.leftMouseUp, to ?? from, window, clicks: clicks)]
         if let to { moves.insert(event(.leftMouseDragged, to, window), at: 0) }
         view.nextMouseEvent = { _ in moves.isEmpty ? nil : moves.removeFirst() }
-        view.mouseDown(with: event(.leftMouseDown, from, window, clicks: clicks))
+        view.mouseDown(with: event(.leftMouseDown, from, window, clicks: clicks, flags: flags))
     }
 
     private func copied(_ view: MessageTextView) -> String? {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         board.declareTypes(view.writablePasteboardTypes, owner: nil)
-        for type in view.writablePasteboardTypes { _ = view.writeSelection(to: board, type: type) }
+        _ = view.writeSelection(to: board, types: view.writablePasteboardTypes)
         #expect(board.types?.contains(.rtf) != true)
         return board.string(forType: .string)
     }
 
-    @Test func everyClickOnALinkOpensIt() throws {
+    /// A click on a link hung a TextKit 2 view.
+    @Test func theViewUsesTextKit1() throws {
+        let (view, _) = try view("[記録](https://example.com/a)")
+        #expect(view.textLayoutManager == nil)
+    }
+
+    @Test func aClickOnALinkOpensIt() throws {
         let (view, window) = try view("前の文 [記録](https://example.com/a) 後の文")
         var opened: [URL] = []
         view.onOpen = { opened.append($0) }
-        for _ in 0..<50 { press(view, window, from: place("記録", in: view)) }
-        #expect(opened == Array(repeating: link, count: 50))
+        press(view, window, from: place("記録", in: view))
+        #expect(opened == [link])
         #expect(view.selectedRange().length == 0)
     }
 
@@ -89,10 +96,75 @@ import Testing
         #expect(window.firstResponder === view)
     }
 
-    @Test func aDoubleClickOnALinkSelectsTheWord() throws {
+    @Test func aDoubleClickOnALinkOpensItOnceAndSelectsTheWord() throws {
         let (view, window) = try view("見て [abc def](https://example.com/a)")
+        var opened = 0
+        view.onOpen = { _ in opened += 1 }
+        press(view, window, from: place("def", in: view))
         press(view, window, from: place("def", in: view), clicks: 2)
         #expect(copied(view) == "def")
+        #expect(opened == 1)
+    }
+
+    @Test func aShiftClickOnALinkExtendsTheSelection() throws {
+        let (view, window) = try view("前の文 [abcdef](https://example.com/a) 後の文")
+        var opened = 0
+        view.onOpen = { _ in opened += 1 }
+        view.setSelectedRange((view.string as NSString).range(of: "の文 "))
+        press(view, window, from: place("abc", in: view, edge: 1), flags: .shift)
+        #expect(copied(view) == "の文 abc")
+        view.setSelectedRange((view.string as NSString).range(of: "後の"))
+        press(view, window, from: place("def", in: view, edge: 0), flags: .shift)
+        #expect(copied(view) == "def 後の")
+        #expect(opened == 0)
+    }
+
+    @Test func onlyAPressThatMayOpenALinkLeavesTheKeyboardWhereItWas() throws {
+        let (view, window) = try view("前の文 [記録](https://example.com/a)")
+        let onLink = place("記録", in: view)
+        #expect(view.mayOpen(event(.leftMouseDown, onLink, window)))
+        #expect(!view.mayOpen(event(.leftMouseDown, onLink, window, clicks: 2)))
+        #expect(!view.mayOpen(event(.leftMouseDown, onLink, window, flags: .shift)))
+        #expect(!view.mayOpen(event(.leftMouseDown, place("前の文", in: view), window)))
+    }
+
+    @Test func theMenuOpensLinksTheSameWayAndOffersNoEditing() throws {
+        let (view, window) = try view("前の文 [記録](https://example.com/a)")
+        var opened: [URL] = []
+        view.onOpen = { opened.append($0) }
+        #expect(view.menu(for: event(.rightMouseDown, place("前の文", in: view), window))?.items.map(\.title) == ["テキストをコピー"])
+        view.setSelectedRange(NSRange(location: 0, length: 2))
+        let menu = try #require(view.menu(for: event(.rightMouseDown, place("記録", in: view), window)))
+        #expect(menu.items.map(\.title) == ["選んだ部分をコピー", "テキストをコピー", "", "リンクを開く", "リンクをコピー"])
+        menu.performActionForItem(at: 3)
+        view.clicked(onLink: link, at: 0)
+        #expect(opened == [link, link])
+    }
+
+    @Test func leavingABubbleClearsItsSelection() throws {
+        let (view, window) = try view("一つ目の文")
+        window.makeFirstResponder(view)
+        view.setSelectedRange(NSRange(location: 0, length: 3))
+        window.makeFirstResponder(nil)
+        #expect(view.selectedRange().length == 0)
+    }
+
+    @Test func aLinkGetsOneIconHoweverItsTextIsStyled() throws {
+        let text = try body("[**太字** と `code`](https://example.com/a)")
+        #expect(text.string.filter { $0.unicodeScalars.contains("\u{FFFC}") }.count == 1)
+        #expect(MessageBody.plain(text, in: NSRange(location: 0, length: text.length)) == "太字 と code")
+        let terminal = try body("[t180](kazami://focus?terminal=t180)", icons: false)
+        #expect((terminal.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.isFixedPitch == true)
+    }
+
+    @Test(arguments: ["はい", "Plain English text that wraps over a few lines, so the widths can be compared.",
+                      "**太字** と `code` を mixed にした文。\n\n- 項目 1\n- 項目 2 は `make test`\n", "a\n\n\nあ\n", "絵文字 🎉 を含む"])
+    func theSizeIsTheOneSwiftUIGives(_ markdown: String) throws {
+        let (view, _) = try view(markdown)
+        let source = try AttributedString(markdown: markdown, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        for width in [200, 368, 2000] as [CGFloat] {
+            #expect(view.size(fitting: width) == NSHostingController(rootView: Text(source)).sizeThatFits(in: CGSize(width: width, height: .infinity)))
+        }
     }
 
     @Test func aSelectionStaysOnItsWordsWhenLinksAppear() throws {

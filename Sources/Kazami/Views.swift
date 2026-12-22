@@ -337,10 +337,10 @@ extension LinkKind {
 enum LinkIcons {
     private static var cache: [LinkKind: NSImage] = [:]
 
-    static func attachment(for kind: LinkKind, color: NSColor) -> NSTextAttachment {
+    static func attachment(for kind: LinkKind, color: NSColor) -> NSTextAttachment? {
         let attachment = NSTextAttachment()
         if let image = image(for: kind) {
-            // The room above keeps lines with an icon as tall as SwiftUI's Text makes them.
+            // Why not the image's own height: SwiftUI's Text makes lines with these icons taller.
             let size = CGSize(width: image.size.width, height: image.size.height + (image.isTemplate ? 2 : 2.5))
             attachment.image = drawn(image, in: size, tint: image.isTemplate ? color : nil)
             attachment.bounds = CGRect(origin: CGPoint(x: 0, y: -2), size: size)
@@ -348,7 +348,9 @@ enum LinkIcons {
             .withSymbolConfiguration(.init(textStyle: .body)) {
             let size = CGSize(width: symbol.size.width + 0.5, height: symbol.size.height)
             attachment.image = drawn(symbol, in: size, tint: NSColor(kind.color))
-            attachment.bounds = CGRect(origin: CGPoint(x: 0, y: -2.5), size: size)
+            attachment.bounds = CGRect(origin: CGPoint(x: 0, y: min(-2.5, 13 - size.height)), size: size)
+        } else {
+            return nil
         }
         return attachment
     }

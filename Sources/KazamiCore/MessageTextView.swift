@@ -17,7 +17,7 @@ public enum MessageBody {
                 let kind = LinkKind.of(link)
                 if link != previous, let kind, let attachment = icon(kind) {
                     let mark = NSMutableAttributedString(attachment: attachment)
-                    // A word joiner, so a line does not end between the icon and its link.
+                    // Why not the icon alone: a line could then end between it and its link.
                     mark.append(NSAttributedString(string: "\u{2060}"))
                     mark.addAttributes([.font: font(for: []), .foregroundColor: color, iconMark: true], range: NSRange(location: 0, length: mark.length))
                     result.append(mark)
@@ -85,7 +85,8 @@ public final class MessageTextView: NSTextView {
     public var source = ""
     /// The mouse's next move after a press on a link; tests hand in their own.
     var nextMouseEvent: (NSWindow) -> NSEvent? = { $0.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) }
-    private var sizes: [CGFloat: CGSize] = [:]
+    private var natural: CGSize?
+    private var wrapped: (width: CGFloat, size: CGSize)?
 
     // Why not the default TextKit 2 view: SwiftUI's selectable Text is one, and a click on
     // a link in it spun forever in textSelectionsInteractingAtPoint.
@@ -108,26 +109,31 @@ public final class MessageTextView: NSTextView {
         guard let textStorage else { return }
         let kept = MessageBody.moved(selectedRange(), from: textStorage, to: text)
         textStorage.setAttributedString(text)
-        sizes = [:]
+        natural = nil
+        wrapped = nil
         setSelectedRange(kept ?? NSRange(location: 0, length: 0))
     }
 
     /// The size the text takes when it may be at most `width` wide.
     public func size(fitting width: CGFloat) -> CGSize {
-        let natural = measured(.greatestFiniteMagnitude)
-        return width >= natural.width ? natural : measured(max(width, 1))
+        if width == .infinity {
+            let size = natural ?? measured(.greatestFiniteMagnitude)
+            natural = size
+            return size
+        }
+        if let wrapped, wrapped.width == width { return wrapped.size }
+        let size = measured(max(width, 1))
+        wrapped = (width, size)
+        return size
     }
 
     private func measured(_ width: CGFloat) -> CGSize {
-        if let size = sizes[width] { return size }
         guard let layoutManager, let textContainer else { return .zero }
         textContainer.size = CGSize(width: width, height: .greatestFiniteMagnitude)
         layoutManager.ensureLayout(for: textContainer)
         let used = CGSize(width: widestLine(), height: layoutManager.usedRect(for: textContainer).maxY)
         textContainer.size = CGSize(width: bounds.width, height: .greatestFiniteMagnitude)
-        let size = CGSize(width: min(used.width.rounded(.up), width), height: used.height.rounded(.up))
-        sizes[width] = size
-        return size
+        return CGSize(width: min(used.width.rounded(.up), width), height: used.height.rounded(.up))
     }
 
     // Why not usedRect: a line that ends in a line break counts as wide as the container.
@@ -145,12 +151,12 @@ public final class MessageTextView: NSTextView {
         return widest
     }
 
-    // Tab keeps going from field to field instead of through every bubble.
+    // Why not a stop for Tab: it would go through every bubble before the next field.
     public override var canBecomeKeyView: Bool { false }
 
     /// A click on a link leaves the keyboard where it was, so typing goes on in the input.
     public override var acceptsFirstResponder: Bool {
-        if let event = NSApp.currentEvent, event.type == .leftMouseDown, event.window === window, link(at: event) != nil { return false }
+        if let event = NSApp.currentEvent, event.type == .leftMouseDown, event.window === window, mayOpen(event) { return false }
         return super.acceptsFirstResponder
     }
 
@@ -161,17 +167,20 @@ public final class MessageTextView: NSTextView {
         return resigned
     }
 
-    // Why not leave links to NSTextView: its link tracking is what hung, and it drags the
-    // link away instead of selecting when the drag starts on one.
+    // Why not leave links to NSTextView: it drags the link away instead of selecting when
+    // the drag starts on one, and its link tracking is where the TextKit 2 view hung.
     public override func mouseDown(with event: NSEvent) {
-        guard !event.modifierFlags.contains(.control), !event.modifierFlags.contains(.shift), let link = link(at: event), let window else {
+        guard !event.modifierFlags.contains(.control), let link = link(at: event), let window else {
             super.mouseDown(with: event)
             return
         }
         let granularity: NSSelectionGranularity = event.clickCount == 1 ? .selectByCharacter : event.clickCount == 2 ? .selectByWord : .selectByParagraph
-        let anchor = insertionIndex(at: event)
-        var selecting = event.clickCount > 1
-        if selecting { select(from: anchor, to: anchor, by: granularity, in: window) }
+        let pressed = insertionIndex(at: event)
+        let extending = event.modifierFlags.contains(.shift)
+        let selected = selectedRange()
+        let anchor = !extending ? pressed : pressed < selected.location ? NSMaxRange(selected) : selected.location
+        var selecting = !mayOpen(event)
+        if selecting { select(from: anchor, to: pressed, by: granularity, in: window) }
         while let next = nextMouseEvent(window) {
             if next.type == .leftMouseUp { break }
             let moved = hypot(next.locationInWindow.x - event.locationInWindow.x, next.locationInWindow.y - event.locationInWindow.y)
@@ -193,6 +202,11 @@ public final class MessageTextView: NSTextView {
         characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
     }
 
+    /// Whether a press opens a link unless the mouse then moves, rather than selecting at once.
+    func mayOpen(_ event: NSEvent) -> Bool {
+        event.clickCount == 1 && event.modifierFlags.isDisjoint(with: [.shift, .control]) && link(at: event) != nil
+    }
+
     private func link(at event: NSEvent) -> URL? {
         link(at: convert(event.locationInWindow, from: nil))
     }
@@ -200,12 +214,12 @@ public final class MessageTextView: NSTextView {
     func link(at point: CGPoint) -> URL? {
         guard let layoutManager, let textContainer, let textStorage, textStorage.length > 0 else { return nil }
         let glyph = layoutManager.glyphIndex(for: point, in: textContainer)
-        // The nearest glyph also answers for the blank space past the end of a line.
+        // Why not the nearest glyph alone: it also answers for the blank space past the end of a line.
         guard layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer).contains(point) else { return nil }
         return textStorage.attribute(.link, at: layoutManager.characterIndexForGlyph(at: glyph), effectiveRange: nil) as? URL
     }
 
-    /// Links opened from the context menu or by VoiceOver.
+    /// Links opened other than by a click, such as by VoiceOver.
     public override func clicked(onLink link: Any, at charIndex: Int) {
         if let url = link as? URL { onOpen(url) }
     }
@@ -217,13 +231,34 @@ public final class MessageTextView: NSTextView {
         return pboard.setString(MessageBody.plain(textStorage, in: selectedRange()), forType: .string)
     }
 
+    // Why not NSTextView's own menu: it offers editing, and its Open With skips `onOpen`.
     public override func menu(for event: NSEvent) -> NSMenu? {
-        let menu = super.menu(for: event) ?? NSMenu()
-        let item = NSMenuItem(title: "テキストをコピー", action: #selector(copySource), keyEquivalent: "")
-        item.target = self
-        menu.insertItem(item, at: 0)
-        menu.insertItem(.separator(), at: 1)
+        let menu = NSMenu()
+        menu.allowsContextMenuPlugIns = false
+        func add(_ title: String, _ action: Selector, _ value: Any? = nil) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = value
+            menu.addItem(item)
+        }
+        if selectedRange().length > 0 { add("選んだ部分をコピー", #selector(copy(_:))) }
+        add("テキストをコピー", #selector(copySource))
+        if let link = link(at: event) {
+            menu.addItem(.separator())
+            add("リンクを開く", #selector(openLink), link)
+            add("リンクをコピー", #selector(copyLink), link)
+        }
         return menu
+    }
+
+    @objc private func openLink(_ item: NSMenuItem) {
+        if let link = item.representedObject as? URL { onOpen(link) }
+    }
+
+    @objc private func copyLink(_ item: NSMenuItem) {
+        guard let link = item.representedObject as? URL else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(link.isFileURL ? link.path : link.absoluteString, forType: .string)
     }
 
     @objc private func copySource() {
