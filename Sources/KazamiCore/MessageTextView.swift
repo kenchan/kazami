@@ -260,8 +260,10 @@ public final class MessageTextView: NSTextView {
     @objc private func copyLink(_ item: NSMenuItem) {
         guard let link = item.representedObject as? URL else { return }
         pasteboard.clearContents()
-        // Why not the path of every file link: it drops a remote host, a query and a fragment.
+        // Why not the path of every file link: it drops a remote host, a query and a fragment,
+        // and an encoded line break in it would run what follows when pasted into a shell.
         let isPlainPath = link.isFileURL && (link.host ?? "").isEmpty && link.query == nil && link.fragment == nil
+            && link.path.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
         pasteboard.setString(isPlainPath ? link.path : link.absoluteString, forType: .string)
     }
 

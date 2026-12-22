@@ -154,7 +154,8 @@ import Testing
         #expect(view.pasteboard.string(forType: .string) == "https://example.com/a")
     }
 
-    @Test(arguments: [("file:///tmp/a%20b.md", "/tmp/a b.md"), ("file://remote.example/a%20b.md#x", "file://remote.example/a%20b.md#x")])
+    @Test(arguments: [("file:///tmp/a%20b.md", "/tmp/a b.md"), ("file://remote.example/a%20b.md#x", "file://remote.example/a%20b.md#x"),
+                      ("file:///tmp/a%0Aecho%20b", "file:///tmp/a%0Aecho%20b"), ("file:///tmp/a%E2%80%AEb", "file:///tmp/a%E2%80%AEb")])
     func aCopiedFileLinkIsAPathOnlyWhenThatSaysItAll(_ url: String, _ expected: String) throws {
         let (view, window) = try view("[記録](\(url))")
         view.pasteboard = .withUniqueName()

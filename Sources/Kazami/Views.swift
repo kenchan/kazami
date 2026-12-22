@@ -349,7 +349,7 @@ enum LinkIcons {
             let size = CGSize(width: symbol.size.width + 0.5, height: symbol.size.height)
             attachment.image = drawn(symbol, in: size, tint: NSColor(kind.color))
             // Why not -2.5 for all: the tallest symbols would make their lines taller.
-            attachment.bounds = CGRect(origin: CGPoint(x: 0, y: min(-2.5, NSFont.systemFontSize - size.height)), size: size)
+            attachment.bounds = CGRect(origin: CGPoint(x: 0, y: min(-2.5, NSFont.preferredFont(forTextStyle: .body).pointSize - size.height)), size: size)
         } else {
             return nil
         }
