@@ -35,11 +35,13 @@ REPORT = os.path.join(HOME, ".kazami", "restart-report.txt")
 RUNNER = "kazami-restart-agents"
 BUSY_WAIT = 600
 FAMILIES = ("fable", "opus", "sonnet", "haiku")
-KEEP_FLAGS = {"--allow-dangerously-skip-permissions", "--brief", "--chrome", "--dangerously-skip-permissions",
+KEEP_FLAGS = {"--allow-dangerously-skip-permissions", "--brief", "--chrome",
               "--disable-slash-commands", "--ide", "--no-chrome", "--restricted", "--safe-mode", "--strict-mcp-config", "--verbose"}
 KEEP_VALUE = {"--agent", "--agents", "--append-system-prompt", "--autocompact", "--effort", "--fallback-model", "--model", "--name", "-n",
-              "--permission-mode", "--plugin-dir", "--plugin-url", "--setting-sources", "--settings", "--system-prompt"}
+              "--plugin-dir", "--plugin-url", "--setting-sources", "--settings", "--system-prompt"}
 KEEP_LIST = {"--add-dir", "--allowedTools", "--allowed-tools", "--betas", "--disallowedTools", "--disallowed-tools", "--mcp-config", "--tools"}
+MODES = {"manual mode": "manual", "plan mode": "plan", "accept edits": "acceptEdits", "auto mode": "auto",
+         "don't ask": "dontAsk", "bypass permissions": "bypassPermissions"}
 SHELLS = {"bash", "dash", "fish", "ksh", "nu", "sh", "zsh"}
 DROP = {"--resume", "-r", "--session-id", "--continue", "-c", "--fork-session"}
 WAKE = ('<hc from="%s">' % RUNNER + "[kazami 起こし直し] Claude Code を新しい版で起こし直した。背景で動いていた作業（Monitor や run_in_background）は止まったので、"
@@ -136,14 +138,14 @@ def session_under(root):
         known = isinstance(s.get("sessionId"), str) and re.fullmatch(r"[\w-]+", s["sessionId"])
         args = argv(pid) if known and s.get("kind", "interactive") == "interactive" else []
         if args and "claude" in os.path.basename(args[0]):
-            return dict(s, pid=pid, argv=args)
+            return dict(s, pid=pid, argv=args, start=started([pid]))
     return None
 
 
 # --- the command that brings it back --------------------------------------------
 
 def kept_options(args):
-    """The options claude was started with, without the session and the first prompt; None when one is unknown."""
+    """The options claude was started with, without the session, the first prompt and the permission mode; None when one is unknown."""
     kept, i = [], 1
     while i < len(args) and args[i] != "--":
         a = args[i]
@@ -154,12 +156,14 @@ def kept_options(args):
             while "=" not in a and i < len(args) and not args[i].startswith("-"):
                 values.append(args[i])
                 i += 1
-        elif "=" not in a and (name in KEEP_VALUE or name in ("--resume", "-r", "--session-id") and not "".join(args[i:i + 1]).startswith("-")):
+        elif "=" not in a and (name in KEEP_VALUE or name == "--permission-mode" or name in ("--resume", "-r", "--session-id") and not "".join(args[i:i + 1]).startswith("-")):
             values = args[i:i + 1]
             i += 1
         if name in KEEP_LIST | KEEP_VALUE | KEEP_FLAGS:
             kept.append([a] + values)
-        elif a.startswith("-") and name not in DROP:
+        elif name == "--dangerously-skip-permissions":
+            kept.append(["--allow-dangerously-skip-permissions"])
+        elif a.startswith("-") and name != "--permission-mode" and name not in DROP:
             return None
     return kept
 
@@ -203,6 +207,9 @@ def resume_command(s, options, root):
     asked = next((o[1] if len(o) > 1 else o[0].split("=", 1)[1] for o in options if o[0].split("=", 1)[0] == "--model"), None)
     model = model_option(last_model(transcript(s["sessionId"])), asked)
     words = ["claude"] + [w for o in options if o[0].split("=", 1)[0] != "--model" for w in o]
+    # Why not the mode it was started with, or the one --resume picks: a person may have switched to a
+    # stricter one since, and a killed claude has not always written that down.
+    words += ["--permission-mode", s["mode"]]
     words += (["--model", model] if model else []) + ["--resume", s["sessionId"]]
     if s.get("status") == "shell":
         words.append(WAKE)
@@ -253,16 +260,17 @@ def typed(line):
     return text.strip()
 
 
-def draft(address):
-    """What a person has typed in the input field and not sent; None when the field is not on the screen."""
+def field(address):
+    """What a person has typed in the input field and not sent, and the permission mode shown under it; None for what is not on the screen."""
     lines = painted(address).split("\n")
     bare = [re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\r", "", line) for line in lines]
     # The lines of a draft are indented; the field's borders are not.
     rules = [i for i, line in enumerate(bare) if line.startswith("───")]
     for top, bottom in reversed(list(zip(rules, rules[1:]))):
         if bare[top + 1].strip()[:1] in ("❯", "!"):
-            return "\n".join(map(typed, lines[top + 1:bottom])).strip().lstrip("❯").strip()
-    return None
+            shown = re.search(r"^\s*\S+ (%s) on\b" % "|".join(MODES), "\n".join(bare[bottom + 1:]), re.M)
+            return "\n".join(map(typed, lines[top + 1:bottom])).strip().lstrip("❯").strip(), MODES[shown[1]] if shown else None
+    return None, None
 
 
 def look(address, latest, named=False):
@@ -290,9 +298,16 @@ def look(address, latest, named=False):
         return "skip", "引き継ぎ方の分からない起動オプションがある", d, s
     if d["pid"] != s["pid"] and not in_shell(d["pid"]):
         return "skip", "claude を止めると端末が閉じる起動の仕方をしている", d, s
-    unsent = draft(address)
+    unsent, mode = field(address)
     if unsent is None or unsent:
         return "skip", "入力欄に書きかけがある" if unsent else "入力欄が見えない", d, s
+    if not mode:
+        return "skip", "権限のモードが画面から読めない", d, s
+    s["mode"] = mode
+    s["command"] = resume_command(s, kept_options(s["argv"]), d["pid"] == s["pid"])
+    # Quotes do not stop these from acting on the shell's line editor.
+    if re.search(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]", s["command"]):
+        return "skip", "起動オプションかディレクトリ名に制御文字がある", d, s
     return "go", "", d, s
 
 
@@ -356,11 +371,10 @@ def started(pids):
 def restart(d, s):
     """Replaces claude inside its terminal. Returns the version it came back on, or raises."""
     address = d["address"]
-    command = resume_command(s, kept_options(s["argv"]), d["pid"] == s["pid"])
     if not d.get("keep"):
         hc("keep", "--json", address)
     try:
-        return replace(d, s, command)
+        return replace(d, s)
     finally:
         if not d.get("keep"):
             try:
@@ -369,7 +383,7 @@ def restart(d, s):
                 pass
 
 
-def replace(d, s, command):
+def replace(d, s):
     address, pid = d["address"], s["pid"]
 
     def get():
@@ -379,11 +393,11 @@ def replace(d, s, command):
         except RuntimeError:
             return {}
     below = started(descendants(pid)[1:])
-    if draft(address) != "":
+    if field(address) != ("", s["mode"]):
         raise Busy()
     state = (hc("get", "--json", address).get("status") or {}).get("state")
     now = load(os.path.join(CLAUDE, "sessions", "%d.json" % pid))
-    same = (now.get("sessionId"), now.get("status"), argv(pid)) == (s["sessionId"], s.get("status"), s["argv"])
+    same = (now.get("sessionId"), now.get("status"), started([pid])) == (s["sessionId"], s.get("status"), s["start"])
     if not same or state == "blocked" or state == "working" and s.get("status") != "shell":
         raise Busy()
     # Why SIGKILL and not SIGTERM: claude answers SIGTERM by exiting with a code, which hc
@@ -415,7 +429,7 @@ def replace(d, s, command):
         raise RuntimeError("シェルに戻らない")
     if back["state"] == "finished":
         raise RuntimeError("端末が閉じた")
-    hc("send", "--json", address, command, env=plain_env())
+    hc("send", "--json", address, s["command"], env=plain_env())
 
     def resumed():
         now = get()
@@ -482,12 +496,15 @@ def run(names):
         f.write(text + "\n")
     if window:
         # Why tag it here: hc leaves out the tag for a sender that is no agent, and Kazami would show the report as the user's words.
+        tries = []
+
         def sent():
             try:
                 return hc("send", "--json", window, '<hc from="%s">%s</hc>' % (RUNNER, text), env=plain_env()) or True
             except HCError as e:
-                # 9: the agent waits for an answer. After any other failure the text may have arrived.
-                return None if e.code == 9 else True
+                # 9: the agent waits for an answer. After any other failure the text may have arrived all the same.
+                tries.append(e.code)
+                return len(tries) - tries.count(9) >= 3
         until(BUSY_WAIT, sent, every=5)
     return 1 if failed else 0
 
@@ -502,7 +519,7 @@ def show(names):
             continue
         print("- %s %s: %s%s" % (label(d), (s or {}).get("version", "?"), words[what], "（%s）" % why if what == "skip" else ""))
         if what == "go":
-            print("    " + resume_command(s, kept_options(s["argv"]), d["pid"] == s["pid"]))
+            print("    " + s["command"])
     return 0
 
 

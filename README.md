@@ -125,8 +125,9 @@ kazami-agent 「エージェントを新しい版で起こし直して」. It ru
 which goes through every `claude` in hc on this Mac, Kazami's or not, and replaces each one that
 is on another version with `claude --resume` inside the same terminal, kazami-agent
 last. The terminal keeps its address, so names, labels, Herdr tabs, and parents and
-children stay as they were, and the session keeps its scheduled tasks. The model stays
-of the same kind (an Opus conversation gets the current Opus).
+children stay as they were. The session keeps its scheduled tasks, except a one-time task
+that comes due in the seconds it is down. The permission mode stays the one on the screen,
+and the model stays of the same kind (an Opus conversation gets the current Opus).
 
 A working agent is given ten minutes to finish. One that waits for an answer, has
 background work or has an unsent draft is left alone and listed in the report that

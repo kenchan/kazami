@@ -59,8 +59,8 @@ private final class Rig {
         try JSONSerialization.data(withJSONObject: value).write(to: root.appendingPathComponent(path))
     }
 
-    func screen(_ input: String) throws {
-        try "────\r\n\(input)\r\n────\r\n".write(to: root.appendingPathComponent("bin/screen"), atomically: true, encoding: .utf8)
+    func screen(_ input: String, mode: String = "⏵⏵ auto mode on (shift+tab to cycle)") throws {
+        try "────\r\n\(input)\r\n────\r\n  12:00 | Opus\r\n  \u{1b}[33m\(mode)\u{1b}[0m\r\n".write(to: root.appendingPathComponent("bin/screen"), atomically: true, encoding: .utf8)
     }
 
     func settings(model: String) throws { try write(["model": model], "claude/settings.json") }
@@ -171,7 +171,7 @@ private final class Rig {
         defer { rig.close() }
         let out = try rig.list()
         #expect(out.contains("review（t1） 2.1.9: 起こし直す\n"))
-        #expect(out.contains("&& exec claude --effort low --model opus --resume s1\n"))
+        #expect(out.contains("&& exec claude --effort low --permission-mode auto --model opus --resume s1\n"))
         #expect(!out.contains("box/t2"))
         try rig.state(version: "2.1.10")
         #expect(try rig.list().contains("新しい版で動いている"))
@@ -306,6 +306,23 @@ private final class Rig {
         #expect(try rig.calls.contains("keep --json t1 --off"))
     }
 
+    @Test func thePermissionModeIsTheOneOnTheScreen() throws {
+        let rig = try Rig(["--permission-mode", "auto", "--dangerously-skip-permissions"])
+        defer { rig.close() }
+        try rig.screen("❯ ", mode: "⏸ plan mode on (shift+tab to cycle)")
+        #expect(try rig.list().contains("exec claude --allow-dangerously-skip-permissions --permission-mode plan --model"))
+        try rig.screen("❯ ", mode: "⏵⏵ bypass permissions on (shift+tab to cycle)")
+        #expect(try rig.list().contains("--permission-mode bypassPermissions --model"))
+        try rig.screen("❯ ", mode: "? for shortcuts")
+        #expect(try rig.list().contains("見送り（権限のモードが画面から読めない）"))
+    }
+
+    @Test func controlCharactersAreNotTypedIntoAShell() throws {
+        let rig = try Rig(["--append-system-prompt", "a\u{3}b"])
+        defer { rig.close() }
+        #expect(try rig.list().contains("見送り（起動オプションかディレクトリ名に制御文字がある）"))
+    }
+
     @Test func aPathCannotAddLinesOrTagsToTheReport() throws {
         let rig = try Rig()
         defer { rig.close() }
@@ -340,6 +357,6 @@ private final class Rig {
     @Test func optionsAreReadUpToThePromptAndKeptAsTheyWere() throws {
         let rig = try Rig(["--resume", "--effort", "low", "--settings", #"{"a":"b\\c"}"#, "--", "--unknown"])
         defer { rig.close() }
-        #expect(try rig.list().contains(#"exec claude --effort low --settings '{"a":"b'\\''\\'c"}' --model opus --resume s1"#))
+        #expect(try rig.list().contains(#"exec claude --effort low --settings '{"a":"b'\\''\\'c"}' --permission-mode auto --model opus --resume s1"#))
     }
 }
