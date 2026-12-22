@@ -203,6 +203,48 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         #expect(SessionLocator.firstSession(pids: [10, 20, 30], claudeHome: home) == "s-30")
     }
 
+    private func scheduledFire(_ prompt: String) -> [TranscriptEntry] {
+        let lines: [[String: Any]] = [
+            ["type": "queue-operation", "operation": "enqueue", "content": prompt],
+            ["type": "queue-operation", "operation": "dequeue"],
+            ["type": "system", "subtype": "scheduled_task_fire", "uuid": "s1", "isMeta": false, "prompt": prompt],
+            ["type": "user", "uuid": "u1", "timestamp": "2026-12-16T01:00:00.000Z", "isMeta": true, "promptSource": "system",
+             "scheduledTaskId": "ab12cd34", "message": ["role": "user", "content": prompt]],
+        ]
+        return lines.flatMap { TranscriptDecoder.decode(line: try! JSONSerialization.data(withJSONObject: $0)) }
+    }
+
+    @Test func scheduledPromptClearsItsPendingAndShowsAsANote() {
+        var c = Conversation()
+        c.apply(scheduledFire("[リマインド] 植木に水をやる時間。\n終わったら記録する。"))
+        #expect(c.pending.isEmpty)
+        #expect(c.messages.map(\.speaker) == [.note])
+        #expect(c.messages.map(\.text) == ["予約した依頼が届きました: [リマインド] 植木に水をやる時間。"])
+        #expect(c.lastUserMessageAt == nil)
+    }
+
+    @Test func scheduledPromptWithTagsClearsItsPending() {
+        var c = Conversation()
+        c.apply(scheduledFire("\n<pasted_content id=\"ab\">\n水やり\n</pasted_content id=\"ab\">\n<hc>t1 x exited</hc>"))
+        #expect(c.pending.isEmpty)
+        #expect(c.messages.map(\.text) == ["予約した依頼が届きました: 水やり"])
+    }
+
+    @Test func scheduledPromptLeavesOtherPendingAlone() {
+        var c = Conversation()
+        c.addPending("ねえ")
+        c.apply(scheduledFire("水やり"))
+        #expect(c.pending.map(\.text) == ["ねえ"])
+    }
+
+    @Test func replyToAScheduledPromptIsNotTakenAsAHeartbeats() {
+        var c = Conversation()
+        c.apply([.message(ChatMessage(id: "h", speaker: .user, text: "[kazami heartbeat] 14:00"))])
+        c.apply(scheduledFire("水やり") + [.message(ChatMessage(id: "a", speaker: .agent, text: "水をやる時間です"))])
+        #expect(!c.heartbeatInProgress)
+        #expect(c.messages.map(\.text) == ["予約した依頼が届きました: 水やり", "水をやる時間です"])
+    }
+
     @Test func messageAbsorbedMidTurnArrivesAsAttachment() {
         let lines = [
             #"{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-16T11:42:55.535Z","content":"今日の予定を教えて"}"#,

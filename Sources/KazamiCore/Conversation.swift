@@ -70,6 +70,14 @@ public struct Conversation: Sendable {
                 } else {
                     pending.append(PendingSend(id: UUID(), text: text, state: .queued))
                 }
+            case .scheduled(let message):
+                heartbeatTurn = nil
+                if let i = matchingPending(message.text) {
+                    pending.remove(at: i)
+                }
+                if !contains(message.id) {
+                    messages.append(ChatMessage(id: message.id, speaker: .note, text: TranscriptDecoder.scheduledNote(for: message), timestamp: message.timestamp))
+                }
             case .turnEnded:
                 guard let turn = heartbeatTurn, let prompt = heartbeatPrompt else { continue }
                 if let last = turn.last, !HeartbeatPrompt.isOK(last.text) {

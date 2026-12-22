@@ -38,6 +38,8 @@ extension ChatMessage {
 public enum TranscriptEntry: Equatable, Sendable {
     case message(ChatMessage)
     case queued(String)
+    /// A prompt the agent booked with CronCreate has reached it. Nobody typed it.
+    case scheduled(ChatMessage)
     case turnEnded
 }
 
@@ -58,7 +60,13 @@ public enum TranscriptDecoder {
             else { return [] }
             return [.message(ChatMessage(id: uuid, speaker: .peer(AgentMessage.sender(name: origin["name"] as? String)), text: report, timestamp: timestamp))]
         }
-        if obj["isMeta"] as? Bool == true { return [] }
+        if obj["isMeta"] as? Bool == true {
+            guard type == "user", obj["scheduledTaskId"] is String,
+                  let content = (obj["message"] as? [String: Any])?["content"] as? String
+            else { return [] }
+            let body = HCTag.splitNotes(HCTag.stripPasted(content)).0
+            return body.isEmpty ? [] : [.scheduled(ChatMessage(id: uuid, speaker: .note, text: body, timestamp: timestamp))]
+        }
 
         switch type {
         case "system":
@@ -123,6 +131,11 @@ public enum TranscriptDecoder {
     }
 
     public static let compactNote = "会話を要約した"
+
+    /// What the chat shows in place of a prompt the agent booked.
+    static func scheduledNote(for message: ChatMessage) -> String {
+        "予約した依頼が届きました: \(message.foldedPreview() ?? message.text)"
+    }
 
     static let hiddenPrefixes = ["<command-", "<local-command-", "<system-reminder>", "<task-notification>", "Caveat: "]
 
