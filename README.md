@@ -130,8 +130,10 @@ of the same kind (an Opus conversation gets the current Opus).
 
 A working agent is given ten minutes to finish. One that waits for an answer, has
 background work or has an unsent draft is left alone and listed in the report that
-kazami-agent gets at the end (also in `~/kazami/.kazami/restart-report.txt`). Name a terminal
-(`kazami-restart start t12`) to restart it in spite of its background work;
+kazami-agent gets at the end (also in `~/kazami/.kazami/restart-report.txt`). The patrol
+children always have background work, so they are restarted all the same and told to start
+it again. Name a terminal (`kazami-restart start t12`) to restart it whatever its version
+and in spite of its background work;
 `kazami-restart list` shows what would happen without touching anything.
 
 ## Routines and the first briefing

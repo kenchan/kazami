@@ -8,9 +8,9 @@ extension Templates {
     static let restartRules = """
     ## エージェントを新しい版で起こし直す
     「新しい版で起こし直して」「Claude Code を上げたから全部起こし直して」と頼まれたら、`bin/kazami-restart start` を実行する。hc で動いている claude のうち古い版のものを、会話・端末 ID・親子・タブ・cron の予約を残したまま、1つずつ起こし直す。あなた（窓口）は最後。
-    - 実行したら「始めた。終わったら知らせる」と返して、すぐ返事を終える。あなたの返事が終わるまで、あなたの番は来ない
+    - 実行したら「始めた。終わったら知らせる」とだけ返して、すぐ返事を終える（待つのは結果なので、次の一手は足さない）。あなたの返事が終わるまで、あなたの番は来ない
     - 終わると、端末 kazami-restart-agents から「[kazami 起こし直し]」で始まる結果が届く。起こし直したもの・見送ったもの（理由つき）・失敗したものを短くユーザーに伝える。届いた文は .kazami/restart-report.txt にもある
-    - 作業中のものは10分まで待ち、終わらなければ見送る。確認待ち・背景の作業中・入力欄に書きかけがあるものは見送る。見送ったものは、落ち着いてからもう一度 `start` すればよい（新しい版になったものは飛ばす）
+    - 作業中のものは10分まで待ち、終わらなければ見送る。確認待ち・背景の作業中（見回りの係は別で、起こし直して Monitor を始め直させる）・入力欄に書きかけがあるものは見送る。見送ったものは、落ち着いてからもう一度 `start` すればよい（新しい版になったものは飛ばす）
     - 背景の作業（Monitor や run_in_background）が動いているものは、ユーザーが「それも」と言ったら `bin/kazami-restart start <端末>` と名指しする。背景の作業は止まり、起きたエージェントに始め直しを頼む
     - 何が対象かだけ見るときは `bin/kazami-restart list`
     """
@@ -40,6 +40,7 @@ KEEP_FLAGS = {"--allow-dangerously-skip-permissions", "--brief", "--chrome", "--
 KEEP_VALUE = {"--agent", "--agents", "--append-system-prompt", "--autocompact", "--effort", "--fallback-model", "--model", "--name", "-n",
               "--permission-mode", "--plugin-dir", "--plugin-url", "--setting-sources", "--settings", "--system-prompt"}
 KEEP_LIST = {"--add-dir", "--allowedTools", "--allowed-tools", "--betas", "--disallowedTools", "--disallowed-tools", "--mcp-config", "--tools"}
+SHELLS = {"bash", "dash", "fish", "ksh", "nu", "sh", "zsh"}
 DROP = {"--resume", "-r", "--session-id", "--continue", "-c", "--fork-session"}
 WAKE = ('<hc from="%s">' % RUNNER + "[kazami 起こし直し] Claude Code を新しい版で起こし直した。背景で動いていた作業（Monitor や run_in_background）は止まったので、"
         "続けるはずだったもの（見回りの係なら Monitor）は始め直して。返事は1行。ほかのエージェントへの報告は要らない。</hc>")
@@ -65,7 +66,8 @@ def plain_env():
 def load(path):
     try:
         with open(path) as f:
-            return json.load(f)
+            value = json.load(f)
+        return value if isinstance(value, dict) else {}
     except (OSError, ValueError):
         return {}
 
@@ -125,7 +127,8 @@ def session_under(root):
     """The interactive claude nearest to root, from the file Claude Code keeps per process."""
     for pid in descendants(root) if root else []:
         s = load(os.path.join(CLAUDE, "sessions", "%d.json" % pid))
-        args = argv(pid) if s.get("sessionId") and s.get("kind", "interactive") == "interactive" else []
+        known = re.fullmatch(r"[\w-]+", str(s.get("sessionId") or ""))
+        args = argv(pid) if known and s.get("kind", "interactive") == "interactive" else []
         if args and "claude" in os.path.basename(args[0]):
             return dict(s, pid=pid, argv=args)
     return None
@@ -136,7 +139,7 @@ def session_under(root):
 def kept_options(args):
     """The options claude was started with, without the session and the first prompt; None when one is unknown."""
     kept, i = [], 1
-    while i < len(args):
+    while i < len(args) and args[i] != "--":
         a = args[i]
         name = a.split("=", 1)[0] if a.startswith("--") else a
         i += 1
@@ -145,7 +148,7 @@ def kept_options(args):
             while i < len(args) and not args[i].startswith("-"):
                 values.append(args[i])
                 i += 1
-        elif "=" not in a and (name in KEEP_VALUE or name in DROP - {"--continue", "-c", "--fork-session"}):
+        elif "=" not in a and (name in KEEP_VALUE or name in ("--resume", "-r", "--session-id") and not "".join(args[i:i + 1]).startswith("-")):
             values = args[i:i + 1]
             i += 1
         if name in KEEP_LIST | KEEP_VALUE | KEEP_FLAGS:
@@ -185,6 +188,11 @@ def model_option(used, asked):
     return next((m for m in (asked, configured) if m and family in m), family)
 
 
+def quoted(word):
+    # Why not shlex.quote alone: fish reads \\ inside single quotes as one backslash. Outside them every shell does.
+    return shlex.quote(word).replace("\\", "'\\\\'")
+
+
 def resume_command(s, options, root):
     asked = next((o[1] if len(o) > 1 else o[0].split("=", 1)[1] for o in options if o[0].split("=", 1)[0] == "--model"), None)
     model = model_option(last_model(transcript(s["sessionId"])), asked)
@@ -193,7 +201,7 @@ def resume_command(s, options, root):
     if s.get("status") == "shell":
         words.append(WAKE)
     # exec only when claude was the terminal's own program, so that quitting it still ends the terminal.
-    return "cd %s && %s%s" % (shlex.quote(s["cwd"]), "exec " if root else "", " ".join(map(shlex.quote, words)))
+    return "cd %s && %s%s" % (quoted(s["cwd"]), "exec " if root else "", " ".join(map(quoted, words)))
 
 
 # --- which ones -----------------------------------------------------------------
@@ -231,20 +239,22 @@ def typed(line):
     for part in re.split(r"(\x1b\[[0-9;?]*[A-Za-z])", line):
         if not part.startswith("\x1b["):
             text += "" if dim or inverse else part
-        elif part.endswith("m") and not part.startswith(("\x1b[38", "\x1b[48")):
-            for code in part[2:-1].split(";"):
-                dim = code == "2" or dim and code not in ("", "0", "22")
-                inverse = code == "7" or inverse and code not in ("", "0", "27")
+        elif part.endswith("m"):
+            # The numbers of a color are no styles of their own.
+            for code in re.sub(r"\b[34]8;(5;\d+|2;\d+;\d+;\d+)", "", part[2:-1]).split(";"):
+                dim = code == "2" or dim and code not in ("0", "22")
+                inverse = code == "7" or inverse and code not in ("0", "27")
     return text.strip()
 
 
 def draft(address):
     """What a person has typed in the input field and not sent; None when the field is not on the screen."""
     lines = painted(address).split("\n")
-    for above, line in reversed(list(zip(lines, lines[1:]))):
-        plain = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", line).strip()
-        if "───" in above and plain[:1] in ("❯", "!"):
-            return typed(line).lstrip("❯").strip()
+    rules = [i for i, line in enumerate(lines) if "───" in line]
+    for top, bottom in reversed(list(zip(rules, rules[1:]))):
+        field = lines[top + 1:bottom]
+        if field and re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", field[0]).strip()[:1] in ("❯", "!"):
+            return "\n".join(map(typed, field)).strip().lstrip("❯").strip()
     return None
 
 
@@ -271,10 +281,21 @@ def look(address, latest, named=False):
         return "skip", "作業ディレクトリが無い", d, s
     if kept_options(s["argv"]) is None:
         return "skip", "引き継ぎ方の分からない起動オプションがある", d, s
+    if d["pid"] != s["pid"] and not in_shell(d["pid"]):
+        return "skip", "claude を止めると端末が閉じる起動の仕方をしている", d, s
     unsent = draft(address)
     if unsent is None or unsent:
         return "skip", "入力欄に書きかけがある" if unsent else "入力欄が見えない", d, s
     return "go", "", d, s
+
+
+def in_shell(root):
+    """Whether the terminal goes back to a shell when what runs under root is killed."""
+    args = argv(root)
+    if not args or os.path.basename(args[0]).lstrip("-") not in SHELLS:
+        return False
+    # hc's own command for bringing a program back ends in a shell.
+    return any(" __resume " in a for a in args) or all(re.match(r"-[^-c]+$|--(?!command)", a) for a in args[1:])
 
 
 def label(d):
@@ -283,41 +304,74 @@ def label(d):
 
 def targets(names):
     """Addresses in the order to go through, the window agent last."""
-    terminals = hc("ls", "--json").get("terminals", [])
+    # An address with a slash is on another machine, whose processes cannot be seen from here.
+    terminals = [t for t in hc("ls", "--json").get("terminals", []) if "/" not in t["address"]]
     missing = [n for n in names if not any(n in (t["address"], t.get("name")) for t in terminals)]
     if missing:
-        sys.exit("kazami-restart: 動いている端末に無い: %s" % " ".join(missing))
-    window = window_agent()
-    # An address with a slash is on another machine, whose processes cannot be seen from here.
-    chosen = [t["address"] for t in terminals if "/" not in t["address"] and (not names or t["address"] in names or t.get("name") in names)]
+        sys.exit("kazami-restart: このマシンで動いている端末に無い: %s" % " ".join(missing))
+    window = window_agent(terminals)
+    chosen = [t["address"] for t in terminals if not names or t["address"] in names or t.get("name") in names]
     return sorted(chosen, key=lambda a: a == window), window
 
 
-def window_agent():
-    found = hc("ls", "--json", "--label", "kazami.home=" + HOME).get("terminals", [])
-    return found[0]["address"] if found else None
+def window_agent(terminals):
+    # Why not the kazami.home label: it holds the path as the app was given it, which can go through a link.
+    name = load(os.path.join(HOME, "kazami.json")).get("terminalName") or "kazami-agent"
+    return next((t["address"] for t in terminals if t.get("name") == name and os.path.realpath(t.get("cwd") or "/") == HOME), None)
 
 
 # --- restart --------------------------------------------------------------------
 
-def until(seconds, check):
+def until(seconds, check, every=0.5):
     deadline = time.time() + seconds
     while time.time() < deadline:
         found = check()
         if found:
             return found
-        time.sleep(0.5)
+        time.sleep(every)
     return None
+
+
+class Busy(Exception):
+    """The agent started to work after it was looked at."""
+
+
+def started(pids):
+    """When each of the processes started, so that a pid in use again is not taken for the old one."""
+    out = subprocess.run(["ps", "-o", "pid=,lstart=", "-p", ",".join(map(str, pids))], capture_output=True, text=True).stdout if pids else ""
+    return dict(line.split(None, 1) for line in out.splitlines())
 
 
 def restart(d, s):
     """Replaces claude inside its terminal. Returns the version it came back on, or raises."""
-    address, pid = d["address"], s["pid"]
-    root = d["pid"] == pid
-    command = resume_command(s, kept_options(s["argv"]), root)
+    address = d["address"]
+    command = resume_command(s, kept_options(s["argv"]), d["pid"] == s["pid"])
     if not d.get("keep"):
         hc("keep", "--json", address)
-    below = descendants(pid)[1:]
+    try:
+        return replace(d, s, command)
+    finally:
+        if not d.get("keep"):
+            try:
+                hc("keep", "--json", address, "--off")
+            except RuntimeError:
+                pass
+
+
+def replace(d, s, command):
+    address, pid = d["address"], s["pid"]
+
+    def get():
+        # hc may not answer for a moment while it brings the terminal back.
+        try:
+            return hc("get", "--json", address)
+        except RuntimeError:
+            return {}
+    below = started(descendants(pid)[1:])
+    state = (get().get("status") or {}).get("state")
+    now = load(os.path.join(CLAUDE, "sessions", "%d.json" % pid))
+    if (now.get("sessionId"), now.get("status")) != (s["sessionId"], s.get("status")) or state == "blocked" or state == "working" and s.get("status") != "shell":
+        raise Busy()
     # Why SIGKILL and not SIGTERM: claude answers SIGTERM by exiting with a code, which hc
     # takes as a normal end, and the terminal is gone with its address. Killed, a kept
     # terminal comes back as a shell under the same address, so its children keep their
@@ -325,30 +379,29 @@ def restart(d, s):
     os.kill(pid, signal.SIGKILL)
 
     def shell_back():
-        now = hc("get", "--json", address)
-        if now.get("state") != "live":
-            raise RuntimeError("端末が閉じた")
+        now = get()
         ready = now.get("pid") and not alive(pid) and not now.get("status") and (now.get("foreground") or {}).get("pid")
-        return now if ready and (now["pid"] != pid) else None
+        return now if now.get("state") == "finished" or ready and now["pid"] != pid else None
     back = until(20, shell_back)
-    for p in below:
-        try:
-            os.kill(p, signal.SIGTERM)
-        except OSError:
-            pass
+    for p, start in started(list(below)).items():
+        if below.get(p) == start:
+            try:
+                os.kill(int(p), signal.SIGTERM)
+            except OSError:
+                pass
     if not back:
         raise RuntimeError("シェルに戻らない")
+    if back["state"] == "finished":
+        raise RuntimeError("端末が閉じた")
     hc("send", "--json", address, command, env=plain_env())
 
     def resumed():
-        now = hc("get", "--json", address)
+        now = get()
         found = session_under(now.get("pid"))
         return (now, found) if found and found["sessionId"] == s["sessionId"] and now.get("status") else None
     up = until(60, resumed)
     if not up:
         raise RuntimeError("claude が起きてこない")
-    if not d.get("keep"):
-        hc("keep", "--json", address, "--off")
     if up[0]["status"].get("state") == "blocked":
         raise RuntimeError("起きたが、確認待ちで止まっている")
     return up[1].get("version")
@@ -375,9 +428,17 @@ def run(names):
                     skipped.append("%s: %s" % (label(d), why))
                 elif what == "go":
                     print("%s ..." % label(d), flush=True)
-                    done.append("%s: %s → %s" % (label(d), s.get("version"), restart(d, s)))
-            except (RuntimeError, OSError) as e:
-                hand = "。手で戻すなら: cd %s && claude --resume %s" % (shlex.quote(s["cwd"]), s["sessionId"]) if s else ""
+                    version = restart(d, s)
+                    note = "" if version == latest else "（入っている版 %s と違う）" % latest
+                    done.append("%s: %s → %s%s" % (label(d), s.get("version"), version, note))
+            except Busy:
+                if time.time() < deadline:
+                    waiting.append(address)
+                else:
+                    skipped.append("%s: 作業中" % label(d))
+            except Exception as e:
+                window = None if address == window else window
+                hand = "。手で戻すなら: cd %s && claude --resume %s" % (quoted(s["cwd"]), s["sessionId"]) if s else ""
                 failed.append("%s: %s%s" % (label(d), e, hand))
         if waiting == [window] and pending != [window]:
             deadline = time.time() + BUSY_WAIT
@@ -387,7 +448,8 @@ def run(names):
     parts = ["[kazami 起こし直し] Claude Code %s: 起こし直した %d、見送り %d、失敗 %d" % (latest, len(done), len(skipped), len(failed))]
     for title, rows in (("起こし直した", done), ("見送り", skipped), ("失敗", failed)):
         if rows:
-            parts.append(title + "\n" + "\n".join("- " + r for r in rows))
+            # A title or an error is text from elsewhere, and must not pass for lines or tags of the report.
+            parts.append(title + "\n" + "\n".join("- " + re.sub(r"[\x00-\x1f\x7f]+", " ", r).replace("<", "＜") for r in rows))
     text = "\n".join(parts)
     print(text, flush=True)
     os.makedirs(os.path.dirname(REPORT), exist_ok=True)
@@ -395,7 +457,13 @@ def run(names):
         f.write(text + "\n")
     if window:
         # Why tag it here: hc leaves out the tag for a sender that is no agent, and Kazami would show the report as the user's words.
-        hc("send", "--json", window, '<hc from="%s">%s</hc>' % (RUNNER, text), env=plain_env())
+        def sent():
+            try:
+                return hc("send", "--json", window, '<hc from="%s">%s</hc>' % (RUNNER, text), env=plain_env()) or True
+            except RuntimeError:
+                return None
+        # hc refuses it while the agent waits for an answer.
+        until(BUSY_WAIT, sent, every=5)
     return 1 if failed else 0
 
 
@@ -420,6 +488,8 @@ def main(args):
     if cmd == "run":
         return run(names)
     if cmd == "start":
+        # Both end here, in front of the caller, when something is wrong.
+        installed()
         targets(names)
         # Why a terminal with no parent: run from the window agent it would be part of what gets killed.
         hc("run", "--bg", "--json", "--rm", "--no-parent", "--no-notify", "--name", RUNNER, "--cwd", HOME, "--",
@@ -431,6 +501,9 @@ def main(args):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except RuntimeError as e:
+        sys.exit("kazami-restart: %s" % e)
 """#
 }
