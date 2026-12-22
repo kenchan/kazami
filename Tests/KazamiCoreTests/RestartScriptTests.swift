@@ -12,10 +12,13 @@ private final class Rig {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("kazami-restart-\(UUID().uuidString)")
         home = AgentHome(url: root.appendingPathComponent("home"))
         try home.ensure()
-        for dir in ["claude/sessions", "claude/projects/p", "bin", "agent"] {
+        for dir in ["claude/sessions", "claude/projects/p", "bin", "agent", "shellbin"] {
             try FileManager.default.createDirectory(at: root.appendingPathComponent(dir), withIntermediateDirectories: true)
         }
-        try script("claude", "echo '2.1.10 (Claude Code)'")
+        // The one on the script's own PATH is not the one the user's shell starts.
+        try script("claude", "echo '2.1.9 (Claude Code)'")
+        try script("../shellbin/claude", "echo '2.1.10 (Claude Code)'")
+        try script("shell", "echo 'Welcome 1.2.3'\nwhile [ \"$1\" != -c ]; do shift; done\nPATH=\(root.appendingPathComponent("shellbin").path):$PATH exec /bin/sh -c \"$2\"")
         try script("hc", "d=$(dirname \"$0\")\ncase $1 in ls) cat $d/ls;; get) cat $d/get;; attach) cat $d/screen;; esac")
         try write(["terminals": [["address": "t1", "name": "review"], ["address": "box/t2", "name": "far"]]], "bin/ls")
         try screen("❯ ")
@@ -68,7 +71,8 @@ private final class Rig {
         p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         p.arguments = [home.url.appendingPathComponent(Templates.restartScriptPath).path, "list"] + names
         p.environment = ProcessInfo.processInfo.environment.merging(
-            ["PATH": root.appendingPathComponent("bin").path + ":/usr/bin:/bin", "CLAUDE_CONFIG_DIR": root.appendingPathComponent("claude").path]) { $1 }
+            ["PATH": root.appendingPathComponent("bin").path + ":/usr/bin:/bin", "SHELL": root.appendingPathComponent("bin/shell").path,
+             "CLAUDE_CONFIG_DIR": root.appendingPathComponent("claude").path]) { $1 }
         let output = Pipe()
         p.standardOutput = output
         try p.run()

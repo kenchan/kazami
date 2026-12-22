@@ -27,7 +27,7 @@ extension Templates {
 Without names: every claude on another version than the installed one. A named terminal is
 restarted whatever its version, and even when that stops its background work.
 """
-import ctypes, glob, json, os, pty, re, select, shlex, shutil, signal, subprocess, sys, time
+import ctypes, glob, json, os, pty, pwd, re, select, shlex, shutil, signal, subprocess, sys, time
 
 HOME = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 CLAUDE = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
@@ -71,10 +71,19 @@ def load(path):
 
 
 def installed():
-    out = subprocess.run([tool("claude"), "--version"], capture_output=True, text=True).stdout.split()
-    if not out:
-        sys.exit("kazami-restart: claude --version が答えない")
-    return out[0]
+    """The version of the claude that a terminal's shell starts."""
+    # Why not the claude on this script's PATH: a program that hc starts gets the system's bare
+    # PATH, and what is found from there can be another installation than the shell's.
+    shell = os.environ.get("SHELL") or pwd.getpwuid(os.getuid()).pw_shell
+    try:
+        out = subprocess.run([shell, "-l", "-i", "-c", "claude --version"], capture_output=True, text=True,
+                             stdin=subprocess.DEVNULL, start_new_session=True, timeout=30).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        out = ""
+    found = re.findall(r"(\d+\.\d+\.\S+) \(Claude Code\)", out)
+    if not found:
+        sys.exit("kazami-restart: シェルの claude --version が答えない")
+    return found[-1]
 
 
 # --- processes ----------------------------------------------------------------
