@@ -115,6 +115,10 @@ import Testing
         #expect(try read(vault, "index.md") == Templates.sharedIndex)
     }
 
+    @Test func aDocumentBecomesStableWhenTheUserConfirmsIt() {
+        #expect(Templates.sharedRules.contains("作ったときは draft。verified を付けるときに stable にする"))
+    }
+
     @Test func theRulesHoldForAnyHome() {
         #expect(Templates.sharedRules.hasPrefix(Templates.sharedRulesHeading + "\n"))
         #expect(Templates.sharedRules.contains(Templates.sharedRulesMarker))
