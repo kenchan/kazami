@@ -637,7 +637,7 @@ struct MessageComposer: View {
 }
 
 /// A reply the user writes when none of the offered answers fits. The text stays when
-/// `onSend` does not take it.
+/// `onSend` returns false; a send that fails later keeps it in the chat instead.
 struct FreeReplyField: View {
     let placeholder: String
     let reply: ReplyDraft
@@ -649,7 +649,9 @@ struct FreeReplyField: View {
     }
 
     private func send() {
-        if onSend(reply.text) { reply.text = "" }
+        guard onSend(reply.text) else { return }
+        reply.text = ""
+        reply.focus.wrappedValue = .chat
     }
 }
 

@@ -84,10 +84,14 @@ final class AgentSession: ObservableObject {
     }
 
     /// A reply the user wrote in a suggestion's bubble instead of pressing a button.
-    /// Returns false, and does nothing, when there is no text or no agent to send it to yet.
+    /// Returns false, and leaves the suggestion unanswered, when there is no text or the agent is not running.
     func reply(to message: ChatMessage, text: String) -> Bool {
         let reply = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !reply.isEmpty, address != nil else { return false }
+        guard !reply.isEmpty else { return false }
+        guard address != nil, Delivery.reachesAgent(status: status, exited: exited) else {
+            addLocalNote("エージェントが動いていないので、返事を送れませんでした。端末で開いて確かめてください")
+            return false
+        }
         answered[message.id] = reply
         attention = false
         guard var finding = patrolFindings[message.id] else {
