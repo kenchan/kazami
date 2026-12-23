@@ -195,7 +195,7 @@ final class FloatingCharacterController {
         let look = CharacterLook.of(session)
         let cue = voice?.cue
         view.image = look.sprite(size: size, mood: session.displayMood, phase: cue == .hearing ? voice?.animationPhase ?? 0 : (session.mood == .working ? phase : 0.25), voice: cue)
-        view.toolTip = "\(session.config.name) — \(cue.map(VoiceInput.describe) ?? (session.attention ? "見回りで気づいたことがあります" : session.status?.msg ?? session.mood.rawValue))"
+        view.toolTip = "\(session.config.name) — \(cue.map(VoiceInput.describe) ?? (session.attention ? "見回りで気づいたことがあります" : session.status?.msg ?? session.status?.title ?? "動いていません"))"
     }
 
     private static func savedOrigin() -> NSPoint? {

@@ -31,12 +31,13 @@ struct ChatView: View {
     @State private var hasUnseen = false
 
     private var agentName: String { session.config.name }
+    private var blocked: Bool { session.status?.state == "blocked" }
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider()
-            if session.status?.state == "blocked" {
+            if blocked {
                 BlockedBanner(status: session.status) { session.openInTerminal() }
             }
             if let problem = session.transcriptProblem {
@@ -68,16 +69,20 @@ struct ChatView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(agentName).font(.headline)
                 HStack(spacing: 4) {
-                    StatusDot(state: session.exited ? "exited" : session.status?.state)
-                    Text(statusLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    StatusDot(state: session.exited ? "exited" : session.status?.state).accessibilityHidden(true)
+                    Text(statusLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer()
-            Button("端末で開く") { session.openInTerminal() }
-                .disabled(session.address == nil)
+            if !blocked {
+                Button("端末で開く") { session.openInTerminal() }
+                    .disabled(session.address == nil)
+            }
             Button { showingJournal = true } label: { Image(systemName: "book") }
+                .accessibilityLabel("見回りの記録")
                 .help("見回りの記録（journal）")
             Button { showingSettings = true } label: { Image(systemName: "gearshape") }
+                .accessibilityLabel("設定")
                 .help("設定")
         }
         .padding(10)
@@ -88,7 +93,7 @@ struct ChatView: View {
         if let error = session.lastError { return error }
         if session.address == nil { return "起こしています…" }
         guard let status = session.status else { return session.transcriptPath == nil ? "会話ログを探しています" : "" }
-        return [status.state, status.msg].compactMap { $0 }.joined(separator: " · ")
+        return status.summary
     }
 
     private var transcript: some View {
@@ -107,7 +112,7 @@ struct ChatView: View {
                                           onAnswer: { session.respond(to: m, accept: $0) },
                                           onReply: { session.reply(to: m, text: $0) })
                         } else {
-                            Bubble(message: m, agentName: agentName, userName: session.config.userName,
+                            Bubble(message: m,
                                    question: session.questionState(of: m),
                                    reply: replyDraft(for: m),
                                    onChoose: { session.choose($0, for: m) },
@@ -265,8 +270,6 @@ struct NewMessagesButtonStyle: ButtonStyle {
 
 struct Bubble: View {
     let message: ChatMessage
-    let agentName: String
-    let userName: String?
     var question: QuestionState? = nil
     var reply: ReplyDraft? = nil
     var onChoose: ((String) -> Bool)? = nil
@@ -278,11 +281,11 @@ struct Bubble: View {
     var body: some View {
         switch message.speaker {
         case .note:
-            Text(message.text).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+            Text(message.text).font(.subheadline).foregroundStyle(message.isLocalNote ? .primary : .secondary).frame(maxWidth: .infinity)
         case .user:
             HStack {
                 Spacer(minLength: 40)
-                bubble(fill: Color.accentColor, foreground: .white, label: userName)
+                bubble(fill: Color.accentColor, foreground: .white, label: nil)
             }
         case .agent:
             HStack {
@@ -296,7 +299,7 @@ struct Bubble: View {
             }
         case .peer(let from):
             HStack {
-                bubble(fill: Color.orange.opacity(0.15), foreground: .primary, label: from,
+                bubble(fill: Color.secondary.opacity(0.12), foreground: .primary, label: from,
                        link: from.split(separator: " ").first.map(String.init).flatMap { terminals[$0] }.map { Linkify.focusURL(terminal: $0) })
                 Spacer(minLength: 40)
             }
@@ -315,12 +318,13 @@ struct Bubble: View {
     private func bubble(fill: Color, foreground: Color, label: String?, link: URL? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             if let label {
-                if let link {
-                    (Text("\(label)  ") + LinkIcons.text(for: .terminal) + Text(" Herdr で開く")).font(.caption2).foregroundStyle(Color.orange)
-                        .onTapGesture { openURL(link) }
-                        .help("Herdr でこの端末を前に出す")
-                } else {
-                    Text(label).font(.caption2).foregroundStyle(foreground.opacity(0.7))
+                HStack(spacing: 8) {
+                    Text(label).font(.subheadline)
+                    if let link {
+                        Button { openURL(link) } label: { LinkIcons.text(for: .terminal) + Text(" Herdr で開く") }
+                            .controlSize(.small)
+                            .help("Herdr でこの端末を前に出す")
+                    }
                 }
             }
             if folds, !expanded, let preview = message.foldedPreview() {
@@ -329,7 +333,7 @@ struct Bubble: View {
                 Button { expanded = true } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(preview).lineLimit(1).foregroundStyle(foreground)
-                        Text("全文 \(Image(systemName: "chevron.down"))").font(.caption2).foregroundStyle(.secondary)
+                        Text("全文 \(Image(systemName: "chevron.down"))").font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
                 .buttonStyle(.plain)
@@ -341,13 +345,13 @@ struct Bubble: View {
                 ChoiceButtons(options: choices.options, state: question, reply: reply, onChoose: onChoose, onClose: onClose)
             } else if message.speaker == .user, let target = ReplyTarget.parse(message.text) {
                 Text("\(Image(systemName: "arrowshape.turn.up.left")) \(target.label)")
-                    .font(.caption2).foregroundStyle(foreground.opacity(0.8))
+                    .font(.subheadline).foregroundStyle(foreground)
                 MessageText(text: target.body, color: textColor)
             } else {
                 MessageText(text: message.text, color: textColor)
                 if folds, message.foldedPreview() != nil {
                     Button { expanded = false } label: {
-                        Text("畳む \(Image(systemName: "chevron.up"))").font(.caption2).foregroundStyle(.secondary)
+                        Text("畳む \(Image(systemName: "chevron.up"))").font(.subheadline).foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
                 }
@@ -435,7 +439,6 @@ extension LinkKind {
         }
     }
 
-    var color: Color { self == .terminal ? .orange : .accentColor }
 }
 
 /// Icons drawn before links, looked up once per kind.
@@ -453,7 +456,7 @@ enum LinkIcons {
         } else if let symbol = NSImage(systemSymbolName: kind.symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(textStyle: .body)) {
             let size = CGSize(width: symbol.size.width + 0.5, height: symbol.size.height)
-            attachment.image = drawn(symbol, in: size, tint: NSColor(kind.color))
+            attachment.image = drawn(symbol, in: size, tint: .controlAccentColor)
             // Why not -2.5 for all: the tallest symbols would make their lines taller.
             attachment.bounds = CGRect(origin: CGPoint(x: 0, y: min(-2.5, NSFont.preferredFont(forTextStyle: .body).pointSize - size.height)), size: size)
         } else {
@@ -478,7 +481,7 @@ enum LinkIcons {
 
     static func text(for kind: LinkKind) -> Text {
         if let image = image(for: kind) { return Text(Image(nsImage: image)).baselineOffset(-2) }
-        return Text(Image(systemName: kind.symbol)).foregroundColor(kind.color)
+        return Text(Image(systemName: kind.symbol)).foregroundColor(.accentColor)
     }
 
     private static func image(for kind: LinkKind) -> NSImage? {
@@ -519,14 +522,18 @@ struct PendingBubble: View {
                     .textSelection(.enabled)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .foregroundStyle(.white)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Color.accentColor.opacity(item.isFailed ? 0.3 : 0.55)))
-                HStack(spacing: 4) {
-                    Text(caption).font(.caption2).foregroundStyle(item.isFailed ? .red : .secondary)
+                    .foregroundStyle(item.isFailed ? Color.primary : .white)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(item.isFailed ? Color.secondary.opacity(0.12) : Color.accentColor))
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     if item.isFailed {
-                        Button("消す", action: onDismiss).buttonStyle(.link).font(.caption2)
+                        Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).accessibilityHidden(true)
+                        Text(caption)
+                        Button("消す", action: onDismiss).buttonStyle(.link)
+                    } else {
+                        Text(caption).foregroundStyle(.secondary)
                     }
                 }
+                .font(.subheadline)
             }
         }
     }
@@ -559,9 +566,9 @@ struct BlockedBanner: View {
     var body: some View {
         HStack {
             Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
-            Text(status?.msg ?? "確認を待っています（\(status?.kind ?? "blocked")）").lineLimit(2)
+            Text(status?.msg ?? "確認を待っています").lineLimit(2)
             Spacer()
-            Button("端末で開く", action: onOpen).buttonStyle(.borderedProminent)
+            Button("端末で答える", action: onOpen).buttonStyle(.borderedProminent)
         }
         .padding(10)
         .background(Color.orange.opacity(0.12))
@@ -756,28 +763,25 @@ struct FreeReplyField: View {
 }
 
 /// The options under an agent's reply, sent as the user's answer when pressed. They stay
-/// pressable until answered from this bubble, closed or a day old; after that the options
-/// stay in view, the chosen one marked, with a line that says what happened.
+/// pressable until answered from this bubble, closed or a day old; after that one line
+/// says what happened, and opens to the options with the chosen one marked.
 struct ChoiceButtons: View {
     let options: [String]
     let state: QuestionState
     let reply: ReplyDraft
     let onChoose: (String) -> Bool
     var onClose: () -> Void = {}
+    @State private var expanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                    if state == .open {
+            switch state {
+            case .open:
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                         Button { _ = onChoose(option) } label: { label(option) }
                             .buttonStyle(ChoiceButtonStyle())
-                    } else {
-                        label(option, mark: chosen == option ? "checkmark.circle.fill" : nil)
-                            .modifier(ChoiceChrome(emphasis: chosen == option ? .chosen : .faded))
                     }
-                }
-                if state == .open {
                     Button(action: onClose) {
                         Label("もういい（何も送らずに閉じる）", systemImage: "xmark")
                             .foregroundStyle(.secondary)
@@ -785,23 +789,24 @@ struct ChoiceButtons: View {
                     .buttonStyle(ChoiceButtonStyle())
                     .help("この問いには答えずに閉じます。エージェントには何も届きません")
                 }
-            }
-            switch state {
-            case .open:
                 FreeReplyField(placeholder: "ほかの答えを書く（この問いへの答えとして届きます）", reply: reply, onSend: onChoose)
             case .answered(let answer):
-                if options.contains(answer) {
-                    status("checkmark.circle", "答えた")
-                } else {
-                    status("pencil", "書いて答えた: \(answer)")
-                }
+                outcome(answer, symbol: "checkmark.circle.fill", tint: .accentColor)
             case .closed:
-                status("xmark.circle", "答えずに閉じた（何も送っていない）")
+                outcome("答えずに閉じた", symbol: "xmark.circle")
             case .expired:
-                status("clock", "答えないまま1日たったので閉じた")
+                outcome("答えないまま1日たったので閉じた", symbol: "clock")
+            }
+            if state != .open, expanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                        label(option, mark: chosen == option ? "checkmark.circle.fill" : nil)
+                            .modifier(ChoiceChrome(emphasis: chosen == option ? .chosen : .faded))
+                    }
+                }
             }
         }
-        .padding(.top, 10)
+        .padding(.top, state == .open ? 10 : 4)
         .padding(.bottom, 2)
     }
 
@@ -817,8 +822,31 @@ struct ChoiceButtons: View {
         }
     }
 
-    private func status(_ symbol: String, _ text: String) -> some View {
-        Label(text, systemImage: symbol).font(.caption).foregroundStyle(.secondary)
+    private func outcome(_ text: String, symbol: String, tint: Color = .secondary) -> some View {
+        Button { expanded.toggle() } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: symbol).foregroundStyle(tint)
+                Text(text).lineLimit(expanded ? nil : 1).multilineTextAlignment(.leading)
+                Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.subheadline).foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(expanded ? "選択肢を表示中" : "選択肢は畳んである")
+        .help(expanded ? "押すと選択肢を畳みます" : "押すと元の選択肢を開きます")
+    }
+}
+
+/// What the user answered to a suggestion.
+struct AnsweredLine: View {
+    let answer: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor).accessibilityHidden(true)
+            Text(answer).textSelection(.enabled)
+        }
+        .padding(.top, 4)
     }
 }
 
@@ -868,10 +896,10 @@ struct FindingBubble: View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
                 Label(finding.map { ($0.title == nil ? "見回り・" : "ルーチン・") + $0.displayTitle } ?? "見回り", systemImage: icon)
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.subheadline)
                 MessageText(text: message.text)
                 if let answer {
-                    Text("→ \(answer)").font(.caption).foregroundStyle(.secondary)
+                    AnsweredLine(answer: answer)
                 } else {
                     HStack {
                         Button("やって") { onAnswer(true) }.buttonStyle(.borderedProminent)
@@ -882,8 +910,7 @@ struct FindingBubble: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Color.accentColor.opacity(0.12)))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.accentColor.opacity(0.35)))
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color(nsColor: .controlBackgroundColor)))
             Spacer(minLength: 40)
         }
     }
@@ -910,10 +937,10 @@ struct BriefingBubble: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
-                Label("はじめまして", systemImage: "hand.wave").font(.caption2).foregroundStyle(.secondary)
+                Label("はじめまして", systemImage: "hand.wave").font(.subheadline)
                 MessageText(text: message.text)
                 if let answer {
-                    Text("→ \(answer)").font(.caption).foregroundStyle(.secondary)
+                    AnsweredLine(answer: answer)
                 } else {
                     ForEach(RoutineCatalog.all) { r in
                         Toggle(isOn: Binding(get: { selection.contains(r.id) }, set: { on in
@@ -933,13 +960,12 @@ struct BriefingBubble: View {
                         Button("今はいい") { onEnable([]) }
                     }
                     FreeReplyField(placeholder: "ほかの返事を書く（窓口に届きます）", reply: reply, onSend: onReply)
-                    Text("あとで設定画面からも入れ切りできます").font(.caption2).foregroundStyle(.secondary)
+                    Text("あとで設定画面からも入れ切りできます").font(.subheadline).foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Color.accentColor.opacity(0.12)))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.accentColor.opacity(0.35)))
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color(nsColor: .controlBackgroundColor)))
             Spacer(minLength: 40)
         }
     }

@@ -12,6 +12,24 @@ public struct AgentStatus: Codable, Equatable, Sendable {
         self.kind = kind
         self.app = app
     }
+
+    /// The state in the user's words; a state Kazami does not know stays as hc says it.
+    public var title: String {
+        switch state {
+        case "working": "作業中"
+        case "blocked": "確認待ち"
+        case "error": "エラー"
+        case "idle", "done": "待機中"
+        default: state
+        }
+    }
+
+    /// The line under the agent's name. Only an error brings its message: the chat shows
+    /// what the agent works on or waits for elsewhere.
+    public var summary: String {
+        guard state == "error", let msg, !msg.isEmpty else { return title }
+        return "\(title) · \(msg)"
+    }
 }
 
 public struct TerminalSummary: Codable, Identifiable, Equatable, Sendable {
