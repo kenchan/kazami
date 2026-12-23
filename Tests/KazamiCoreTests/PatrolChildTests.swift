@@ -138,6 +138,7 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         c.userName = "ハルさん"
         try h.saveConfig(c)
         let env = ["KAZAMI_PATROL_NOW": "2026-12-16T11:31:00"]
+        _ = try patrol(h, ["gate"], env: env)
         let actions = try patrol(h, ["task", "actions"], env: env).out
         #expect(actions.hasPrefix("[kazami heartbeat] 待ちの巡回 2026-12-16(水) 11:31 きっかけ: 定期"))
         #expect(HeartbeatPrompt.isPrompt(actions) && actions.contains("ハルさんの判断待ち") && actions.contains("PATROL-ACTIONS.md"))
@@ -200,6 +201,224 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         let pending = try String(contentsOf: h.url.appendingPathComponent(".kazami/patrol/pending.jsonl"), encoding: .utf8)
         #expect(pending.contains("other（O）が終了") && pending.contains("grand（G）が確認待ち"))
         #expect(try patrol(h, ["gate"], env: ["KAZAMI_PATROL_NOW": "2026-12-18T10:00:00"]).out.contains("other（O）が終了"))
+    }
+}
+
+/// Runs of the waiting patrol that overlap, as when the Mac slept through several of them.
+@Suite struct PatrolOverlapTests {
+    private func at(_ time: String) -> [String: String] { ["KAZAMI_PATROL_NOW": "2026-12-23T\(time)"] }
+
+    /// Starts one run as its subagent does. Returns the arguments its instructions give for `finding`,
+    /// or nil when they say that the run is not needed.
+    private func start(_ home: AgentHome, _ time: String) throws -> [String]? {
+        let text = try patrol(home, ["task", "actions"], env: at(time)).out
+        guard let command = text.firstMatch(of: #/kazami-patrol (finding actions[^`]*)`/#)?.1 else {
+            #expect(text.hasPrefix("始める回が無い") && text.contains("HEARTBEAT_OK"))
+            return nil
+        }
+        return command.split(separator: " ").map { $0.trimmingCharacters(in: ["'"]) }
+    }
+
+    private func gate(_ home: AgentHome, _ time: String, _ reasons: String...) throws -> String {
+        try patrol(home, ["gate"] + reasons, env: at(time)).out
+    }
+
+    private func texts(_ home: AgentHome) -> [String] { PatrolStore(home: home).findings(since: .distantPast).map(\.text) }
+
+    @Test func twoRunsThatStartTogetherAfterSleepBecomeOne() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        #expect(try gate(h, "13:42:00").hasPrefix("run"))
+        #expect(try gate(h, "14:20:00").hasPrefix("run"))
+        let first = try #require(try start(h, "14:20:43"))
+        #expect(try start(h, "14:20:53") == nil)
+        let saved = try patrol(h, first, stdin: "PR 2本がレビュー待ち", env: at("14:21:47"))
+        #expect(saved.status == 0 && saved.out.hasPrefix("書いた:"))
+        #expect(texts(h) == ["PR 2本がレビュー待ち"])
+    }
+
+    @Test func aSubagentThatStartsAfterTheOtherSavedDoesNotRun() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        _ = try gate(h, "13:42:00")
+        _ = try gate(h, "14:20:00")
+        let first = try #require(try start(h, "14:20:10"))
+        _ = try patrol(h, first, stdin: "提案", env: at("14:21:30"))
+        #expect(try start(h, "14:21:40") == nil)
+    }
+
+    @Test func aRunThatSleptIsRefusedOnceANewerOneIsAllowed() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        _ = try gate(h, "13:04:00")
+        let older = try #require(try start(h, "13:04:36"))
+        _ = try gate(h, "14:20:00")
+        let newer = try #require(try start(h, "14:20:43"))
+        let refused = try patrol(h, older, stdin: "古い回", env: at("14:21:47"))
+        #expect(refused.status != 0 && refused.out.hasPrefix("断った:"))
+        #expect(try patrol(h, newer, stdin: "新しい回", env: at("14:21:53")).status == 0)
+        #expect(texts(h) == ["新しい回"])
+    }
+
+    @Test func aRunThatTookTooLongIsRefusedEvenWithNoNewerRun() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        _ = try gate(h, "13:04:00")
+        let run = try #require(try start(h, "13:04:36"))
+        #expect(try patrol(h, run, stdin: "古い情報", env: at("14:22:00")).out.hasPrefix("断った:"))
+        #expect(texts(h) == [])
+    }
+
+    @Test func theInstructionsSayHowToEndARunAndWhatARefusalMeans() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        _ = try gate(h, "10:00:00")
+        let text = try patrol(h, ["task", "actions"], env: at("10:00:10")).out
+        #expect(text.contains(#/`echo HEARTBEAT_OK \| \S+/bin/kazami-patrol finding actions --run \w+ '定期'`/#))
+        #expect(text.contains("「断った:」"))
+    }
+
+    @Test func theGateWaitsForARunningPatrolAndKeepsTheReason() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        #expect(try gate(h, "10:00:00").hasPrefix("run"))
+        #expect(try gate(h, "10:00:05", "t9（web）が確認待ち").hasPrefix("skip: 前の回"))
+        let run = try #require(try start(h, "10:00:10"))
+        #expect(try gate(h, "10:01:00").hasPrefix("skip: 前の回"))
+        _ = try patrol(h, run, stdin: "提案", env: at("10:01:30"))
+        let next = try gate(h, "10:02:00")
+        #expect(next.hasPrefix("run") && next.contains("t9（web）が確認待ち"))
+    }
+
+    @Test func aRunWithNothingToSayEndsToo() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        _ = try gate(h, "10:00:00")
+        let run = try #require(try start(h, "10:00:10"))
+        #expect(try patrol(h, run, stdin: "HEARTBEAT_OK\n", env: at("10:01:00")).status == 0)
+        #expect(try gate(h, "10:01:10").hasPrefix("run"))
+        #expect(texts(h) == [])
+    }
+
+    @Test func anOlderRunWithNothingToSayDoesNotEndTheNewerOne() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        _ = try gate(h, "10:00:00")
+        let older = try #require(try start(h, "10:00:00"))
+        _ = try gate(h, "10:20:00")
+        let newer = try #require(try start(h, "10:20:10"))
+        _ = try patrol(h, older, stdin: "HEARTBEAT_OK", env: at("10:21:00"))
+        #expect(try gate(h, "10:21:10").hasPrefix("skip: 前の回"))
+        #expect(try patrol(h, newer, stdin: "提案", env: at("10:21:20")).status == 0)
+    }
+
+    @Test func aRunThatNeverStartsOrNeverEndsStopsHoldingTheGate() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        _ = try gate(h, "10:00:00")
+        #expect(try gate(h, "10:09:00").hasPrefix("skip: 前の回"))
+        #expect(try gate(h, "10:15:00").hasPrefix("run"))
+        _ = try start(h, "10:15:10")
+        #expect(try gate(h, "10:24:00").hasPrefix("skip: 前の回"))
+        #expect(try gate(h, "10:30:00").hasPrefix("run"))
+    }
+
+    @Test func aManualRunReplacesTheOneRunning() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        _ = try gate(h, "10:00:00")
+        let older = try #require(try start(h, "10:00:00"))
+        #expect(try gate(h, "10:00:30", "手動").hasPrefix("run きっかけ: 手動"))
+        #expect(try patrol(h, older, stdin: "前の回", env: at("10:01:00")).status != 0)
+        let manual = try #require(try start(h, "10:01:10"))
+        #expect(try patrol(h, manual, stdin: "手動の回", env: at("10:02:00")).status == 0)
+        #expect(texts(h) == ["手動の回"])
+    }
+
+    @Test func aRunSavesOneFindingAndOnlyWithItsNumber() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        _ = try gate(h, "10:00:00")
+        let run = try #require(try start(h, "10:00:00"))
+        #expect(try patrol(h, ["finding", "actions", "定期"], stdin: "番号なし", env: at("10:00:30")).status != 0)
+        #expect(try patrol(h, run, stdin: "1つめ", env: at("10:01:00")).status == 0)
+        #expect(try !patrol(h, run, stdin: "2つめ", env: at("10:01:10")).out.contains("書いた:"))
+        let found = PatrolStore(home: h).findings(since: .distantPast)
+        #expect(found.map(\.text) == ["1つめ"] && found.first?.reasons == ["定期"])
+    }
+
+    @Test func aRunThatSaidNothingCannotSaveLater() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        _ = try gate(h, "10:00:00")
+        let run = try #require(try start(h, "10:00:10"))
+        _ = try patrol(h, run, stdin: "HEARTBEAT_OK", env: at("10:01:00"))
+        let late = try patrol(h, run, stdin: "やっぱり提案", env: at("10:01:10"))
+        #expect(late.status != 0 && late.out.hasPrefix("断った:") && texts(h) == [])
+    }
+
+    @Test func aTaskNoGateAllowedDoesNotStart() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        #expect(try start(h, "10:00:00") == nil)
+        _ = try gate(h, "10:00:00")
+        let run = try #require(try start(h, "10:00:10"))
+        #expect(try start(h, "10:00:20") == nil)
+        #expect(try patrol(h, run, stdin: "提案", env: at("10:01:00")).status == 0)
+    }
+
+    @Test func aManualRunBeforeTheFirstSubagentStartsMakesOneManualRun() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        _ = try gate(h, "10:00:00")
+        _ = try gate(h, "10:00:05", "手動")
+        #expect(try #require(try start(h, "10:00:10")).last == "手動")
+        #expect(try start(h, "10:00:11") == nil)
+    }
+
+    @Test func gateTaskAndFindingWaitForTheLock() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        _ = try gate(h, "10:00:00")
+        let run = try #require(try start(h, "10:00:10"))
+        let fd = open(h.url.appendingPathComponent(".kazami/patrol/actions-run.lock").path, O_RDWR)
+        try #require(fd >= 0 && flock(fd, LOCK_EX) == 0)
+        let waiting = try [["gate", "t9（web）が確認待ち"], ["task", "actions"], run].map { args in
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            p.arguments = [h.url.appendingPathComponent(Templates.patrolScriptPath).path] + args
+            p.environment = ProcessInfo.processInfo.environment.filter { $0.key != "HC_TERMINAL_ID" }.merging(at("10:01:00")) { $1 }
+            let input = Pipe()
+            p.standardInput = input
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            try p.run()
+            input.fileHandleForWriting.write(Data("提案".utf8))
+            try input.fileHandleForWriting.close()
+            return p
+        }
+        Thread.sleep(forTimeInterval: 1.5)
+        #expect(waiting.map(\.isRunning) == [true, true, true])
+        #expect(texts(h) == [])
+        close(fd)
+        waiting.forEach { $0.waitUntilExit() }
+        #expect(waiting.map(\.terminationStatus) == [0, 0, 0] && texts(h) == ["提案"])
+    }
+
+    @Test func routinesRunWhileAWaitingPatrolRuns() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        var c = h.loadConfig()
+        c.briefedAt = Date()
+        try h.saveConfig(c)
+        try writeRoutine(h, "prep", schedule: "every 30m 08:30-18:30")
+        _ = try gate(h, "10:00:00")
+        _ = try start(h, "10:00:10")
+        #expect(lines(try patrol(h, ["due"], env: at("10:01:00")).out) == ["routine prep"])
+        _ = try patrol(h, ["task", "routine", "prep"], env: at("10:01:00"))
+        #expect(try patrol(h, ["finding", "routine", "prep"], stdin: "会議の資料", env: at("10:45:00")).status == 0)
+        #expect(try patrol(h, ["finding", "improve", "昨日の分"], stdin: "効率化", env: at("10:45:10")).status == 0)
+        #expect(texts(h) == ["会議の資料", "効率化"])
     }
 }
 
