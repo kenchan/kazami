@@ -232,10 +232,10 @@ install() {
     fi
     app_state="The new version is installed${backup:+; the one before is $backup, and --rollback puts it back}."
     did "replaced the app"
+    launch || die "cannot open $app"
     trap 'die interrupted' INT TERM HUP
 
     cmp "$source/$binary" "$app/$binary" || die "the installed app differs from $source"
-    launch || die "cannot open $app"
     for i in $(seq 20); do
         ! running || return 0
         sleep 0.5

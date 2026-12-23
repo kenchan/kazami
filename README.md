@@ -50,7 +50,8 @@ scripts/install-app --rollback                    # put the version before back
 It stops with the app untouched when a head is not the given commit, a check or test fails
 or has not finished, `main` has local changes, or the new app's signature is not valid.
 Then it says why and how far it got; the same command goes on from there. When Kazami does
-not quit or the swap itself fails, the old version stays or is put back, and is opened again.
+not quit or the swap itself fails, the old version stays or is put back, and is opened again if
+it had quit.
 
 The replaced version stays as `Kazami.app.<date>`, with a letter from the second one of a
 day on. Nothing removes these. `--rollback` keeps the version it replaces too, so a second

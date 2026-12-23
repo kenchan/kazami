@@ -29,10 +29,10 @@ private final class Rig {
             """)
         try stub("pgrep", "[ ! -e $d/no-pgrep ] || exit 3\n[ -e $d/running ]")
         try stub("date", "echo 20260102")
-        try stub("osascript", "[ -e $d/stuck ] || rm $d/running\n[ ! -e $d/no-reply ]")
+        try stub("osascript", "[ ! -e $d/slow ] || exit 0\n[ -e $d/stuck ] || rm $d/running\n[ ! -e $d/no-reply ]")
         try stub("open", "[ ! -e $d/no-open ] || exit 1\nenv > $d/open-env; [ -e $d/crash ] || touch $d/running")
         try stub("codesign", "[ ! -e $d/unsigned ]")
-        try stub("sleep", "")
+        try stub("sleep", "[ ! -e $d/slow ] || rm $d/running $d/slow")
         try stub("mv", "for to; do :; done\nif grep -qxF \"$1\" $d/no-mv 2>/dev/null; then exit 1; fi\n/bin/mv \"$@\"")
         try sh("""
             git init -q --bare -b main origin.git
@@ -257,12 +257,32 @@ private final class Rig {
             #expect(try rig.apps.first == "Kazami.app=\(version)", "\(command)")
             #expect(try !rig.apps.contains("Kazami.app.lock="), "\(command)")
             #expect(rig.isRunning, "\(command)")
-            if command.hasPrefix("mv") {
+            if version == "base" {
                 #expect(status == 0, "\(rig.output)")
             } else {
                 #expect(status == 1 && rig.output.contains("Stopped: interrupted"), "\(command): \(rig.output)")
             }
         }
+    }
+
+    @Test func aKazamiThatQuitsAfterTheSignalIsOpenedAgain() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        try rig.touch("signal", "osascript -e")
+        try rig.touch("slow")
+        #expect(try rig.install() == 1)
+        #expect(rig.output.contains("Stopped: interrupted") && rig.output.contains("It was opened again."), "\(rig.output)")
+        #expect(try rig.isRunning && rig.apps.first == "Kazami.app=old")
+    }
+
+    @Test func aSignalWhileTheNewVersionStartsIsReported() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        try rig.touch("crash")
+        try rig.touch("signal", "sleep 0.5")
+        #expect(try rig.install() == 1)
+        #expect(rig.output.contains("Stopped: interrupted") && rig.output.contains("The new version is installed"), "\(rig.output)")
+        #expect(try rig.apps == ["Kazami.app=base", "Kazami.app.\(rig.today)=old"])
     }
 
     @Test func aFailureAfterTheSwapSaysThatTheNewVersionIsInstalled() throws {
