@@ -7,6 +7,9 @@ public struct ScrollFollow: Sendable {
     /// Something arrived that the chat did not move to show.
     public private(set) var unseen = false
 
+    /// The chat went to an earlier message, and the user has not moved it since.
+    private var held = false
+
     static let tolerance: CGFloat = 24
     /// The first point in view when the user's scroll began or last moved, or the chat was at its end.
     private var scrolledTop: CGFloat = 0
@@ -32,6 +35,8 @@ public struct ScrollFollow: Sendable {
     // of an older mouse starts to turn.
     public mutating func settled(top: CGFloat, toEnd distance: CGFloat) {
         if distance <= Self.tolerance { scrolledTop = top }
+        // Why not follow again when the end is in view: it still is when the move away starts.
+        if held { return }
         moved(toEnd: distance, byUser: false)
     }
 
@@ -44,6 +49,7 @@ public struct ScrollFollow: Sendable {
     // Why not every step as the user leaving the end: steps go on while a flick to the end
     // runs out, and a message arriving then puts the end out of view.
     public mutating func scrolled(top: CGFloat, toEnd distance: CGFloat) {
+        held = false
         moved(toEnd: distance, byUser: top < scrolledTop)
         scrolledTop = top
     }
@@ -57,11 +63,13 @@ public struct ScrollFollow: Sendable {
 
     /// The user asked for an earlier message.
     public mutating func leave() {
+        held = true
         following = false
     }
 
     /// The user asked for the end: they sent something, or pressed the button that goes there.
     public mutating func jump() {
+        held = false
         following = true
         unseen = false
     }

@@ -79,13 +79,21 @@ import Testing
         #expect(!f.following)
     }
 
-    @Test func goingToAnEarlierMessageStaysThere() {
+    @Test func goingToAnEarlierMessageStaysThereUntilTheUserMovesTheChat() {
         var f = ScrollFollow()
         f.leave()
+        f.settled(top: 1000, toEnd: 0)
         f.settled(top: 100, toEnd: 900)
         let moves9 = f.arrived(writing: false)
         #expect(!moves9)
         #expect(f.unseen)
+        f.scrolled(top: 1000, toEnd: 0)
+        #expect(f.following && !f.unseen)
+        f.leave()
+        f.jump()
+        f.settled(top: 900, toEnd: 100)
+        f.settled(top: 1000, toEnd: 0)
+        #expect(f.following)
     }
 
     @Test func aStepTheViewReportsFirstStillLeavesTheEnd() {
