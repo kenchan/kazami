@@ -64,7 +64,7 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
 
     @Test func slashCommandIsANote() {
         let entries = TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"content":"<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>"}}"#))
-        #expect(entries == [.message(ChatMessage(id: "u", speaker: .note, text: "/clear"))])
+        #expect(entries == [.command(ChatMessage(id: "u", speaker: .note, text: "/clear"))])
     }
 
     @Test func interruptionMarkerIsANote() {
@@ -237,7 +237,7 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         #expect(c.pending.map(\.text) == ["ねえ"])
     }
 
-    @Test func replyToAScheduledPromptIsNotTakenAsAHeartbeats() {
+    @Test func replyToAScheduledPromptIsNotTakenAsAHeartbeat() {
         var c = Conversation()
         c.apply([.message(ChatMessage(id: "h", speaker: .user, text: "[kazami heartbeat] 14:00"))])
         c.apply(scheduledFire("水やり") + [.message(ChatMessage(id: "a", speaker: .agent, text: "水をやる時間です"))])
@@ -254,7 +254,7 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         return TranscriptDecoder.decode(line: try! JSONSerialization.data(withJSONObject: obj.merging(extra) { $1 }))
     }
 
-    @Test(arguments: [("/review", nil), ("/review ", ""), ("/review の結果を閉じて", "の結果を閉じて"),
+    @Test(arguments: [("/review", nil), ("/review", ""), ("/review の結果を閉じて", "の結果を閉じて"),
                       ("/review  1行目\n2行目 <b>", "1行目\n2行目 <b>")] as [(String, String?)])
     func sentCommandBecomesTheLeadsBubble(sent: String, args: String?) {
         var c = Conversation()
@@ -290,6 +290,33 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         #expect(c.pending.map(\.text) == ["/review A"])
         c.apply(promptCommand("review", args: "C") + promptCommand("reviewer", args: "A"))
         #expect(c.pending.map(\.text) == ["/review A"])
+    }
+
+    @Test func oneRecordClearsOneOfTwoSameCommands() {
+        for name in ["pdf", "tools:pdf"] {
+            var c = Conversation()
+            c.addPending("/pdf 表を読む")
+            c.addPending("/pdf 表を読む")
+            c.apply(promptCommand(name, args: "表を読む"))
+            #expect(c.pending.count == 1)
+        }
+    }
+
+    @Test func onlyACommandRecordMatchesACommandLoosely() {
+        var c = Conversation()
+        c.addPending("/review 全部")
+        c.apply([.message(ChatMessage(id: "p", speaker: .peer("t1 x"), text: "/review")),
+                 .message(ChatMessage(id: "u", speaker: .user, text: "/review"))])
+        #expect(c.pending.map(\.text) == ["/review 全部"])
+        #expect(c.messages.map(\.text) == ["/review", "/review"])
+    }
+
+    @Test func commandTypedInTheTerminalIsTheLeads() {
+        var c = Conversation()
+        c.apply(promptCommand("tools:pdf", args: "表を読む"))
+        #expect(c.messages.map(\.speaker) == [.user])
+        #expect(c.messages.map(\.text) == ["/tools:pdf 表を読む"])
+        #expect(c.lastUserMessageAt != nil)
     }
 
     @Test func builtInCommandKeepsItsArgumentsInTheNote() {

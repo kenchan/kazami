@@ -10,6 +10,10 @@ struct SlashCommand: Equatable {
 
     var text: String { args.isEmpty ? name : "\(name) \(args)" }
 
+    func message(id: String, timestamp: Date?) -> ChatMessage {
+        ChatMessage(id: id, speaker: isPrompt ? .user : .note, text: text, timestamp: timestamp)
+    }
+
     static func typed(_ text: String) -> SlashCommand? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("/") else { return nil }

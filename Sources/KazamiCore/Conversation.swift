@@ -93,6 +93,12 @@ public struct Conversation: Sendable {
                     }
                 }
                 heartbeatTurn = nil
+            case .command(let record):
+                var message = record
+                if matchingPending(record.text) == nil, let i = pendingCommand(recordedAs: record.text) {
+                    message = ChatMessage(id: record.id, speaker: record.speaker, text: pending[i].text, timestamp: record.timestamp)
+                }
+                newFindings += apply([.message(message)])
             case .message(let message):
                 if message.speaker == .user, HeartbeatPrompt.isPrompt(message.text) {
                     heartbeatTurn = []
@@ -114,15 +120,11 @@ public struct Conversation: Sendable {
                 if message.speaker == .user, let t = message.timestamp, t > (lastUserMessageAt ?? .distantPast) {
                     lastUserMessageAt = t
                 }
-                var shown = message
                 if message.speaker != .agent, let i = matchingPending(message.text) {
-                    let sent = pending.remove(at: i)
-                    if SlashCommand.typed(sent.text) != nil {
-                        shown = ChatMessage(id: message.id, speaker: message.speaker, text: sent.text, timestamp: message.timestamp)
-                    }
+                    pending.remove(at: i)
                 }
                 if !contains(message.id) {
-                    messages.append(shown)
+                    messages.append(message)
                 }
             }
         }
@@ -140,10 +142,13 @@ public struct Conversation: Sendable {
 
     private func matchingPending(_ text: String) -> Int? {
         let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let exact = pending.firstIndex(where: {
+        return pending.firstIndex {
             !$0.isFailed && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == key
-        }) { return exact }
-        guard let record = SlashCommand.typed(key) else { return nil }
+        }
+    }
+
+    private func pendingCommand(recordedAs text: String) -> Int? {
+        guard let record = SlashCommand.typed(text) else { return nil }
         return pending.firstIndex { !$0.isFailed && SlashCommand.typed($0.text)?.isRecorded(as: record) == true }
     }
 }

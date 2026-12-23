@@ -38,7 +38,9 @@ extension ChatMessage {
 public enum TranscriptEntry: Equatable, Sendable {
     case message(ChatMessage)
     case queued(String)
-    /// A prompt the agent booked with CronCreate has reached it. Nobody typed it.
+    /// A slash command's record. Its text can differ from what the lead sent.
+    case command(ChatMessage)
+    /// A prompt or command the agent booked has reached it. Nobody typed it.
     case scheduled(ChatMessage)
     case turnEnded
 }
@@ -71,9 +73,8 @@ public enum TranscriptDecoder {
 
         switch type {
         case "system":
-            // Some built-in commands are recorded here instead of in a user line.
-            if obj["subtype"] as? String == "local_command", let content = obj["content"] as? String, SlashCommand.recorded(content) != nil {
-                return userMessages(content, id: uuid, timestamp: timestamp).map { .message($0) }
+            if obj["subtype"] as? String == "local_command", let content = obj["content"] as? String, let command = SlashCommand.recorded(content) {
+                return [.command(command.message(id: uuid, timestamp: timestamp))]
             }
             return obj["subtype"] as? String == "turn_duration" ? [.turnEnded] : []
         case "queue-operation":
@@ -107,6 +108,9 @@ public enum TranscriptDecoder {
                 text = texts.joined(separator: "\n")
             } else {
                 return []
+            }
+            if let command = SlashCommand.recorded(text) {
+                return [.command(command.message(id: uuid, timestamp: timestamp))]
             }
             return userMessages(text, id: uuid, timestamp: timestamp).map { .message($0) }
         case "attachment":
@@ -146,9 +150,6 @@ public enum TranscriptDecoder {
 
     static func userMessages(_ raw: String, id: String, timestamp: Date?) -> [ChatMessage] {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let command = SlashCommand.recorded(trimmed) {
-            return [ChatMessage(id: id, speaker: command.isPrompt ? .user : .note, text: command.text, timestamp: timestamp)]
-        }
         if hiddenPrefixes.contains(where: trimmed.hasPrefix) { return [] }
         let unwrapped = HCTag.stripPasted(trimmed)
         if ReloadPrompt.isPrompt(unwrapped) {

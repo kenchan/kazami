@@ -27,7 +27,11 @@ public struct ReplyTarget: Equatable, Sendable {
 
     /// The text that carries an answer given in a question's bubble to the agent.
     public static func outgoing(_ answer: String, to question: ChatMessage, isLatest: Bool, time: String) -> String {
-        guard isLatest else { return message(question: question, answer: answer, time: time) }
+        isLatest ? asPlainText(answer) : message(question: question, answer: answer, time: time)
+    }
+
+    /// The answer, in 「」 when Claude Code would run it as a command.
+    public static func asPlainText(_ answer: String) -> String {
         // Why not a space or a backslash in front: Claude Code may trim or read them, while a
         // quoted answer is plain text to it and still reads as the answer to the agent.
         return answer.first.map("/!#".contains) == true ? "「\(answer)」" : answer

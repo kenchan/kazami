@@ -91,7 +91,7 @@ final class AgentSession: ObservableObject {
         answered[message.id] = reply
         attention = false
         guard var finding = patrolFindings[message.id] else {
-            send(reply)
+            send(ReplyTarget.asPlainText(reply))
             return
         }
         finding.answer = reply
