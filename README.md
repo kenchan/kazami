@@ -89,9 +89,11 @@ section that is deleted comes back at the next launch.
 
 Messages can carry text from outside, so Kazami opens only web (`http`, `https`), mail,
 file and its own terminal links. Any other link opens nothing, and a line in the chat
-says so. A file that could run something (an app, a script, an installer, any file with
-the executable bit) or that Kazami does not know as a document is selected in Finder
-instead of opened. HTML and SVG files do open, and the browser runs the scripts in them. The GitHub mark is for github.com and the hosts `gh auth login` has
+says so. Documents, images and folders open as usual, and other text files open when
+their app is an editor or a browser. The rest is selected in Finder instead of opened:
+apps, shell scripts, AppleScript, installers, any file with the executable bit, and files
+no such app is set to open. HTML, SVG and XML files do open, and the browser runs the
+scripts in them. The GitHub mark is for github.com and the hosts `gh auth login` has
 set up (`~/.config/gh/hosts.yml`, read at launch).
 
 ## Heartbeat (見回り)

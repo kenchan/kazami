@@ -58,7 +58,7 @@ public enum LinkOpening: Equatable, Sendable {
         if isDocument(type, extension: ext) { return .file(target) }
         // Why not a browser for every file: it also opens saved pages, extensions and bookmarks.
         switch app(target) {
-        case .editor where type?.conforms(to: .text) == true || isUnknown(type), .browser where type?.conforms(to: .text) == true:
+        case .editor where isPlain(type), .browser where type?.conforms(to: .text) == true:
             return .file(target)
         default:
             return .reveal(target)
@@ -69,7 +69,7 @@ public enum LinkOpening: Equatable, Sendable {
     // sources among them, and those open in an editor unless a launcher took them over.
     private static func runs(_ type: UTType?, extension ext: String) -> Bool {
         ["command", "tool", "sh", "bash", "zsh", "csh", "tcsh", "ksh", "fish", "terminal", "scpt", "applescript",
-         "webloc", "inetloc", "fileloc", "url"].contains(ext) || type == .shellScript || type?.conforms(to: .appleScript) == true
+         "webloc", "inetloc", "fileloc", "url"].contains(ext) || type?.conforms(to: .appleScript) == true
     }
 
     private static func isDocument(_ type: UTType?, extension ext: String) -> Bool {
@@ -77,8 +77,8 @@ public enum LinkOpening: Equatable, Sendable {
         return ["md", "markdown", "docx", "xlsx", "pptx"].contains(ext) || types.contains { type?.conforms(to: $0) == true }
     }
 
-    private static func isUnknown(_ type: UTType?) -> Bool {
-        type.map { $0.isDynamic || $0 == .data } ?? true
+    private static func isPlain(_ type: UTType?) -> Bool {
+        type.map { $0.conforms(to: .text) || $0.conforms(to: .propertyList) || $0.isDynamic || $0 == .data } ?? true
     }
 }
 

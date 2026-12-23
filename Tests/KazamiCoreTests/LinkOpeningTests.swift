@@ -86,7 +86,7 @@ import Testing
         }
     }
 
-    @Test(arguments: ["a.py", "a.rb", "a.pl", "a.php", "a.js", "a.swift", "a.json", "a.yml", "Makefile", ".gitignore", "a.unknown-kind"])
+    @Test(arguments: ["a.py", "a.rb", "a.pl", "a.php", "a.js", "a.swift", "a.json", "a.yml", "a.plist", "Makefile", ".gitignore", "a.unknown-kind"])
     func sourcesAndUnknownFilesOpenInAnEditor(_ name: String) throws {
         try inFolder { folder in
             let file = try file(name, in: folder)
@@ -101,8 +101,10 @@ import Testing
                 try Data([0, 1, 2]).write(to: file)
                 #expect(LinkOpening.of(file, app: { _ in .browser }) == (opens ? .file(file) : .reveal(file)), "\(name)")
             }
-            let archive = try file("a.webarchive", in: folder)
-            #expect(LinkOpening.of(archive, app: { _ in .editor }) == .reveal(archive))
+            for name in ["a.webarchive", "a.jar", "a.docm"] {
+                let file = try self.file(name, in: folder)
+                #expect(LinkOpening.of(file, app: { _ in .editor }) == .reveal(file), "\(name)")
+            }
         }
     }
 
