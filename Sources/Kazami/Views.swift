@@ -182,7 +182,12 @@ struct ChatView: View {
 
     /// Moves only as far as it takes to show all of the view with this id.
     private func reveal(_ id: String, _ proxy: ScrollViewProxy) {
-        DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) } }
+        // Why not once: the options may not be laid out yet, and the chat would stay where it is.
+        for delay in [0, 0.2] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
+            }
+        }
     }
 
     private func replyDraft(for message: ChatMessage) -> ReplyDraft {
@@ -828,10 +833,10 @@ struct ChoiceButtons: View {
                 EmptyView()
             }
         }
-        .onChange(of: state) { old, new in
+        .onChange(of: state) { _, new in
             // Why not at every change: a question opened to answer would close under the pointer
             // when the agent takes it back.
-            if !new.takesAnswer || old == .open || new == .open { expanded = false }
+            if !new.takesAnswer || new == .open { expanded = false }
         }
         .padding(.top, state == .open ? 10 : 4)
         .padding(.bottom, 2)
@@ -887,7 +892,7 @@ struct ChoiceButtons: View {
                 line.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityValue(shown == .folded ? "選択肢は畳んである" : "選択肢を表示中")
+            .accessibilityValue(shown != .folded ? "選択肢を表示中" : state.takesAnswer ? "選択肢は畳んである。まだ答えられる" : "選択肢は畳んである")
             .help(shown != .folded ? "押すと選択肢を畳みます" : state.takesAnswer ? "押すと選択肢を開きます。まだ答えられます" : "押すと元の選択肢を開きます")
         }
     }

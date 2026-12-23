@@ -174,10 +174,12 @@ extension Conversation {
     // would read all later replies each time. Why not keep it in questions.json: the
     // transcript says it, and is read again at launch.
     mutating func settleQuestions(with reply: ChatMessage) {
-        for quoted in Withdrawal.questions(in: reply.text) {
-            for asked in questions where [asked.line, ReplyTarget.cut(asked.line)].map(Withdrawal.key).contains(quoted) {
-                settledByAgent[asked.id] = .withdrawn
-            }
+        for readings in Withdrawal.questions(in: reply.text) {
+            // Why not every reading: a question that quotes another one would take that back too.
+            let found = readings.map { quoted in
+                questions.filter { [$0.line, ReplyTarget.cut($0.line)].map(Withdrawal.key).contains(quoted) }
+            }.first { !$0.isEmpty }
+            for asked in found ?? [] { settledByAgent[asked.id] = .withdrawn }
         }
         guard let choices = Choices.parse(reply.text) else { return }
         if choices.continuesEarlier, let last = questions.last(where: { !$0.isSuggestion }) { settledByAgent[last.id] = .replaced }
