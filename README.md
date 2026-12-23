@@ -91,7 +91,7 @@ Messages can carry text from outside, so Kazami opens only web (`http`, `https`)
 file and its own terminal links. Any other link opens nothing, and a line in the chat
 says so. A file that could run something (an app, a script, an installer, any file with
 the executable bit) or that Kazami does not know as a document is selected in Finder
-instead of opened. The GitHub mark is for github.com and the hosts `gh auth login` has
+instead of opened. HTML and SVG files do open, and the browser runs the scripts in them. The GitHub mark is for github.com and the hosts `gh auth login` has
 set up (`~/.config/gh/hosts.yml`, read at launch).
 
 ## Heartbeat (見回り)

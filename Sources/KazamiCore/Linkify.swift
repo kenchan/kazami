@@ -28,7 +28,7 @@ public enum Linkify {
     // Why check the characters here too: the agent writes Markdown links itself, and a
     // relayed text could carry one whose value reaches a viewer's shell script.
     public static func focusTerminal(of url: URL) -> String? {
-        guard url.scheme == "kazami", url.host == "focus",
+        guard url.scheme?.lowercased() == "kazami", url.host?.lowercased() == "focus",
               let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "terminal" })?.value,
               isTerminalWord(value)
         else { return nil }
@@ -117,7 +117,7 @@ public enum LinkKind: Equatable, Sendable {
     }) -> LinkKind? {
         if Linkify.focusTerminal(of: url) != nil { return .terminal }
         if url.isFileURL { return isDirectory(url.path) ? .folder : .file }
-        guard url.scheme == "http" || url.scheme == "https", let host = url.host?.lowercased() else { return nil }
+        guard ["http", "https"].contains(url.scheme?.lowercased()), let host = url.host?.lowercased() else { return nil }
         let path = url.path
         if host == "slack.com" || host.hasSuffix(".slack.com") { return .slack }
         if host == "github.com" || host.hasSuffix(".github.com") || githubHosts.contains(host) { return .code }

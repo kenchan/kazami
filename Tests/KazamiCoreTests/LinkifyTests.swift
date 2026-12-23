@@ -84,6 +84,7 @@ import Testing
         #expect(kind("file:///Users/k/kazami/shared", dirs: ["/Users/k/kazami/shared"]) == .folder)
         #expect(kind("https://example.slack.com/archives/C0000000000/p1700000000000000") == .slack)
         #expect(kind("https://github.com/kenchan/kazami/pull/3") == .code)
+        #expect(kind("HTTPS://github.com/kenchan/kazami") == .code)
         #expect(kind("https://git.example.com/team/repo/issues/1") == .code)
         #expect(kind("https://docs.google.com/document/d/x/edit") == .googleDocument)
         #expect(kind("https://docs.google.com/spreadsheets/d/x/edit") == .googleSheet)
