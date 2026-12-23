@@ -122,14 +122,14 @@ import Testing
 
     @Test func aLongReplyTakesBackAFewQuestionsOnly() {
         let reply = Array(repeating: "【取り下げ】「いつ送る？」", count: 5000).joined(separator: "\n")
-        #expect(Withdrawal.questions(in: reply).count == 20)
+        #expect(Withdrawal.questions(in: reply).count == 200)
     }
 
     @Test func aLongQuestionIsKeptShortAndStillTakenBack() {
         let line = String(repeating: "あ", count: 300_000) + "？"
         var c = Conversation()
         c.apply([agent("a", line + "\n【選択肢】\n- はい")])
-        #expect(c.questions[0].keys.allSatisfy { $0.count <= 1000 })
+        #expect(c.questionIDs.count == 2 && c.questionIDs.keys.allSatisfy { $0.count <= 1000 })
         c.apply([agent("b", "【取り下げ】「\(ReplyTarget.cut(line))」")])
         #expect(state(c, "a") == .withdrawn)
     }

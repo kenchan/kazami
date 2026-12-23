@@ -177,18 +177,18 @@ extension Conversation {
     mutating func settleQuestions(with reply: ChatMessage) {
         for readings in Withdrawal.questions(in: reply.text) {
             // Why not every reading: a question that quotes another one would take that back too.
-            guard let quoted = readings.first(where: { quoted in questions.contains { $0.keys.contains(quoted) } }) else { continue }
-            for asked in questions where asked.keys.contains(quoted) { settledByAgent[asked.id] = .withdrawn }
+            guard let quoted = readings.first(where: { questionIDs[$0] != nil }) else { continue }
+            for id in questionIDs[quoted] ?? [] { settledByAgent[id] = .withdrawn }
         }
         guard let choices = Choices.parse(reply.text) else { return }
         if choices.continuesEarlier, let last = questions.last(where: { !$0.isSuggestion }), settledByAgent[last.id] == nil { settledByAgent[last.id] = .replaced }
-        questions.append(AskedQuestion(id: reply.id, keys: Withdrawal.keys(of: ReplyTarget.asking(choices.body)), isSuggestion: choices.isSuggestion))
+        questions.append(AskedQuestion(id: reply.id, isSuggestion: choices.isSuggestion))
+        for key in Set(Withdrawal.keys(of: ReplyTarget.asking(choices.body))) { questionIDs[key, default: []].append(reply.id) }
     }
 }
 
 struct AskedQuestion: Sendable {
     let id: String
-    let keys: [String]
     let isSuggestion: Bool
 }
 

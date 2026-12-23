@@ -65,14 +65,13 @@ import Testing
         #expect(c.unanswered(now: Self.noon) { _ in false }.questions.isEmpty)
     }
 
-    @Test func theListKeepsToWhatItOpenedWithUntilNoneIsLeft() {
+    @Test func whatCameInSinceIsCountedAndWhatWentIsNot() {
         var c = Conversation()
         c.apply([agent("a", "A？\n【選択肢】\n- はい"), agent("b", "B？\n【選択肢】\n- はい")])
-        let opened = c.unanswered(now: Self.noon) { _ in false }.ids
+        let shown = c.unanswered(now: Self.noon) { _ in false }
         c.apply([agent("c", "C？\n【選択肢】\n- はい")])
-        #expect(c.unanswered(now: Self.noon) { _ in false }.only(opened).questions.map(\.id) == ["b", "a"])
-        let closed = QuestionRecords(closed: ["a", "b"])
-        #expect(c.unanswered(records: closed, now: Self.noon) { _ in false }.only(opened).questions.map(\.id) == ["c"])
+        let later = c.unanswered(records: QuestionRecords(closed: ["b"]), now: Self.noon) { _ in false }
+        #expect(later.ids == ["a", "c"] && later.added(since: shown) == 1)
     }
 
     @Test func whatTheLineLeavesOutIsInTheBody() {

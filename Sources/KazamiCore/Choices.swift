@@ -69,7 +69,8 @@ public enum Withdrawal {
     static func questions(in text: String) -> [[String]] {
         var fenced = false
         var found: [[String]] = []
-        for line in text.components(separatedBy: "\n") where found.count < 20 {
+        for line in text.components(separatedBy: "\n") {
+            if found.count == 200 { break }
             let line = line.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("```"), !line.dropFirst(3).contains("```") { fenced.toggle() }
             if !fenced, line.hasPrefix(marker) { found.append(readings(of: String(line.dropFirst(marker.count).prefix(lineLimit)))) }
@@ -93,7 +94,8 @@ public enum Withdrawal {
 
     private static let lineLimit = 1000
 
-    /// What a line that takes this question back may quote: its line, whole or cut as in an answer.
+    /// What a line that takes this question back may quote: its line, whole or cut as in an
+    /// answer. A line near `lineLimit` or longer is found by its cut form only.
     static func keys(of line: String) -> [String] {
         [String(line.prefix(lineLimit)), ReplyTarget.cut(line)].map(key)
     }

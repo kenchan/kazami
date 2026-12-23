@@ -46,54 +46,58 @@ struct UnansweredList: View {
     let all: Unanswered
     let drafts: Set<String>
     let onPick: (String) -> Void
-    // Why not show what comes in while the list is open: the rows would move under the pointer,
+    /// The rows as they were when the list opened.
+    // Why not the rows of `all`: one that comes or goes would move the others under the pointer,
     // and a press would send another answer than the user meant.
-    @State private var known: Set<String>
+    @State private var shown: Unanswered
     @State private var picked: String?
     /// The questions to close once the user confirms it.
     @State private var closing: [String] = []
-
-    private var unanswered: Unanswered { all.only(known) }
 
     init(session: AgentSession, unanswered: Unanswered, drafts: Set<String>, onPick: @escaping (String) -> Void) {
         self.session = session
         all = unanswered
         self.drafts = drafts
         self.onPick = onPick
-        _known = State(initialValue: unanswered.ids)
+        _shown = State(initialValue: unanswered)
     }
 
     var body: some View {
+        let waiting = all.ids
         VStack(alignment: .leading, spacing: 4) {
             // Why not a ScrollView alone: in a popover it takes all the height it may have.
             ViewThatFits(in: .vertical) {
-                items
+                items(waiting)
                 ScrollViewReader { proxy in
-                    ScrollView { items }
+                    ScrollView { items(waiting) }
                         .onAppear { if let picked { proxy.scrollTo(picked, anchor: .top) } }
                         .onChange(of: picked) { if let picked { proxy.scrollTo(picked, anchor: .top) } }
                 }
             }
+            // Why not limit the footer's height with the rows: they would move when a button comes in below.
+            .frame(maxHeight: 400)
             footer
-            let added = all.count - unanswered.count
+            let added = all.added(since: shown)
             if added > 0 {
                 Divider().padding(.vertical, 4)
-                Button("新しい \(added)件を出す") { known = all.ids }.buttonStyle(.borderless).padding(.horizontal, 8)
+                Button("新しい \(added)件を出す") {
+                    shown = all
+                    closing = []
+                }
+                .buttonStyle(.borderless).padding(.horizontal, 8)
             }
         }
-        .onChange(of: all.ids) { if known.isDisjoint(with: all.ids) { known = all.ids } }
         .padding(8)
         .frame(width: 340)
-        .frame(maxHeight: 460)
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var items: some View {
+    private func items(_ waiting: Set<String>) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            if !unanswered.questions.isEmpty {
-                heading("問い \(unanswered.questions.count)")
-                ForEach(unanswered.questions) { item in
-                    row(item) {
+            if !shown.questions.isEmpty {
+                heading("問い", shown.questions, waiting)
+                ForEach(shown.questions) { item in
+                    row(item, waits: waiting.contains(item.id)) {
                         ForEach(Array(item.options.enumerated()), id: \.offset) { _, option in
                             Button { _ = session.choose(option, for: item.message) } label: {
                                 Text(option).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
@@ -105,17 +109,17 @@ struct UnansweredList: View {
                     }
                 }
             }
-            if !unanswered.suggestions.isEmpty {
-                if !unanswered.questions.isEmpty { Divider().padding(.vertical, 4) }
-                heading("見回りの提案 \(unanswered.suggestions.count)")
-                ForEach(unanswered.suggestions) { item in
+            if !shown.suggestions.isEmpty {
+                if !shown.questions.isEmpty { Divider().padding(.vertical, 4) }
+                heading("見回りの提案", shown.suggestions, waiting)
+                ForEach(shown.suggestions) { item in
                     // Why not answer the briefing here: it asks which routines to turn on, and its
                     // bubble has those.
                     let isBriefing = session.finding(of: item.message)?.isBriefing == true
-                    row(item, answerable: !isBriefing) {
+                    row(item, waits: waiting.contains(item.id), answerable: !isBriefing) {
                         if !isBriefing {
                             HStack {
-                                Button("やって") { session.respond(to: item.message, accept: true) }
+                                Button("やって") { session.respond(to: item.message, accept: true) }.disabled(session.address == nil)
                                 Button("今はいい") { session.respond(to: item.message, accept: false) }
                             }
                         }
@@ -126,11 +130,11 @@ struct UnansweredList: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func heading(_ text: String) -> some View {
-        Text(text).font(.subheadline.bold()).foregroundStyle(.secondary).padding(.leading, 8).accessibilityAddTraits(.isHeader)
+    private func heading(_ text: String, _ items: [Unanswered.Item], _ waiting: Set<String>) -> some View {
+        Text("\(text) \(items.filter { waiting.contains($0.id) }.count)").font(.subheadline.bold()).foregroundStyle(.secondary).padding(.leading, 8).accessibilityAddTraits(.isHeader)
     }
 
-    private func row(_ item: Unanswered.Item, answerable: Bool = true, @ViewBuilder answers: () -> some View) -> some View {
+    private func row(_ item: Unanswered.Item, waits: Bool, answerable: Bool = true, @ViewBuilder answers: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
                 picked = item.id
@@ -139,15 +143,17 @@ struct UnansweredList: View {
             } label: {
                 HStack(alignment: .firstTextBaseline) {
                     Text(item.line).lineLimit(picked == item.id ? nil : 3).multilineTextAlignment(.leading)
+                        .foregroundStyle(waits ? .primary : .tertiary)
                     Spacer()
                     if let at = item.message.timestamp { Text(Self.time(at)).font(.subheadline).foregroundStyle(.secondary) }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityValue(waits ? "" : "済み")
             .accessibilityAddTraits(picked == item.id ? .isSelected : [])
             .help(answerable ? "押すと会話のその場所へ移り、ここで答えられます" : "押すと会話のその場所へ移ります")
-            if picked == item.id {
+            if picked == item.id, waits {
                 if let body = item.body { MessageText(text: body) }
                 answers()
             }
@@ -158,7 +164,7 @@ struct UnansweredList: View {
     }
 
     @ViewBuilder private var footer: some View {
-        let older = picked.map { unanswered.questions(before: $0, keeping: drafts).map(\.id) } ?? []
+        let older = picked.map { all.questions(before: $0, keeping: drafts).map(\.id) } ?? []
         if !closing.isEmpty {
             Divider().padding(.vertical, 4)
             HStack {

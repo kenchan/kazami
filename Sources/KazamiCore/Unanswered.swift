@@ -30,11 +30,8 @@ public struct Unanswered: Equatable, Sendable {
     public var count: Int { questions.count + suggestions.count }
     public var ids: Set<String> { Set((questions + suggestions).map(\.id)) }
 
-    /// Only the items with these ids, or all of them when none of those is left.
-    public func only(_ ids: Set<String>) -> Unanswered {
-        let kept = Unanswered(questions: questions.filter { ids.contains($0.id) }, suggestions: suggestions.filter { ids.contains($0.id) })
-        return kept.count > 0 ? kept : self
-    }
+    /// How many of these came in after `shown` was taken.
+    public func added(since shown: Unanswered) -> Int { ids.subtracting(shown.ids).count }
 
     /// The questions asked before this item, without the ones in `keeping`.
     public func questions(before id: String, keeping: Set<String> = []) -> [Item] {

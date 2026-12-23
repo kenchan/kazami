@@ -29,6 +29,9 @@ public struct Conversation: Sendable {
     /// the chat is not one: it takes that message's place.
     public private(set) var arrived = 0
     var questions: [AskedQuestion] = []
+    /// The questions a line that takes one back may mean, by `Withdrawal.keys`.
+    // Why not look through `questions`: it would do so again for each such line at every launch.
+    var questionIDs: [String: [String]] = [:]
     /// Questions the agent asked again or took back.
     var settledByAgent: [String: QuestionState] = [:]
     private var heartbeatTurn: [ChatMessage]?
