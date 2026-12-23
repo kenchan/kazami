@@ -56,6 +56,15 @@ import Testing
         #expect(u.questions(before: "patrol-1").isEmpty)
     }
 
+    @Test func aQuestionAnsweredInTheTranscriptIsNotListed() {
+        var c = Conversation()
+        let question = ChatMessage(id: "a", speaker: .agent, text: "いつ送る？\n【選択肢】\n- 今日", timestamp: Self.noon)
+        c.apply([.message(question)])
+        #expect(c.unanswered(now: Self.noon) { _ in false }.questions.count == 1)
+        c.apply([.message(ChatMessage(id: "u", speaker: .user, text: ReplyTarget.message(question: question, answer: "今日", time: "12:00")))])
+        #expect(c.unanswered(now: Self.noon) { _ in false }.questions.isEmpty)
+    }
+
     @Test func aQuestionWithoutWordsIsListedByItsOptions() {
         var c = Conversation()
         c.apply([agent("a", "【選択肢】\n- 進める\n- やめる")])

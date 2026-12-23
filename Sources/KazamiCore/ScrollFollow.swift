@@ -63,7 +63,7 @@ public struct ScrollFollow: Sendable {
         return following
     }
 
-    /// The user picked an earlier message to go to. Returns the number of this pick.
+    /// The user picked a message in the list to go to. Returns the number of this pick.
     public mutating func leave() -> Int {
         held = true
         following = false

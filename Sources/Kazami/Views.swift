@@ -213,7 +213,7 @@ struct ChatView: View {
             proxy.scrollTo(id, anchor: .center)
             highlighted = id
         }
-        // Why again: the heights of messages not drawn yet are guesses, so the first move can miss.
+        // Why not once: the heights of messages not drawn yet are guesses, so the first move can miss.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             guard place.follow.holds(pick: pick) else { return }
             proxy.scrollTo(id, anchor: .center)

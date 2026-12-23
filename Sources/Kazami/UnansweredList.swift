@@ -2,8 +2,8 @@ import SwiftUI
 import KazamiCore
 
 /// The header's button that counts what waits for an answer and lists it.
-// Why a view of its own, compared without the closure: what is typed in the chat would
-// otherwise count it again on every key.
+// Why not a part of ChatView, or compared with the closure: what is typed in the chat would
+// count it again on every key.
 struct UnansweredButton: View, Equatable {
     @ObservedObject private var session: AgentSession
     private let sessionID: ObjectIdentifier
