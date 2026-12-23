@@ -38,6 +38,10 @@ extension ChatMessage {
 public enum TranscriptEntry: Equatable, Sendable {
     case message(ChatMessage)
     case queued(String)
+    /// A slash command's record. Its text can differ from what the lead sent.
+    case command(ChatMessage)
+    /// A prompt or command the agent booked has reached it. Nobody typed it.
+    case scheduled(ChatMessage)
     case turnEnded
 }
 
@@ -58,10 +62,20 @@ public enum TranscriptDecoder {
             else { return [] }
             return [.message(ChatMessage(id: uuid, speaker: .peer(AgentMessage.sender(name: origin["name"] as? String)), text: report, timestamp: timestamp))]
         }
+        // Why before the isMeta check: a booked prompt is a meta user line, but a booked
+        // command is not.
+        if type == "user", obj["scheduledTaskId"] is String,
+           let content = (obj["message"] as? [String: Any])?["content"] as? String {
+            let body = SlashCommand.recorded(content)?.text ?? HCTag.splitNotes(HCTag.stripPasted(content)).0
+            return body.isEmpty ? [] : [.scheduled(ChatMessage(id: uuid, speaker: .note, text: body, timestamp: timestamp))]
+        }
         if obj["isMeta"] as? Bool == true { return [] }
 
         switch type {
         case "system":
+            if obj["subtype"] as? String == "local_command", let content = obj["content"] as? String, let command = SlashCommand.recorded(content) {
+                return [.command(command.message(id: uuid, timestamp: timestamp))]
+            }
             return obj["subtype"] as? String == "turn_duration" ? [.turnEnded] : []
         case "queue-operation":
             guard obj["operation"] as? String == "enqueue",
@@ -95,6 +109,9 @@ public enum TranscriptDecoder {
             } else {
                 return []
             }
+            if let command = SlashCommand.recorded(text) {
+                return [.command(command.message(id: uuid, timestamp: timestamp))]
+            }
             return userMessages(text, id: uuid, timestamp: timestamp).map { .message($0) }
         case "attachment":
             // A message typed while the agent is working can be absorbed into the running
@@ -124,15 +141,15 @@ public enum TranscriptDecoder {
 
     public static let compactNote = "会話を要約した"
 
+    /// What the chat shows in place of a prompt the agent booked.
+    static func scheduledNote(for message: ChatMessage) -> String {
+        "予約した依頼が届きました: \(message.foldedPreview() ?? message.text)"
+    }
+
     static let hiddenPrefixes = ["<command-", "<local-command-", "<system-reminder>", "<task-notification>", "Caveat: "]
 
     static func userMessages(_ raw: String, id: String, timestamp: Date?) -> [ChatMessage] {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("<command-name>"),
-           let end = trimmed.range(of: "</command-name>") {
-            let command = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 14)..<end.lowerBound])
-            return [ChatMessage(id: id, speaker: .note, text: command, timestamp: timestamp)]
-        }
         if hiddenPrefixes.contains(where: trimmed.hasPrefix) { return [] }
         let unwrapped = HCTag.stripPasted(trimmed)
         if ReloadPrompt.isPrompt(unwrapped) {

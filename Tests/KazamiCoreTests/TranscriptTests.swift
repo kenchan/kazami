@@ -64,7 +64,7 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
 
     @Test func slashCommandIsANote() {
         let entries = TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"content":"<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>"}}"#))
-        #expect(entries == [.message(ChatMessage(id: "u", speaker: .note, text: "/clear"))])
+        #expect(entries == [.command(ChatMessage(id: "u", speaker: .note, text: "/clear"))])
     }
 
     @Test func interruptionMarkerIsANote() {
@@ -201,6 +201,148 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         try FileManager.default.createDirectory(at: home.appendingPathComponent("sessions"), withIntermediateDirectories: true)
         try #"{"pid":30,"sessionId":"s-30"}"#.write(to: home.appendingPathComponent("sessions/30.json"), atomically: true, encoding: .utf8)
         #expect(SessionLocator.firstSession(pids: [10, 20, 30], claudeHome: home) == "s-30")
+    }
+
+    private func scheduledFire(_ prompt: String) -> [TranscriptEntry] {
+        let lines: [[String: Any]] = [
+            ["type": "queue-operation", "operation": "enqueue", "content": prompt],
+            ["type": "queue-operation", "operation": "dequeue"],
+            ["type": "system", "subtype": "scheduled_task_fire", "uuid": "s1", "isMeta": false, "prompt": prompt],
+            ["type": "user", "uuid": "u1", "timestamp": "2026-12-16T01:00:00.000Z", "isMeta": true, "promptSource": "system",
+             "scheduledTaskId": "ab12cd34", "message": ["role": "user", "content": prompt]],
+        ]
+        return lines.flatMap { TranscriptDecoder.decode(line: try! JSONSerialization.data(withJSONObject: $0)) }
+    }
+
+    @Test func scheduledPromptClearsItsPendingAndShowsAsANote() {
+        var c = Conversation()
+        c.apply(scheduledFire("[リマインド] 植木に水をやる時間。\n終わったら記録する。"))
+        #expect(c.pending.isEmpty)
+        #expect(c.messages.map(\.speaker) == [.note])
+        #expect(c.messages.map(\.text) == ["予約した依頼が届きました: [リマインド] 植木に水をやる時間。"])
+        #expect(c.lastUserMessageAt == nil)
+    }
+
+    @Test func scheduledPromptWithTagsClearsItsPending() {
+        var c = Conversation()
+        c.apply(scheduledFire("\n<pasted_content id=\"ab\">\n水やり\n</pasted_content id=\"ab\">\n<hc>t1 x exited</hc>"))
+        #expect(c.pending.isEmpty)
+        #expect(c.messages.map(\.text) == ["予約した依頼が届きました: 水やり"])
+    }
+
+    @Test func scheduledPromptLeavesOtherPendingAlone() {
+        var c = Conversation()
+        c.addPending("ねえ")
+        c.apply(scheduledFire("水やり"))
+        #expect(c.pending.map(\.text) == ["ねえ"])
+    }
+
+    @Test func replyToAScheduledPromptIsNotTakenAsAHeartbeat() {
+        var c = Conversation()
+        c.apply([.message(ChatMessage(id: "h", speaker: .user, text: "[kazami heartbeat] 14:00"))])
+        c.apply(scheduledFire("水やり") + [.message(ChatMessage(id: "a", speaker: .agent, text: "水をやる時間です"))])
+        #expect(!c.heartbeatInProgress)
+        #expect(c.messages.map(\.text) == ["予約した依頼が届きました: 水やり", "水をやる時間です"])
+    }
+
+    /// The line Claude Code writes for a command that is a prompt to the agent, such as a skill.
+    private func promptCommand(_ name: String, args: String?, extra: [String: Any] = [:]) -> [TranscriptEntry] {
+        let content = "<command-message>\(name)</command-message>\n<command-name>/\(name)</command-name>"
+            + (args.map { "\n<command-args>\($0)</command-args>" } ?? "")
+        let obj: [String: Any] = ["type": "user", "uuid": "u1", "timestamp": "2026-12-16T01:00:00.000Z",
+                                  "message": ["role": "user", "content": content]]
+        return TranscriptDecoder.decode(line: try! JSONSerialization.data(withJSONObject: obj.merging(extra) { $1 }))
+    }
+
+    @Test(arguments: [("/review", nil), ("/review", ""), ("/review の結果を閉じて", "の結果を閉じて"),
+                      ("/review  1行目\n2行目 <b>", "1行目\n2行目 <b>")] as [(String, String?)])
+    func sentCommandBecomesTheLeadsBubble(sent: String, args: String?) {
+        var c = Conversation()
+        c.addPending(sent)
+        c.apply(promptCommand("review", args: args, extra: ["origin": ["kind": "human"]]))
+        #expect(c.pending.isEmpty)
+        #expect(c.messages.map(\.speaker) == [.user])
+        #expect(c.messages.map(\.text) == [sent])
+        #expect(c.lastUserMessageAt != nil)
+    }
+
+    @Test func commandRecordedUnderItsFullNameShowsAsSent() {
+        var c = Conversation()
+        c.addPending("/pdf 表を読む")
+        c.apply(promptCommand("tools:pdf", args: "表を読む"))
+        #expect(c.pending.isEmpty)
+        #expect(c.messages.map(\.text) == ["/pdf 表を読む"])
+    }
+
+    @Test func commandRecordedWithoutItsArgumentsShowsAsSent() {
+        var c = Conversation()
+        c.addPending("/review 全部")
+        c.apply(promptCommand("review", args: nil))
+        #expect(c.pending.isEmpty)
+        #expect(c.messages.map(\.text) == ["/review 全部"])
+    }
+
+    @Test func anotherCommandLeavesThePendingOne() {
+        var c = Conversation()
+        c.addPending("/review A")
+        c.addPending("/review B")
+        c.apply(promptCommand("review", args: "B"))
+        #expect(c.pending.map(\.text) == ["/review A"])
+        c.apply(promptCommand("review", args: "C") + promptCommand("reviewer", args: "A"))
+        #expect(c.pending.map(\.text) == ["/review A"])
+    }
+
+    @Test func oneRecordClearsOneOfTwoSameCommands() {
+        for name in ["pdf", "tools:pdf"] {
+            var c = Conversation()
+            c.addPending("/pdf 表を読む")
+            c.addPending("/pdf 表を読む")
+            c.apply(promptCommand(name, args: "表を読む"))
+            #expect(c.pending.count == 1)
+        }
+    }
+
+    @Test func onlyACommandRecordMatchesACommandLoosely() {
+        var c = Conversation()
+        c.addPending("/review 全部")
+        c.apply([.message(ChatMessage(id: "p", speaker: .peer("t1 x"), text: "/review")),
+                 .message(ChatMessage(id: "u", speaker: .user, text: "/review"))])
+        #expect(c.pending.map(\.text) == ["/review 全部"])
+        #expect(c.messages.map(\.text) == ["/review", "/review"])
+    }
+
+    @Test func commandTypedInTheTerminalIsTheLeads() {
+        var c = Conversation()
+        c.apply(promptCommand("tools:pdf", args: "表を読む"))
+        #expect(c.messages.map(\.speaker) == [.user])
+        #expect(c.messages.map(\.text) == ["/tools:pdf 表を読む"])
+        #expect(c.lastUserMessageAt != nil)
+    }
+
+    @Test func builtInCommandKeepsItsArgumentsInTheNote() {
+        let content = "<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args>opus</command-args>"
+        for extra in [["type": "user", "message": ["role": "user", "content": content]],
+                      ["type": "system", "subtype": "local_command", "isMeta": false, "content": content]] as [[String: Any]] {
+            var c = Conversation()
+            c.addPending("/model opus")
+            c.apply(TranscriptDecoder.decode(line: try! JSONSerialization.data(withJSONObject: extra.merging(["uuid": "u1"]) { $1 })))
+            #expect(c.pending.isEmpty)
+            #expect(c.messages == [ChatMessage(id: "u1", speaker: .note, text: "/model opus")])
+        }
+    }
+
+    @Test func localCommandOutputInASystemLineStaysHidden() {
+        #expect(TranscriptDecoder.decode(line: line(#"{"type":"system","subtype":"local_command","uuid":"s","content":"<local-command-stdout>ok</local-command-stdout>"}"#)).isEmpty)
+    }
+
+    @Test func scheduledCommandClearsItsPendingAndShowsAsANote() {
+        var c = Conversation()
+        c.apply([.queued("/loop 植木を見る")])
+        c.apply(promptCommand("loop", args: "植木を見る", extra: ["scheduledTaskId": "ab12cd34"]))
+        #expect(c.pending.isEmpty)
+        #expect(c.messages.map(\.speaker) == [.note])
+        #expect(c.messages.map(\.text) == ["予約した依頼が届きました: /loop 植木を見る"])
+        #expect(c.lastUserMessageAt == nil)
     }
 
     @Test func messageAbsorbedMidTurnArrivesAsAttachment() {

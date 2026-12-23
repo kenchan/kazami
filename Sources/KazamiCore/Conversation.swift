@@ -70,6 +70,14 @@ public struct Conversation: Sendable {
                 } else {
                     pending.append(PendingSend(id: UUID(), text: text, state: .queued))
                 }
+            case .scheduled(let message):
+                heartbeatTurn = nil
+                if let i = matchingPending(message.text) {
+                    pending.remove(at: i)
+                }
+                if !contains(message.id) {
+                    messages.append(ChatMessage(id: message.id, speaker: .note, text: TranscriptDecoder.scheduledNote(for: message), timestamp: message.timestamp))
+                }
             case .turnEnded:
                 guard let turn = heartbeatTurn, let prompt = heartbeatPrompt else { continue }
                 if let last = turn.last, !HeartbeatPrompt.isOK(last.text) {
@@ -85,6 +93,12 @@ public struct Conversation: Sendable {
                     }
                 }
                 heartbeatTurn = nil
+            case .command(let record):
+                var message = record
+                if matchingPending(record.text) == nil, let i = pendingCommand(recordedAs: record.text) {
+                    message = ChatMessage(id: record.id, speaker: record.speaker, text: pending[i].text, timestamp: record.timestamp)
+                }
+                newFindings += apply([.message(message)])
             case .message(let message):
                 if message.speaker == .user, HeartbeatPrompt.isPrompt(message.text) {
                     heartbeatTurn = []
@@ -131,5 +145,10 @@ public struct Conversation: Sendable {
         return pending.firstIndex {
             !$0.isFailed && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == key
         }
+    }
+
+    private func pendingCommand(recordedAs text: String) -> Int? {
+        guard let record = SlashCommand.typed(text) else { return nil }
+        return pending.firstIndex { !$0.isFailed && SlashCommand.typed($0.text)?.isRecorded(as: record) == true }
     }
 }
