@@ -226,10 +226,9 @@ final class AgentSession: ObservableObject {
         let reply = accept ? Patrol.acceptReply : Patrol.declineReply
         if accept, !canAnswer() { return }
         guard let finding = patrolFindings[message.id] else {
-            let sent = outgoing(reply, to: message)
+            guard send(outgoing(reply, to: message)) else { return }
             answered[message.id] = reply
             attention = false
-            send(sent)
             return
         }
         if accept {

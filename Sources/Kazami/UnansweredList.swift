@@ -51,6 +51,10 @@ struct UnansweredList: View {
     // and a press would send another answer than the user meant.
     @State private var shown: Unanswered
     @State private var picked: String?
+    /// Whether the answers of the picked row take a press.
+    // Why not at once: the rows move when one opens, and the second press of a double click
+    // would send an answer the user has not read.
+    @State private var armed = false
     /// The questions to close once the user confirms it.
     @State private var closing: [String] = []
 
@@ -89,6 +93,10 @@ struct UnansweredList: View {
         }
         .padding(8)
         .frame(width: 340)
+        .task(id: picked) {
+            try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
+            if !Task.isCancelled { armed = true }
+        }
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -137,6 +145,7 @@ struct UnansweredList: View {
     private func row(_ item: Unanswered.Item, waits: Bool, answerable: Bool = true, @ViewBuilder answers: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
+                if picked != item.id { armed = false }
                 picked = item.id
                 closing = []
                 onPick(item.id)
@@ -150,12 +159,12 @@ struct UnansweredList: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityValue(waits ? "" : "済み")
+            .accessibilityValue(waits ? "" : "もう答えを待っていない")
             .accessibilityAddTraits(picked == item.id ? .isSelected : [])
             .help(answerable ? "押すと会話のその場所へ移り、ここで答えられます" : "押すと会話のその場所へ移ります")
             if picked == item.id, waits {
                 if let body = item.body { MessageText(text: body) }
-                answers()
+                Group { answers() }.allowsHitTesting(armed)
             }
         }
         .id(item.id)
@@ -164,7 +173,7 @@ struct UnansweredList: View {
     }
 
     @ViewBuilder private var footer: some View {
-        let older = picked.map { all.questions(before: $0, keeping: drafts).map(\.id) } ?? []
+        let older = picked.map { shown.questions(before: $0, keeping: drafts).map(\.id).filter(all.ids.contains) } ?? []
         if !closing.isEmpty {
             Divider().padding(.vertical, 4)
             HStack {

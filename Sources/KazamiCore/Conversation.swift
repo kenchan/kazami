@@ -152,9 +152,14 @@ public struct Conversation: Sendable {
         return newFindings
     }
 
+    /// What the user said after this message, unless it names another one as what it answers.
     public func replyAfter(_ id: String) -> String? {
         guard let i = messages.firstIndex(where: { $0.id == id }) else { return nil }
-        return messages[(i + 1)...].first { $0.speaker == .user }.map { ReplyTarget.parse($0.text)?.body ?? $0.text }
+        for message in messages[(i + 1)...] where message.speaker == .user {
+            guard let target = ReplyTarget.parse(message.text) else { return message.text }
+            if target.isAnswer(to: messages[i]) { return target.body }
+        }
+        return nil
     }
 
     private func contains(_ id: String) -> Bool {

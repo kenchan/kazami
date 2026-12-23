@@ -94,6 +94,16 @@ private func at(_ hour: Int, _ minute: Int = 0) -> Date {
         #expect(c.replyAfter("a9") == "やって")
     }
 
+    @Test func anAnswerToAnotherMessageIsNotAReplyToThisOne() {
+        var c = Conversation()
+        let first = ChatMessage(id: "s1", speaker: .agent, text: "一つ目の提案")
+        c.apply([.message(first), .message(ChatMessage(id: "s2", speaker: .agent, text: "二つ目の提案")),
+                 .message(ChatMessage(id: "u1", speaker: .user, text: ReplyTarget.message(question: first, answer: "やって", time: "12:00")))])
+        #expect(c.replyAfter("s1") == "やって" && c.replyAfter("s2") == nil)
+        c.apply([.message(ChatMessage(id: "u2", speaker: .user, text: "今はいい"))])
+        #expect(c.replyAfter("s2") == "今はいい")
+    }
+
     @Test func userInterruptionDropsTheHeartbeatTurn() {
         var c = Conversation()
         c.apply([user("h", "[kazami heartbeat] 14:00"), agent("a1", "途中"), user("u", "ねえ"), agent("a2", "はい"), .turnEnded])

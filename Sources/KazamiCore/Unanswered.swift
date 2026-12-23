@@ -5,7 +5,7 @@ import Foundation
 public struct Unanswered: Equatable, Sendable {
     public struct Item: Identifiable, Equatable, Sendable {
         public let message: ChatMessage
-        /// The line that asks, to list it by; the options where there is none.
+        /// The line that asks, cut to a length that fits a row, to list it by; the options where there is none.
         public let line: String
         /// All of the message above its options, or nil when `line` says it all. An answer is to
         /// this, so it has to be in view before one can be given.
@@ -13,13 +13,10 @@ public struct Unanswered: Equatable, Sendable {
         public let options: [String]
         public var id: String { message.id }
 
-        // Why not longer: the list cuts a line at three rows, and what it cuts has to be in `body`.
-        static let lineLimit = 60
-
         init(message: ChatMessage, line: String, body: String, options: [String]) {
             self.message = message
-            self.line = String(line.prefix(Self.lineLimit))
-            self.body = body.isEmpty || body == self.line ? nil : body
+            self.line = ReplyTarget.cut(line)
+            self.body = body.isEmpty || ReplyTarget.plain(body) == self.line ? nil : body
             self.options = options
         }
     }
