@@ -123,10 +123,9 @@ kazami-agent starts; kazami-agent also starts a missing child itself, and
 subagent and keeps one line per run, and recreates its scheduled tasks every morning,
 since Claude Code ends a recurring task after 30 days.
 
-Only one 待ちの巡回 runs at a time. A trigger that comes while one runs is passed on to
-the next. A run that has not ended after 10 minutes (the Mac slept, or the subagent never
-came back) no longer holds up the next one, and its suggestion is refused, as is that of
-any run that is no longer the newest. The routines are not affected.
+Only one 待ちの巡回 runs at a time. A trigger that comes while one runs waits
+for the next run, up to `intervalMinutes`. A run that has not ended after 10 minutes (the Mac slept, or the subagent never
+came back) no longer holds up the next one, and its suggestion is refused. The routines are not affected.
 
 A suggestion is saved to `~/kazami/.kazami/patrol/<time>-<kind>.json`. Kazami
 watches that folder, logs a new one to `~/kazami/patrol-log/<kind>.md` and shows it
