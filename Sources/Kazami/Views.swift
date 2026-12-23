@@ -109,7 +109,7 @@ struct ChatView: View {
                                    reply: replyDraft(for: m),
                                    onChoose: { session.choose($0, for: m) },
                                    onClose: { session.closeQuestion(m) },
-                                   onExpand: { reveal(m.id, proxy) })
+                                   onExpand: { reveal(Bubble.optionsID(m.id), proxy) })
                         }
                     }
                     ForEach(session.conversation.pending) { p in
@@ -180,7 +180,7 @@ struct ChatView: View {
         scrollToBottom(proxy)
     }
 
-    /// Moves only as far as it takes to show all of the message.
+    /// Moves only as far as it takes to show all of the view with this id.
     private func reveal(_ id: String, _ proxy: ScrollViewProxy) {
         DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) } }
     }
@@ -324,6 +324,9 @@ struct Bubble: View {
         }
     }
 
+    /// To scroll to the options alone: a long message can be taller than the window.
+    static func optionsID(_ message: String) -> String { "options-" + message }
+
     private var textColor: NSColor { message.speaker == .user ? .white : .labelColor }
 
     private var folds: Bool {
@@ -361,6 +364,7 @@ struct Bubble: View {
                     MessageText(text: choices.body, color: textColor)
                 }
                 ChoiceButtons(options: choices.options, state: question, reply: reply, onChoose: onChoose, onClose: onClose, onExpand: onExpand)
+                    .id(Self.optionsID(message.id))
             } else if message.speaker == .user, let target = ReplyTarget.parse(message.text) {
                 Text("\(Image(systemName: "arrowshape.turn.up.left")) \(target.label)")
                     .font(.subheadline).foregroundStyle(foreground)
