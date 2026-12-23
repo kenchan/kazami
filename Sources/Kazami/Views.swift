@@ -604,8 +604,8 @@ struct StatusDot: View {
         case "working": return .blue
         case "blocked": return .orange
         case "error", "exited": return .red
-        case "done", "idle": return .green
-        default: return .gray
+        case nil: return .gray
+        default: return .green
         }
     }
 }
