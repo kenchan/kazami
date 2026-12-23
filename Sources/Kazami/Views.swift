@@ -125,22 +125,18 @@ struct ChatView: View {
                     if session.status?.state == "working" {
                         TypingIndicator(text: session.status?.msg)
                     }
-                    Color.clear.frame(height: 1).id("bottom")
+                    EndMarker { marker in
+                        place.end = marker
+                        // Why not at once: it is in the window before it has its place.
+                        DispatchQueue.main.async { moved(byUser: false) }
+                    }
+                    .frame(height: 1).id("bottom")
                 }
                 .padding(12)
-                .background(ScrollViewFinder { place.scrollView = $0 })
-                .onGeometryChange(for: CGFloat.self) { content in
-                    content.size.height - (content.bounds(of: .scrollView)?.maxY ?? 0)
-                } action: { distance in
-                    place.toEnd = distance
-                    place.follow.moved(toEnd: distance, byUser: false)
-                    updateUnseen()
-                }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { _ in moved(byUser: false) }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSScrollView.didLiveScrollNotification)) { note in
-                guard let moved = note.object as? NSScrollView, moved === place.scrollView else { return }
-                place.follow.moved(toEnd: place.toEnd, byUser: true)
-                updateUnseen()
+                if let view = note.object as? NSScrollView, view === place.scrollView { moved(byUser: true) }
             }
             .overlay(alignment: .bottom) {
                 if hasUnseen {
@@ -150,28 +146,28 @@ struct ChatView: View {
                         .padding(.bottom, 8)
                 }
             }
-            .onChange(of: session.conversation.messages.count) {
+            .onChange(of: session.conversation.arrived) {
                 if place.follow.arrived(writing: replying) { scrollToBottom(proxy) }
                 updateUnseen()
             }
-            .onChange(of: session.conversation.pending) { before, after in
-                let new = after.filter { item in !before.contains { $0.id == item.id } }
-                if new.contains(where: { $0.state != .queued }) {
-                    jumpToBottom(proxy)
-                } else if !new.isEmpty {
-                    if place.follow.arrived(writing: replying) { scrollToBottom(proxy) }
-                    updateUnseen()
-                }
-            }
-            .onChange(of: session.status?.state) {
-                if place.follow.following, !replying { scrollToBottom(proxy) }
-            }
+            .onChange(of: session.conversation.sent) { jumpToBottom(proxy) }
+            .onChange(of: session.conversation.pending.count) { stayAtBottom(proxy) }
+            .onChange(of: session.status?.state) { stayAtBottom(proxy) }
             .onAppear { scrollToBottom(proxy, animated: false) }
         }
     }
 
+    private func moved(byUser: Bool) {
+        place.follow.moved(toEnd: place.toEnd, byUser: byUser)
+        updateUnseen()
+    }
+
     private func updateUnseen() {
         if hasUnseen != place.follow.unseen { hasUnseen = place.follow.unseen }
+    }
+
+    private func stayAtBottom(_ proxy: ScrollViewProxy) {
+        if place.follow.following, !replying { scrollToBottom(proxy) }
     }
 
     private func jumpToBottom(_ proxy: ScrollViewProxy) {
@@ -198,7 +194,7 @@ struct ChatView: View {
                 // Why not trust the animated move alone: the heights of messages not drawn yet are
                 // guesses, so with several arriving in a row it stops short of the end.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    guard place.follow.following, place.toEnd > 1 else { return }
+                    guard place.follow.following, !replying, place.toEnd > 1 else { return }
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
             } else {
@@ -226,31 +222,43 @@ struct ChatView: View {
 @MainActor
 final class ScrollPlace {
     var follow = ScrollFollow()
-    var toEnd: CGFloat = 0
-    weak var scrollView: NSScrollView?
+    weak var end: NSView? {
+        didSet { if let found = end?.enclosingScrollView { scrollView = found } }
+    }
+    private(set) weak var scrollView: NSScrollView?
+
+    /// How far the end of the chat is below what is in view.
+    // Why not the content's height: the heights of messages not drawn yet are guesses, and
+    // with the last message in view it can still be a hundred points too tall. The marker is
+    // laid out where the end is, and out of the window while the end is far away.
+    var toEnd: CGFloat {
+        guard let end, end.window != nil, let shown = scrollView?.contentView else { return .infinity }
+        return end.convert(end.bounds, to: shown).maxY - shown.bounds.maxY
+    }
 }
 
-/// Hands over the AppKit scroll view it sits in, whose notifications tell the user's scrolling from the app's.
+/// An empty view at the end of the chat. Its AppKit view gives the end's place, and the
+/// scroll view whose notifications tell the user's scrolling from the app's.
 // Why not take any move up as the user's: the animated move to the end also goes up for
 // a moment, and SwiftUI's own scroll phases need macOS 15.
-private struct ScrollViewFinder: NSViewRepresentable {
-    let found: (NSScrollView?) -> Void
+private struct EndMarker: NSViewRepresentable {
+    let placed: (NSView) -> Void
 
-    final class Finder: NSView {
-        var found: ((NSScrollView?) -> Void)?
+    final class Marker: NSView {
+        var placed: ((NSView) -> Void)?
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            found?(enclosingScrollView)
+            if window != nil { placed?(self) }
         }
     }
 
-    func makeNSView(context: Context) -> Finder {
-        let view = Finder()
-        view.found = found
+    func makeNSView(context: Context) -> Marker {
+        let view = Marker()
+        view.placed = placed
         return view
     }
 
-    func updateNSView(_ view: Finder, context: Context) {}
+    func updateNSView(_ view: Marker, context: Context) {}
 }
 
 /// The button over the chat that goes to its end.

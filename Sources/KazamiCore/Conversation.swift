@@ -22,6 +22,11 @@ public struct Conversation: Sendable {
     public private(set) var pending: [PendingSend] = []
     public private(set) var findings: Set<String> = []
     public private(set) var lastUserMessageAt: Date?
+    /// How many messages the user sent from Kazami.
+    public private(set) var sent = 0
+    /// How many entries came in that the user did not send from Kazami. The record of a message
+    /// sent from Kazami is not one: it takes the place of what the chat already shows.
+    public private(set) var arrived = 0
     private var heartbeatTurn: [ChatMessage]?
     private var heartbeatPrompt: ChatMessage?
 
@@ -33,6 +38,7 @@ public struct Conversation: Sendable {
     public mutating func addPending(_ text: String) -> UUID {
         let item = PendingSend(id: UUID(), text: text, state: .sending)
         pending.append(item)
+        sent += 1
         return item.id
     }
 
@@ -47,15 +53,21 @@ public struct Conversation: Sendable {
         let at = message.timestamp ?? Date()
         let index = messages.lastIndex { ($0.timestamp ?? .distantPast) <= at }.map { $0 + 1 } ?? 0
         messages.insert(message, at: index)
+        arrived += 1
         findings.insert(message.id)
     }
 
     public mutating func addLocalNote(_ text: String, at date: Date = Date()) {
-        messages.append(ChatMessage(id: ChatMessage.localNotePrefix + UUID().uuidString, speaker: .note, text: text, timestamp: date))
+        add(ChatMessage(id: ChatMessage.localNotePrefix + UUID().uuidString, speaker: .note, text: text, timestamp: date))
     }
 
     public mutating func dismiss(_ id: UUID) {
         pending.removeAll { $0.id == id }
+    }
+
+    private mutating func add(_ message: ChatMessage) {
+        messages.append(message)
+        arrived += 1
     }
 
     @discardableResult
@@ -69,6 +81,7 @@ public struct Conversation: Sendable {
                     pending[i].state = .queued
                 } else {
                     pending.append(PendingSend(id: UUID(), text: text, state: .queued))
+                    arrived += 1
                 }
             case .scheduled(let message):
                 heartbeatTurn = nil
@@ -76,20 +89,20 @@ public struct Conversation: Sendable {
                     pending.remove(at: i)
                 }
                 if !contains(message.id) {
-                    messages.append(ChatMessage(id: message.id, speaker: .note, text: TranscriptDecoder.scheduledNote(for: message), timestamp: message.timestamp))
+                    add(ChatMessage(id: message.id, speaker: .note, text: TranscriptDecoder.scheduledNote(for: message), timestamp: message.timestamp))
                 }
             case .turnEnded:
                 guard let turn = heartbeatTurn, let prompt = heartbeatPrompt else { continue }
                 if let last = turn.last, !HeartbeatPrompt.isOK(last.text) {
                     if !contains(last.id) {
-                        messages.append(last)
+                        add(last)
                         findings.insert(last.id)
                         newFindings.append(last)
                     }
                 } else if HeartbeatPrompt.isManual(prompt.text) {
                     let id = prompt.id + "#done"
                     if !contains(id) {
-                        messages.append(ChatMessage(id: id, speaker: .note, text: "見回り完了・特になし", timestamp: prompt.timestamp))
+                        add(ChatMessage(id: id, speaker: .note, text: "見回り完了・特になし", timestamp: prompt.timestamp))
                     }
                 }
                 heartbeatTurn = nil
@@ -108,7 +121,7 @@ public struct Conversation: Sendable {
                 if message.speaker == .user, ReloadPrompt.isPrompt(message.text) {
                     heartbeatTurn = nil
                     if !contains(message.id) {
-                        messages.append(ChatMessage(id: message.id, speaker: .note, text: ReloadPrompt.note(for: message.text), timestamp: message.timestamp))
+                        add(ChatMessage(id: message.id, speaker: .note, text: ReloadPrompt.note(for: message.text), timestamp: message.timestamp))
                     }
                     continue
                 }
@@ -120,11 +133,10 @@ public struct Conversation: Sendable {
                 if message.speaker == .user, let t = message.timestamp, t > (lastUserMessageAt ?? .distantPast) {
                     lastUserMessageAt = t
                 }
-                if message.speaker != .agent, let i = matchingPending(message.text) {
-                    pending.remove(at: i)
-                }
+                let shown = message.speaker != .agent ? matchingPending(message.text) : nil
+                if let shown { pending.remove(at: shown) }
                 if !contains(message.id) {
-                    messages.append(message)
+                    if shown == nil { add(message) } else { messages.append(message) }
                 }
             }
         }

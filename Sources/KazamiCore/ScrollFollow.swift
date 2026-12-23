@@ -1,8 +1,8 @@
 import Foundation
 
 /// Whether the chat moves to its end when something arrives. It stops when the user
-/// scrolls up or writes in a bubble, and starts again once the end is in view.
-public struct ScrollFollow: Equatable, Sendable {
+/// scrolls up or writes in a bubble, and starts again once the end is in view or asked for.
+public struct ScrollFollow: Sendable {
     public private(set) var following = true
     /// Something arrived below what the user sees.
     public private(set) var unseen = false
