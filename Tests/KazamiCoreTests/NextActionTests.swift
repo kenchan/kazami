@@ -26,7 +26,7 @@ import Testing
         let home = try tempHome()
         defer { try? FileManager.default.removeItem(at: home.url) }
         let written = "# Kazami\n\n@soul.md\n\(Templates.userImport)\n\n## 自分の決まり\n- 朝は短く\n\n"
-            + [Templates.skillRules, Templates.heartbeatRules, Templates.replyTargetRules, Templates.restartRules].joined(separator: "\n\n") + "\n"
+            + [Templates.skillRules, Templates.heartbeatRules, Templates.replyTargetRules, Templates.restartRules, Templates.sharedRules].joined(separator: "\n\n") + "\n"
         try written.write(to: home.url.appendingPathComponent("CLAUDE.md"), atomically: true, encoding: .utf8)
         try "# 自分で書いた人格".write(to: home.soulURL, atomically: true, encoding: .utf8)
         try home.ensure()

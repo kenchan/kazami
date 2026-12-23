@@ -151,14 +151,29 @@ public struct AgentHome: Sendable {
         let missing = [(Templates.skillRulesHeading, Templates.skillRules), (Templates.heartbeatRulesHeading, Templates.heartbeatRules),
                        (Templates.replyTargetRulesHeading, Templates.replyTargetRules),
                        (Templates.nextActionRulesHeading, Templates.nextActionRules),
-                       (Templates.restartRulesHeading, Templates.restartRules)]
+                       (Templates.restartRulesHeading, Templates.restartRules),
+                       (Templates.sharedRulesMarker, Templates.sharedRules)]
             .filter { !current.contains($0.0) }
-        for (_, section) in missing {
+        for (marker, section) in missing {
+            if marker == Templates.sharedRulesMarker { try installSharedIndex() }
             current += (current.hasSuffix("\n") ? "\n" : "\n\n") + section + "\n"
             changed = true
         }
         guard changed else { return }
         try current.write(to: claudeMD, atomically: true, encoding: .utf8)
+    }
+
+    /// Makes shared/ and its index.md where they are missing. What is already there stays as it is.
+    func installSharedIndex() throws {
+        let fm = FileManager.default
+        let shared = url.appendingPathComponent("shared"), index = shared.appendingPathComponent("index.md")
+        // Why not fileExists: it is false for a broken link, such as one to a vault that is
+        // not mounted, and creating the folder would fail and writing the file would replace the link.
+        let present: (URL) -> Bool = { (try? fm.attributesOfItem(atPath: $0.path)) != nil }
+        if !present(shared) { try fm.createDirectory(at: shared, withIntermediateDirectories: true) }
+        var isFolder: ObjCBool = false
+        guard fm.fileExists(atPath: shared.path, isDirectory: &isFolder), isFolder.boolValue, !present(index) else { return }
+        try Templates.sharedIndex.write(to: index, atomically: true, encoding: .utf8)
     }
 
     /// Renames wing.json and .wing/ from before the app was renamed. A symlink left in
