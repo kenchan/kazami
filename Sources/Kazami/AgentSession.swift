@@ -270,13 +270,14 @@ final class AgentSession: ObservableObject {
     }
 
     /// Returns false, and does nothing, when there is no text or no agent to send it to yet.
-    /// A send that fails later stays in the chat with its text.
+    /// A send that fails later stays in the chat with its text. `byUser` is false for what
+    /// Kazami sends in its own time, which must not move the chat under the user.
     @discardableResult
-    func send(_ text: String) -> Bool {
+    func send(_ text: String, byUser: Bool = true) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let address else { return false }
         lastLocalSend = Date()
-        let id = conversation.addPending(trimmed)
+        let id = conversation.addPending(trimmed, byUser: byUser)
         guard Delivery.reachesAgent(status: status, exited: exited) else {
             conversation.markFailed(id, reason: "エージェントが動いていません。端末で開いて確かめてください")
             return true
@@ -300,7 +301,7 @@ final class AgentSession: ObservableObject {
     func reloadSoul() {
         guard reload == nil else { return }
         guard Delivery.reachesAgent(status: status, exited: exited) else {
-            send("/clear")
+            send("/clear", byUser: false)
             return
         }
         let now = Date()
@@ -317,7 +318,7 @@ final class AgentSession: ObservableObject {
         switch action {
         case .clear(let written):
             if !written { addLocalNote("引き継ぎが書かれなかったので、そのまま読み直します") }
-            send("/clear")
+            send("/clear", byUser: false)
         case .resume:
             reload = nil
             let handoff = flow.isFresh(handoffModified: modified) ? try? String(contentsOf: handoffURL, encoding: .utf8) : nil

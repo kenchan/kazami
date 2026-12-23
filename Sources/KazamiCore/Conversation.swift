@@ -39,10 +39,10 @@ public struct Conversation: Sendable {
     public init() {}
 
     @discardableResult
-    public mutating func addPending(_ text: String) -> UUID {
+    public mutating func addPending(_ text: String, byUser: Bool = true) -> UUID {
         let item = PendingSend(id: UUID(), text: text, state: .sending)
         pending.append(item)
-        sent += 1
+        if byUser { sent += 1 } else { arrived += 1 }
         return item.id
     }
 

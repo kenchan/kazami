@@ -26,6 +26,14 @@ import Testing
         #expect(c.sent == 1 && c.arrived == 4)
     }
 
+    @Test func whatKazamiSendsInItsOwnTimeIsAnArrival() {
+        var c = Conversation()
+        c.addPending("/clear", byUser: false)
+        #expect(c.sent == 0 && c.arrived == 1)
+        c.apply([.command(ChatMessage(id: "u1", speaker: .user, text: "/clear"))])
+        #expect(c.pending.isEmpty && c.arrived == 1)
+    }
+
     @Test func aMessageTypedInTheTerminalArrivesOnce() {
         var c = Conversation()
         c.apply([.queued("端末で打った")])

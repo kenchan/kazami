@@ -188,6 +188,8 @@ struct ChatView: View {
     }
 
     private func jumpToBottom(_ proxy: ScrollViewProxy) {
+        // Why not leave the cursor in a bubble: it would hold the chat again at the next message.
+        if replying { focus = .chat }
         place.follow.jump()
         updateUnseen()
         scrollToBottom(proxy)
