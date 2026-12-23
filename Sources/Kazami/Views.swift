@@ -810,23 +810,27 @@ struct ChoiceButtons: View {
             case .passed:
                 outcome("選ばずに先へ進んだ", symbol: "arrow.right.circle")
             }
-            if state == .open || showsOptions, state.takesAnswer {
+            switch shown {
+            case .answerable:
                 answering
-            } else if showsOptions {
+            case .readOnly:
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                         label(option, mark: chosen == option ? "checkmark.circle.fill" : nil)
                             .modifier(ChoiceChrome(emphasis: chosen == option ? .chosen : .faded))
                     }
                 }
+            case .folded:
+                EmptyView()
             }
         }
+        .onChange(of: state) { expanded = false }
         .padding(.top, state == .open ? 10 : 4)
         .padding(.bottom, 2)
     }
 
-    /// A question that folds while the user writes the answer stays open under the cursor.
-    private var showsOptions: Bool { expanded || state.takesAnswer && (reply.focused || !reply.text.isEmpty) }
+    private var writing: Bool { state.takesAnswer && (reply.focused || !reply.text.isEmpty) }
+    private var shown: QuestionState.Options { state.options(expanded: expanded, writing: writing) }
 
     @ViewBuilder private var answering: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -856,21 +860,27 @@ struct ChoiceButtons: View {
         }
     }
 
-    private func outcome(_ text: String, symbol: String, tint: Color = .secondary) -> some View {
-        Button {
-            expanded.toggle()
-            if expanded { onExpand() }
-        } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: symbol).foregroundStyle(tint)
-                Text(text).lineLimit(showsOptions ? nil : 1).multilineTextAlignment(.leading)
-                Image(systemName: showsOptions ? "chevron.down" : "chevron.right").font(.subheadline).foregroundStyle(.secondary)
+    @ViewBuilder private func outcome(_ text: String, symbol: String, tint: Color = .secondary) -> some View {
+        let line = HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: symbol).foregroundStyle(tint)
+            Text(text).lineLimit(shown == .folded ? 1 : nil).multilineTextAlignment(.leading)
+            if !writing {
+                Image(systemName: shown == .folded ? "chevron.right" : "chevron.down").font(.subheadline).foregroundStyle(.secondary)
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityValue(showsOptions ? "選択肢を表示中" : "選択肢は畳んである")
-        .help(showsOptions ? "押すと選択肢を畳みます" : "押すと元の選択肢を開きます")
+        if writing {
+            line
+        } else {
+            Button {
+                expanded.toggle()
+                if expanded { onExpand() }
+            } label: {
+                line.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(shown == .folded ? "選択肢は畳んである" : "選択肢を表示中")
+            .help(shown != .folded ? "押すと選択肢を畳みます" : state.takesAnswer ? "押すと選択肢を開きます。まだ答えられます" : "押すと元の選択肢を開きます")
+        }
     }
 }
 

@@ -71,8 +71,10 @@ public struct ReplyTarget: Equatable, Sendable {
     }
 
     /// The last line of a question's body that ends in a question mark, else its last line.
+    /// A line that takes back another question is neither.
     static func asking(_ body: String) -> String {
-        let lines = body.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let lines = body.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix(Withdrawal.marker) }
         return plain(lines.last { $0.hasSuffix("？") || $0.hasSuffix("?") } ?? lines.last ?? "")
     }
 }
@@ -98,6 +100,17 @@ public enum QuestionState: Equatable, Sendable {
         case .open, .replaced, .withdrawn, .passed: true
         case .answered, .closed, .expired: false
         }
+    }
+
+    public enum Options: Equatable, Sendable {
+        case answerable, readOnly, folded
+    }
+
+    /// What the bubble shows of the options. `writing` is whether the question's field has the
+    /// cursor or text, which keeps it open when it would fold.
+    public func options(expanded: Bool, writing: Bool) -> Options {
+        if takesAnswer, self == .open || expanded || writing { return .answerable }
+        return expanded ? .readOnly : .folded
     }
 }
 
@@ -155,12 +168,14 @@ extension Conversation {
     }
 
     /// Takes in what a reply of the agent does to the questions before it.
+    // Why not look past the last question for one still open: asking on from an answered
+    // question would then fold an older one the user has not dealt with.
     // Why not work it out in questionState: it runs for every bubble on every redraw, and
     // would read all later replies each time. Why not keep it in questions.json: the
     // transcript says it, and is read again at launch.
     mutating func settleQuestions(with reply: ChatMessage) {
         for quoted in Withdrawal.questions(in: reply.text) {
-            for asked in questions where asked.line == quoted || ReplyTarget.cut(asked.line) == quoted {
+            for asked in questions where [asked.line, ReplyTarget.cut(asked.line)].map(Withdrawal.key).contains(quoted) {
                 settledByAgent[asked.id] = .withdrawn
             }
         }

@@ -57,14 +57,21 @@ public struct Choices: Equatable, Sendable {
 public enum Withdrawal {
     public static let marker = "【取り下げ】"
 
-    /// The questions the reply takes back, as it quotes them.
+    /// The keys of the questions the reply takes back.
     static func questions(in text: String) -> [String] {
         text.components(separatedBy: "\n").compactMap { line in
             let line = line.trimmingCharacters(in: .whitespaces)
             guard line.hasPrefix(marker) else { return nil }
             var quoted = line.dropFirst(marker.count).trimmingCharacters(in: .whitespaces)
+            if quoted.hasSuffix("。") { quoted.removeLast() }
             if quoted.hasPrefix("「"), quoted.hasSuffix("」") { quoted = String(quoted.dropFirst().dropLast()) }
-            return quoted.isEmpty ? nil : ReplyTarget.plain(quoted)
+            let key = key(quoted)
+            return key.isEmpty ? nil : key
         }
+    }
+
+    /// A question's line without what an agent quoting it from memory gets wrong.
+    static func key(_ line: String) -> String {
+        ReplyTarget.plain(line).replacingOccurrences(of: "?", with: "？").trimmingCharacters(in: CharacterSet(charactersIn: "。 "))
     }
 }

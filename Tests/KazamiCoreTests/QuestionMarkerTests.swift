@@ -56,7 +56,28 @@ import Testing
         #expect(state(c, "a") == .open)
     }
 
+    @Test func askingOnFromAnAnsweredQuestionLeavesTheOlderOneOpen() {
+        var c = Conversation()
+        c.apply([agent("a", "どこにする？\n【選択肢】\n- A"), agent("b", "いつ送る？\n【選択肢】\n- 今日"), user("u", "今日"),
+                 agent("c", "今日の何時に送る？\n【選択肢】前の問いの続き\n- 15時")])
+        let records = QuestionRecords(answers: ["b": .init(answer: "今日", sent: "今日")])
+        #expect(state(c, "a", records: records) == .open)
+        #expect(state(c, "b", records: records) == .answered("今日"))
+    }
+
     // MARK: - a question taken back
+
+    @Test(arguments: ["「いつ送る?」", "「いつ送る？」。", "いつ送る？", "「**いつ送る？**」"])
+    func aQuoteThatDiffersOnlyInItsMarksStillFindsTheQuestion(quoted: String) {
+        var c = Conversation()
+        c.apply([agent("a", "いつ送る？\n【選択肢】\n- 今日"), agent("b", "【取り下げ】\(quoted)")])
+        #expect(state(c, "a") == .withdrawn)
+    }
+
+    @Test func theLineThatTakesAQuestionBackIsNotQuotedAsAQuestion() {
+        #expect(ReplyTarget.quote("入れておいた。\n【取り下げ】「main に入れる？」") == "入れておいた。")
+        #expect(ReplyTarget.quote("次に進める？\n【取り下げ】「main に入れる？」") == "次に進める？")
+    }
 
     @Test func aWithdrawnQuestionIsTheOneQuoted() {
         var c = Conversation()
@@ -125,6 +146,19 @@ import Testing
     @Test func questionsSetAsideStillTakeAnAnswer() {
         for s in [QuestionState.open, .replaced, .withdrawn, .passed] { #expect(s.takesAnswer) }
         for s in [QuestionState.answered("A"), .closed, .expired] { #expect(!s.takesAnswer) }
+    }
+
+    @Test func whatTheBubbleShowsOfTheOptions() {
+        #expect(QuestionState.open.options(expanded: false, writing: false) == .answerable)
+        for s in [QuestionState.replaced, .withdrawn, .passed] {
+            #expect(s.options(expanded: false, writing: false) == .folded)
+            #expect(s.options(expanded: true, writing: false) == .answerable)
+            #expect(s.options(expanded: false, writing: true) == .answerable)
+        }
+        for s in [QuestionState.answered("A"), .closed, .expired] {
+            #expect(s.options(expanded: false, writing: true) == .folded)
+            #expect(s.options(expanded: true, writing: false) == .readOnly)
+        }
     }
 
     // MARK: - the rules in the home
