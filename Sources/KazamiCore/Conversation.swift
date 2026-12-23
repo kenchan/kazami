@@ -24,7 +24,8 @@ public struct Conversation: Sendable {
     public private(set) var lastUserMessageAt: Date?
     /// How many messages the user sent from Kazami.
     public private(set) var sent = 0
-    /// How many entries came in that the user has not seen. The record of a message that waits in
+    /// Goes up when something comes in that the chat should show: an entry at its end, or a
+    /// suggestion not shown before. The record of a message that waits in
     /// the chat is not one: it takes that message's place.
     public private(set) var arrived = 0
     private var heartbeatTurn: [ChatMessage]?
