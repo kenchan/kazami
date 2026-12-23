@@ -162,7 +162,7 @@ struct ChatView: View {
     }
 
     private func moved() {
-        place.follow.moved(toEnd: place.toEnd, byUser: false)
+        place.follow.settled(top: place.scrollView?.contentView.bounds.minY ?? 0, toEnd: place.toEnd)
         updateUnseen()
     }
 
