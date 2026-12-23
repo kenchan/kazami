@@ -23,7 +23,9 @@ import Testing
         #expect(AgentCondition(status: waiting).line == "確認待ち")
         #expect(AgentCondition(status: waiting).detail == "Bash の実行を許可しますか？")
         for gone in [AgentCondition(status: waiting, exited: true), AgentCondition(status: nil, exited: true, error: "x", attached: false)] {
-            #expect(gone.line == "終了しました" && gone.detail == "終了しました")
+            #expect(gone.line == "終了しました")
+            #expect(gone.detail == "終了しました")
+            #expect(gone.state == "exited")
         }
         #expect(AgentCondition(status: waiting, error: "hc がありません", attached: false).detail == "hc がありません")
     }
@@ -35,6 +37,22 @@ import Testing
     @Test func beforeTheFirstStatusTheLineSaysWhatIsGoingOn() {
         #expect(AgentCondition(status: nil, attached: false, hasTranscript: false).line == "起こしています…")
         #expect(AgentCondition(status: nil, hasTranscript: false).line == "会話ログを探しています")
-        #expect(AgentCondition(status: nil).detail == "状態を確かめています")
+    }
+
+    @Test func aStatusClearedWhenClaudeExitsToAShellReadsAsNotRunning() {
+        #expect(AgentCondition(status: nil).line == "動いていません")
+        #expect(AgentCondition(status: nil).detail == "動いていません")
+    }
+
+    @Test func theTooltipOfAnErrorSaysItIsOne() {
+        #expect(AgentCondition(status: AgentStatus(state: "error", msg: "API に接続できません")).detail.hasPrefix("エラー"))
+    }
+
+    @Test func aWaitingSuggestionDoesNotHideThatTheAgentIsGone() {
+        let idle = AgentStatus(state: "idle")
+        #expect(AgentCondition(status: idle).tooltip(name: "カザミ", cue: nil, attention: true) == "カザミ — 見回りで気づいたことがあります")
+        #expect(AgentCondition(status: idle).tooltip(name: "カザミ", cue: "聞いています", attention: true) == "カザミ — 聞いています")
+        #expect(AgentCondition(status: idle, exited: true).tooltip(name: "カザミ", cue: nil, attention: true) == "カザミ — 終了しました")
+        #expect(AgentCondition(status: nil).tooltip(name: "カザミ", cue: nil, attention: true) == "カザミ — 動いていません")
     }
 }

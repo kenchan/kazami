@@ -8,6 +8,7 @@ import Testing
         #expect(AgentMood(state: "error", exited: false) == .blocked)
         #expect(AgentMood(state: "idle", exited: false) == .idle)
         #expect(AgentMood(state: "done", exited: false) == .idle)
+        #expect(AgentMood(state: "compacting", exited: false) == .idle)
         #expect(AgentMood(state: nil, exited: false) == .offline)
         #expect(AgentMood(state: "working", exited: true) == .offline)
     }

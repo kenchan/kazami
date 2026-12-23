@@ -52,18 +52,27 @@ public struct AgentCondition: Equatable, Sendable {
         self.hasTranscript = hasTranscript
     }
 
+    /// The state the agent is in now: the last one hc gave, or "exited".
+    public var state: String? { exited ? "exited" : status?.state }
+
     /// The line under the agent's name.
     public var line: String {
         if exited { return "終了しました" }
         if let error { return error }
         guard attached else { return "起こしています…" }
-        return status?.summary ?? (hasTranscript ? "状態を確かめています" : "会話ログを探しています")
+        return status?.summary ?? (hasTranscript ? "動いていません" : "会話ログを探しています")
     }
 
     /// For a tooltip, where nothing else says what the agent works on or waits for.
     public var detail: String {
-        guard !exited, error == nil, attached, let message = status?.message else { return line }
+        guard !exited, error == nil, attached, let status, status.state != "error", let message = status.message else { return line }
         return message
+    }
+
+    /// `cue` is what the voice input is doing, `attention` whether a suggestion waits for an answer.
+    public func tooltip(name: String, cue: String?, attention: Bool) -> String {
+        let running = !exited && error == nil && attached && status != nil
+        return "\(name) — \(cue ?? (attention && running ? "見回りで気づいたことがあります" : detail))"
     }
 }
 

@@ -46,7 +46,7 @@ final class AgentSession: ObservableObject {
 
     /// The tooltip of the menu bar item and the floating character. `cue` is what the voice input is doing.
     func tooltip(voice cue: String?) -> String {
-        "\(config.name) — \(cue ?? (attention ? "見回りで気づいたことがあります" : condition.detail))"
+        condition.tooltip(name: config.name, cue: cue, attention: attention)
     }
 
     private(set) var lastVoiceActivity: Date?
@@ -203,7 +203,7 @@ final class AgentSession: ObservableObject {
 
     private func show(_ finding: PatrolFinding) {
         patrolFindings[finding.message.id] = finding
-        conversation.addFinding(finding.message)
+        conversation.addFinding(finding.message, fresh: finding.fresh == true)
     }
 
     func answer(for message: ChatMessage) -> String? {
@@ -253,6 +253,7 @@ final class AgentSession: ObservableObject {
     func restart() {
         eventsTask?.cancel()
         address = nil
+        lastError = nil
         exited = false
         pid = nil
         rootPid = nil
@@ -402,6 +403,7 @@ final class AgentSession: ObservableObject {
         Task {
             do {
                 try await runtime.openInTerminal(address)
+                lastError = nil
             } catch {
                 lastError = error.localizedDescription
             }

@@ -8,6 +8,8 @@ public struct ScrollFollow: Sendable {
     public private(set) var unseen = false
 
     static let tolerance: CGFloat = 24
+    /// The first point in view when the user's scroll began or last moved.
+    private var scrolledTop: CGFloat = 0
 
     public init() {}
 
@@ -21,6 +23,18 @@ public struct ScrollFollow: Sendable {
         } else if byUser {
             following = false
         }
+    }
+
+    public mutating func scrollBegan(top: CGFloat) {
+        scrolledTop = top
+    }
+
+    /// Takes in a step of the user's own scroll.
+    // Why not every step as the user leaving the end: steps go on while a flick to the end
+    // runs out, and a message arriving then puts the end out of view.
+    public mutating func scrolled(top: CGFloat, toEnd distance: CGFloat) {
+        moved(toEnd: distance, byUser: top < scrolledTop)
+        scrolledTop = top
     }
 
     /// Returns whether to move to the end for a new message. `writing` is whether the user writes in a bubble.
