@@ -24,7 +24,8 @@ private final class Rig {
               if [ -e $d/refusals ]; then rm $d/refusals; exit 1; fi
               grep -q '"isDraft":false' $d/pr-$3 && grep -q '"baseRefName":"main"' $d/pr-$3 && grep -q "\\"headRefOid\\":\\"$6\\"" $d/pr-$3 || exit 1
               cd $d/../github && git merge -q --no-ff -m "Merge #$3" $6 && git push -q origin main || exit 1
-              sed -i '' 's/"OPEN"/"MERGED"/' $d/pr-$3;;
+              sed -i '' 's/"OPEN"/"MERGED"/' $d/pr-$3
+              [ ! -e $d/late-failure ] || sed -i '' 's/SUCCESS/FAILURE/' $d/pr-$(cat $d/late-failure);;
             esac
             """)
         try stub("pgrep", "[ ! -e $d/no-pgrep ] || exit 3\n[ -e $d/running ]")
@@ -368,9 +369,33 @@ private final class Rig {
     @Test func aSecondRunDoesNotStartBesideTheFirst() throws {
         let rig = try Rig()
         defer { rig.close() }
-        try rig.sh("mkdir apps/Kazami.app.lock")
+        try rig.sh("(exec -a install-app /bin/sleep 60) >/dev/null 2>&1 & ln -s $! apps/Kazami.app.lock")
         #expect(try rig.install() == 1)
         try rig.expectUntouched("another run is going on")
         #expect(try rig.apps.contains("Kazami.app.lock="))
+        try rig.sh("kill $(readlink apps/Kazami.app.lock)")
+        #expect(try rig.install() == 0, "\(rig.output)")
+        #expect(try rig.apps == ["Kazami.app=base", "Kazami.app.\(rig.today)=old"])
+    }
+
+    @Test func aKilledRunDoesNotBlockTheRollback() throws {
+        let rig = try Rig(installed: nil, running: false)
+        defer { rig.close() }
+        try rig.app("Kazami.app.20260101", "previous")
+        // A process ID that something else has by now.
+        try rig.sh("ln -s 1 apps/Kazami.app.lock")
+        #expect(try rig.install("--rollback") == 0, "\(rig.output)")
+        #expect(try rig.apps == ["Kazami.app=previous", "Kazami.app.20260101=previous"])
+    }
+
+    @Test func checksAreReadAgainBeforeEachMerge() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let first = try rig.pullRequest(1, version: "one")
+        let second = try rig.pullRequest(2, version: "two", from: "pr-1", checks: [["__typename": "StatusContext", "state": "SUCCESS"]])
+        try rig.touch("late-failure", "2")
+        #expect(try rig.install("1@\(first)", "2@\(second)") == 1)
+        try rig.expectUntouched("failed checks of #2: 1")
+        #expect(rig.output.contains("Done so far: marked #1 ready, merged #1."))
     }
 }

@@ -25,7 +25,20 @@ die() {
     exit 1
 }
 
-unlock() { [ -z "$locked" ] || rmdir "$app.lock"; }
+# The lock is a link to the process ID, so that a run that was killed does not block the next one.
+lock() {
+    local holder
+    if holder=$(readlink "$app.lock"); then
+        case $(ps -p "$holder" -o command=) in
+        *install-app*) die "another run is going on (process $holder)" ;;
+        esac
+        rm "$app.lock" || die "cannot remove the old $app.lock"
+    fi
+    ln -s $$ "$app.lock" || die "cannot create $app.lock"
+    locked=1
+}
+
+unlock() { [ -z "$locked" ] || rm "$app.lock"; }
 
 did() { if [ "$progress" = nothing ]; then progress=$1; else progress="$progress, $1"; fi; }
 
@@ -63,24 +76,28 @@ look_at() {
     read -r state draft head branch base mergeable unfinished failed <<<"$line"
 }
 
+check_pr() {
+    look_at "$1"
+    [ "$head" = "$2" ] || die "the head of #$1 is $head, not the reviewed $2"
+    case $state in
+    MERGED) ;;
+    OPEN)
+        [ "$failed" = 0 ] || die "failed checks of #$1: $failed"
+        [ "$unfinished" = 0 ] || die "unfinished checks of #$1: $unfinished"
+        [ "$mergeable" != CONFLICTING ] || die "#$1 conflicts with $base"
+        ;;
+    *) die "#$1 is $state" ;;
+    esac
+}
+
 check_prs() {
     local pr number sha earlier=" main "
     for pr in ${prs[@]+"${prs[@]}"}; do
         number=${pr%@*} sha=${pr#*@}
-        look_at "$number"
-        [ "$head" = "$sha" ] || die "the head of #$number is $head, not the reviewed $sha"
-        case $state in
-        MERGED) ;;
-        OPEN)
-            [ "$failed" = 0 ] || die "failed checks of #$number: $failed"
-            [ "$unfinished" = 0 ] || die "unfinished checks of #$number: $unfinished"
-            [ "$mergeable" != CONFLICTING ] || die "#$number conflicts with $base"
-            case $earlier in
-            *" $base "*) ;;
-            *) die "#$number goes into $base, not main or a pull request given before it" ;;
-            esac
-            ;;
-        *) die "#$number is $state" ;;
+        check_pr "$number" "$sha"
+        case $state$earlier in
+        MERGED* | *" $base "*) ;;
+        *) die "#$number goes into $base, not main or a pull request given before it" ;;
         esac
         earlier="$earlier$branch "
     done
@@ -90,7 +107,7 @@ merge_prs() {
     local pr number sha try
     for pr in ${prs[@]+"${prs[@]}"}; do
         number=${pr%@*} sha=${pr#*@}
-        look_at "$number"
+        check_pr "$number" "$sha"
         if [ "$state" = MERGED ]; then
             echo "#$number is already merged"
             continue
@@ -273,8 +290,7 @@ main() {
     trap 'die interrupted' INT TERM HUP
     trap unlock EXIT
     if [ -z "$dry_run" ]; then
-        mkdir "$app.lock" || die "another run is going on; if not, remove $app.lock"
-        locked=1
+        lock
     fi
 
     if [ -n "$rollback" ]; then
