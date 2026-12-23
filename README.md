@@ -123,6 +123,12 @@ kazami-agent starts; kazami-agent also starts a missing child itself, and
 subagent and keeps one line per run, and recreates its scheduled tasks every morning,
 since Claude Code ends a recurring task after 30 days.
 
+Only one 待ちの巡回 runs at a time, and one subagent runs it. A trigger that comes while
+one runs waits for the next run. A run that has not ended after 10 minutes (the Mac slept,
+or the subagent never came back) no longer holds up the next one, and its suggestion is
+refused. 「今すぐ」 replaces the run going on, whose suggestion is then refused too. The
+routines are not affected.
+
 A suggestion is saved to `~/kazami/.kazami/patrol/<time>-<kind>.json`. Kazami
 watches that folder, logs a new one to `~/kazami/patrol-log/<kind>.md` and shows it
 as a bubble labelled with its kind; `HEARTBEAT_OK` leaves nothing. Only 「やって」
