@@ -31,7 +31,7 @@ struct ChatView: View {
     @State private var hasUnseen = false
 
     private var agentName: String { session.config.name }
-    private var blocked: Bool { session.status?.state == "blocked" }
+    private var blocked: Bool { !session.exited && session.status?.state == "blocked" }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -70,7 +70,7 @@ struct ChatView: View {
                 Text(agentName).font(.headline)
                 HStack(spacing: 4) {
                     StatusDot(state: session.exited ? "exited" : session.status?.state).accessibilityHidden(true)
-                    Text(statusLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).help(statusLine)
+                    Text(session.condition.line).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).help(session.condition.line)
                 }
             }
             Spacer()
@@ -86,14 +86,6 @@ struct ChatView: View {
                 .help("設定")
         }
         .padding(10)
-    }
-
-    private var statusLine: String {
-        if session.exited { return "終了しました" }
-        if let error = session.lastError { return error }
-        if session.address == nil { return "起こしています…" }
-        guard let status = session.status else { return session.transcriptPath == nil ? "会話ログを探しています" : "" }
-        return status.summary
     }
 
     private var transcript: some View {
@@ -117,13 +109,13 @@ struct ChatView: View {
                                    reply: replyDraft(for: m),
                                    onChoose: { session.choose($0, for: m) },
                                    onClose: { session.closeQuestion(m) },
-                                   onExpand: { stayAtBottom(proxy) })
+                                   onExpand: { if m.id == session.conversation.messages.last?.id { stayAtBottom(proxy) } })
                         }
                     }
                     ForEach(session.conversation.pending) { p in
                         PendingBubble(item: p) { session.dismiss(p.id) }
                     }
-                    if session.status?.state == "working" {
+                    if !session.exited, session.status?.state == "working" {
                         TypingIndicator(text: session.status?.message)
                     }
                     EndMarker { marker in
@@ -131,22 +123,33 @@ struct ChatView: View {
                         // Why not at once: it is in the window before it has its place.
                         DispatchQueue.main.async { moved(byUser: false) }
                     }
-                    .frame(height: 1).id("bottom")
+                    .frame(height: 1).id("bottom").accessibilityHidden(true)
                 }
                 .padding(12)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { _ in moved(byUser: false) }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { content in
+                    place.top = -content.minY
+                    moved(byUser: false)
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSScrollView.didLiveScrollNotification)) { note in
-                if let view = note.object as? NSScrollView, view === place.scrollView { moved(byUser: true) }
+                guard let view = note.object as? NSScrollView, view === place.scrollView else { return }
+                // Why not every one of these: they go on while a flick to the end runs out, and
+                // a message arriving then would look like the user leaving the end.
+                let top = view.contentView.bounds.minY
+                moved(byUser: top <= place.top)
+                place.top = top
             }
             .overlay(alignment: .bottom) {
                 if hasUnseen {
                     Button { jumpToBottom(proxy) } label: { Label("新しい発言", systemImage: "arrow.down") }
                         .buttonStyle(NewMessagesButtonStyle())
                         .help("一番下に移ります")
-                        .padding(.bottom, 8)
+                        // Why not over the chat alone: it would cover the last line of the field the
+                        // user writes in, which sits right above the chat's end.
+                        .offset(y: 13)
                 }
             }
+            .zIndex(1)
             .onChange(of: session.conversation.arrived) {
                 if place.follow.arrived(writing: replying) { scrollToBottom(proxy) }
                 updateUnseen()
@@ -164,7 +167,9 @@ struct ChatView: View {
     }
 
     private func updateUnseen() {
-        if hasUnseen != place.follow.unseen { hasUnseen = place.follow.unseen }
+        guard hasUnseen != place.follow.unseen else { return }
+        hasUnseen = place.follow.unseen
+        if hasUnseen { AccessibilityNotification.Announcement("新しい発言があります").post() }
     }
 
     private func stayAtBottom(_ proxy: ScrollViewProxy) {
@@ -223,6 +228,8 @@ struct ChatView: View {
 @MainActor
 final class ScrollPlace {
     var follow = ScrollFollow()
+    /// The first point in view.
+    var top: CGFloat = 0
     weak var end: NSView? {
         didSet { if let found = end?.enclosingScrollView { scrollView = found } }
     }
@@ -268,7 +275,7 @@ struct NewMessagesButtonStyle: ButtonStyle {
         configuration.label
             .font(.callout)
             .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.vertical, 4)
             .background(Capsule().fill(Color(nsColor: .controlBackgroundColor)))
             .overlay(Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.1 : 0)))
             .overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor)))
@@ -843,7 +850,7 @@ struct ChoiceButtons: View {
 
     private func label(_ text: String, mark: String? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if let mark { Image(systemName: mark).foregroundStyle(Color.accentColor) }
+            if let mark { Image(systemName: mark).foregroundStyle(Color.accentColor).accessibilityLabel("選んだ答え") }
             Text(text).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
         }
     }

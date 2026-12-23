@@ -33,11 +33,37 @@ public struct AgentStatus: Codable, Equatable, Sendable {
         guard state == "error", let message else { return title }
         return "\(title) · \(message)"
     }
+}
 
-    /// The state for a tooltip. The last status stays after the agent is gone, so `gone` comes first.
-    public static func tooltip(_ status: AgentStatus?, gone: Bool) -> String {
-        guard !gone, let status else { return "動いていません" }
-        return status.message ?? status.title
+/// What Kazami knows about the agent, in words. The last status stays after the agent is
+/// gone, so whether it is comes first.
+public struct AgentCondition: Equatable, Sendable {
+    public var status: AgentStatus?
+    public var exited: Bool
+    public var error: String?
+    public var attached: Bool
+    public var hasTranscript: Bool
+
+    public init(status: AgentStatus?, exited: Bool = false, error: String? = nil, attached: Bool = true, hasTranscript: Bool = true) {
+        self.status = status
+        self.exited = exited
+        self.error = error
+        self.attached = attached
+        self.hasTranscript = hasTranscript
+    }
+
+    /// The line under the agent's name.
+    public var line: String {
+        if exited { return "終了しました" }
+        if let error { return error }
+        guard attached else { return "起こしています…" }
+        return status?.summary ?? (hasTranscript ? "状態を確かめています" : "会話ログを探しています")
+    }
+
+    /// For a tooltip, where nothing else says what the agent works on or waits for.
+    public var detail: String {
+        guard !exited, error == nil, attached, let message = status?.message else { return line }
+        return message
     }
 }
 

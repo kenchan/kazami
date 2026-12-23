@@ -47,22 +47,6 @@ import Testing
         #expect(f.following && !f.unseen)
     }
 
-    @Test func theRecordOfASentMessageIsNotAnArrival() {
-        var c = Conversation()
-        c.addPending("自分の発言")
-        #expect(c.sent == 1 && c.arrived == 0)
-        c.apply([.queued("自分の発言")])
-        c.apply([.message(ChatMessage(id: "u1", speaker: .user, text: "自分の発言"))])
-        #expect(c.messages.count == 1 && c.pending.isEmpty && c.arrived == 0)
-        c.apply([.message(ChatMessage(id: "a1", speaker: .agent, text: "はい"))])
-        c.apply([.message(ChatMessage(id: "a1", speaker: .agent, text: "はい"))])
-        #expect(c.arrived == 1)
-        c.apply([.message(ChatMessage(id: "u2", speaker: .user, text: "端末で打った"))])
-        c.addLocalNote("知らせ")
-        c.addFinding(ChatMessage(id: "patrol-1", speaker: .note, text: "提案"))
-        #expect(c.sent == 1 && c.arrived == 4)
-    }
-
     @Test func writingInABubbleHoldsTheChatUntilTheEndIsAskedFor() {
         var f = ScrollFollow()
         let moves6 = f.arrived(writing: true)

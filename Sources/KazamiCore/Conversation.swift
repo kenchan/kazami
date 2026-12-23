@@ -24,8 +24,8 @@ public struct Conversation: Sendable {
     public private(set) var lastUserMessageAt: Date?
     /// How many messages the user sent from Kazami.
     public private(set) var sent = 0
-    /// How many entries came in that the user did not send from Kazami. The record of a message
-    /// sent from Kazami is not one: it takes the place of what the chat already shows.
+    /// How many entries came in at the end of the chat. The record of a message that waits in
+    /// the chat is not one: it takes that message's place.
     public private(set) var arrived = 0
     var questions: [AskedQuestion] = []
     /// Questions the agent asked again or took back.
@@ -55,8 +55,8 @@ public struct Conversation: Sendable {
         guard !contains(message.id) else { return }
         let at = message.timestamp ?? Date()
         let index = messages.lastIndex { ($0.timestamp ?? .distantPast) <= at }.map { $0 + 1 } ?? 0
+        if index == messages.count { arrived += 1 }
         messages.insert(message, at: index)
-        arrived += 1
         findings.insert(message.id)
     }
 
