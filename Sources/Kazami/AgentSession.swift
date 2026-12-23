@@ -138,7 +138,12 @@ final class AgentSession: ObservableObject {
 
     func enableRoutines(_ ids: [String], from message: ChatMessage) {
         guard var finding = patrolFindings[message.id] else { return }
-        for id in ids { try? routineStore.setEnabled(id, true) }
+        do {
+            for id in ids { try routineStore.setEnabled(id, true) }
+        } catch {
+            addLocalNote(error.localizedDescription)
+            return
+        }
         config = home.loadConfig()
         let titles = ids.compactMap { RoutineCatalog.template($0)?.title }
         let reply = titles.isEmpty ? Patrol.declineReply : "有効にした: \(titles.joined(separator: "・"))"
@@ -153,7 +158,11 @@ final class AgentSession: ObservableObject {
     }
 
     func setRoutine(_ id: String, enabled: Bool) {
-        try? routineStore.setEnabled(id, enabled)
+        do {
+            try routineStore.setEnabled(id, enabled)
+        } catch {
+            addLocalNote(error.localizedDescription)
+        }
         config = home.loadConfig()
         objectWillChange.send()
     }
@@ -371,6 +380,7 @@ final class AgentSession: ObservableObject {
     private func attach() async {
         do {
             try home.ensure()
+            if let problem = home.claudeMDProblem { addLocalNote(problem.localizedDescription) }
             config = home.loadConfig()
             questionRecords = questionStore.load()
             let address = try await runtime.ensureRunning()

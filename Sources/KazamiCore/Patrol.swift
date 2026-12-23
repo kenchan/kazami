@@ -229,9 +229,7 @@ extension AgentHome {
 
     public func appendPatrolLog(_ line: String, path: String, title: String) throws {
         let file = url.appendingPathComponent(path)
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let existing = (try? String(contentsOf: file, encoding: .utf8)) ?? "# \(title)の提案とユーザーの返事（Kazami が書く）\n"
-        try (existing + (existing.hasSuffix("\n") ? "" : "\n") + line + "\n").write(to: file, atomically: true, encoding: .utf8)
+        try append(line, to: file, heading: "# \(title)の提案とユーザーの返事（Kazami が書く）")
     }
 
     public func journalURL(for date: Date) -> URL {
@@ -243,8 +241,17 @@ extension AgentHome {
 
     public func appendJournal(_ line: String, at date: Date) throws {
         let file = journalURL(for: date)
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let existing = (try? String(contentsOf: file, encoding: .utf8)) ?? "# \(file.deletingPathExtension().lastPathComponent)\n"
-        try (existing + (existing.hasSuffix("\n") ? "" : "\n") + line + "\n").write(to: file, atomically: true, encoding: .utf8)
+        try append(line, to: file, heading: "# \(file.deletingPathExtension().lastPathComponent)")
+    }
+
+    // Why not read the file as a string: the agent and the user write to it too, and one
+    // byte that is not UTF-8 would make the whole file look empty.
+    private func append(_ line: String, to file: URL, heading: String) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var data = fm.fileExists(atPath: file.path) ? try Data(contentsOf: file) : Data("\(heading)\n".utf8)
+        if data.last != UInt8(ascii: "\n") { data.append(UInt8(ascii: "\n")) }
+        data.append(Data("\(line)\n".utf8))
+        try data.write(to: file, options: .atomic)
     }
 }

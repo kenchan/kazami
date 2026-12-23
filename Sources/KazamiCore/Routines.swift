@@ -143,7 +143,8 @@ public struct RoutineStore: Sendable {
         return routines().first { $0.id == id }?.enabled ?? false
     }
 
-    /// Turns a routine on or off, creating its file from the catalog the first time; edits the user made are kept.
+    /// Turns a routine on or off, creating its file from the catalog the first time; edits the user made are kept,
+    /// and a file that cannot be read as a routine is not replaced.
     public func setEnabled(_ id: String, _ enabled: Bool) throws {
         if id == RoutineCatalog.waitingReminderID {
             var config = home.loadConfig()
@@ -152,6 +153,7 @@ public struct RoutineStore: Sendable {
             return
         }
         var routine = routines().first { $0.id == id }
+        if routine == nil, FileManager.default.fileExists(atPath: file(id).path) { throw HomeError.unreadableRoutine(file(id).path) }
         if routine == nil, let template = RoutineCatalog.template(id) { routine = Routine(template: template, enabled: enabled) }
         guard var routine else { return }
         routine.enabled = enabled

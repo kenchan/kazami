@@ -60,6 +60,11 @@ agent started in the home does not take over. Outside hc the hook writes
 nothing. Existing settings are merged, not overwritten; if the file is not valid
 JSON, Kazami leaves it alone and reports the problem.
 
+The other files you can edit are not replaced either when Kazami cannot read them.
+With a `CLAUDE.md` that is not UTF-8 the agent still starts, without the rules a new
+version adds, and the chat says so. A `kazami.json` or a routine that cannot be read
+stays as it is, and the change you made in the settings is not saved.
+
 For an agent started before the hook was installed, Kazami falls back to
 `~/.claude/sessions/<pid>.json` and the process tree until the agent restarts
 or `/clear`s. If the transcript cannot be found or read, Kazami says so in a red

@@ -101,6 +101,8 @@ public struct AgentHome: Sendable {
     var stateURL: URL { url.appendingPathComponent(".kazami/state.json") }
     public var soulURL: URL { url.appendingPathComponent("soul.md") }
 
+    /// Creates what the home lacks and brings its CLAUDE.md up to date. A CLAUDE.md that
+    /// cannot be read is left as it is; `claudeMDProblem` says so.
     public func ensure() throws {
         let fm = FileManager.default
         try migrateLegacyNames()
@@ -126,8 +128,7 @@ public struct AgentHome: Sendable {
         try installHerdrCoreSkill()
         try installPatrolFiles()
         try writeUserFile(config)
-        let claudeMD = url.appendingPathComponent("CLAUDE.md")
-        var current = (try? String(contentsOf: claudeMD, encoding: .utf8)) ?? ""
+        guard var current = try? String(contentsOf: claudeMD, encoding: .utf8) else { return }
         var changed = false
         if let legacy = current.range(of: Templates.legacyUserImport) {
             current.replaceSubrange(legacy, with: Templates.userImport)
@@ -161,6 +162,13 @@ public struct AgentHome: Sendable {
         try current.write(to: claudeMD, atomically: true, encoding: .utf8)
     }
 
+    var claudeMD: URL { url.appendingPathComponent("CLAUDE.md") }
+
+    /// Set when CLAUDE.md cannot be read as UTF-8, so `ensure()` could not add rules to it.
+    public var claudeMDProblem: HomeError? {
+        (try? String(contentsOf: claudeMD, encoding: .utf8)) == nil ? .unreadableClaudeMD(claudeMD.path) : nil
+    }
+
     /// Renames wing.json and .wing/ from before the app was renamed. A symlink left in
     /// their place (during a migration) means it was already done.
     func migrateLegacyNames() throws {
@@ -181,7 +189,13 @@ public struct AgentHome: Sendable {
         return config
     }
 
+    /// Throws when kazami.json is there but cannot be read: `loadConfig()` then gave the
+    /// defaults, and saving them would lose what the user set.
     public func saveConfig(_ config: AgentConfig) throws {
+        if FileManager.default.fileExists(atPath: configURL.path),
+           (try? JSONDecoder().decode(AgentConfig.self, from: Data(contentsOf: configURL))) == nil {
+            throw HomeError.unreadableConfig(configURL.path)
+        }
         try Self.encoder.encode(config).write(to: configURL, options: .atomic)
         try writeUserFile(config)
     }
@@ -246,8 +260,9 @@ public struct AgentHome: Sendable {
         let fm = FileManager.default
         try fm.createDirectory(at: claudeSettingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         var settings: [String: Any] = [:]
-        if let data = try? Data(contentsOf: claudeSettingsURL) {
-            guard let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+        if fm.fileExists(atPath: claudeSettingsURL.path) {
+            guard let data = try? Data(contentsOf: claudeSettingsURL),
+                  let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
                 throw HomeError.unreadableSettings(claudeSettingsURL.path)
             }
             settings = parsed
@@ -313,10 +328,16 @@ public struct HookSession: Decodable, Equatable, Sendable {
 
 public enum HomeError: LocalizedError, Equatable {
     case unreadableSettings(String)
+    case unreadableClaudeMD(String)
+    case unreadableConfig(String)
+    case unreadableRoutine(String)
 
     public var errorDescription: String? {
         switch self {
         case .unreadableSettings(let path): "\(path) を JSON として読めないため、会話を特定する hook を足せません"
+        case .unreadableClaudeMD(let path): "\(path) を UTF-8 の文書として読めないため、新しい決まりを足さずに続けます"
+        case .unreadableConfig(let path): "\(path) を設定として読めないため、上書きしないよう保存をやめました"
+        case .unreadableRoutine(let path): "\(path) をルーチンとして読めないため、上書きしないよう切り替えをやめました"
         }
     }
 }
