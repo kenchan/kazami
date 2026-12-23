@@ -27,6 +27,9 @@ public struct Conversation: Sendable {
     /// How many entries came in that the user did not send from Kazami. The record of a message
     /// sent from Kazami is not one: it takes the place of what the chat already shows.
     public private(set) var arrived = 0
+    var questions: [AskedQuestion] = []
+    /// Questions the agent asked again or took back.
+    var settledByAgent: [String: QuestionState] = [:]
     private var heartbeatTurn: [ChatMessage]?
     private var heartbeatPrompt: ChatMessage?
 
@@ -137,6 +140,7 @@ public struct Conversation: Sendable {
                 if let shown { pending.remove(at: shown) }
                 if !contains(message.id) {
                     if shown == nil { add(message) } else { messages.append(message) }
+                    if message.speaker == .agent { settleQuestions(with: message) }
                 }
             }
         }

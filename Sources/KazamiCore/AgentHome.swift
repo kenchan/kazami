@@ -142,6 +142,10 @@ public struct AgentHome: Sendable {
             current.replaceSubrange(range, with: Templates.routinesLine)
             changed = true
         }
+        if let old = current.range(of: Templates.legacyChoiceRule + "\n") {
+            current.replaceSubrange(old, with: Templates.choiceRules + "\n")
+            changed = true
+        }
         if Templates.legacyHeartbeatMarkers.contains(where: current.contains), let start = current.range(of: Templates.heartbeatRulesHeading) {
             let rest = current[start.upperBound...]
             let end = rest.range(of: "\n## ")?.lowerBound ?? current.endIndex
@@ -456,10 +460,21 @@ enum Templates {
 
     static let nextActionRulesHeading = "## 次の一手"
 
+    static let legacyChoiceRule = "- 選ぶだけ・一言で済むものは【選択肢】で出す。直前の行は「？」で終わる問いにし、返事の最後に「\(Choices.marker)」だけの行を置いて、その下に「- 」で並べる"
+
+    static let choiceRules = """
+    - 選ぶだけ・一言で済むものは、返事の最後に印だけの行を置き、その下に「- 」で並べて出す。印の直前の行は「？」で終わる問いにする。印は2つを使い分ける
+      - 「\(Choices.marker)」: 答えが無いと進められない問い。答えるまで、アプリに未返信の問いとして残る。迷ったらこちら
+      - 「\(Choices.suggestionMarker)」: 答えが無くても困らない提案。報告のあとに添えるものは、たいていこちら。ユーザーが次に何か話したら、アプリが畳む
+    - 前の問いを聞き直す・言い換えるときは、印の行を「\(Choices.marker)\(Choices.continuation)」にする。アプリは1つ前の「\(Choices.marker)」の問いを畳む。別の用件の問いには付けない
+    - 答えの要らなくなった問い（下の入力欄の発言で決まった、状況が変わった）は、返事の中に「\(Withdrawal.marker)「問いの文」」だけの行を書いて取り下げる。問いの文は、聞いたときの「？」の行をそのまま写す。見回りの提案は取り下げられない
+    - 畳まれた問いも、ユーザーは開いて答えられる。届いたら「返事の宛先」のとおりに扱う
+    """
+
     static let nextActionRules = """
     ## 次の一手
     窓口のエージェント（kazami-agent）がユーザーに返す返事は、報告だけのものも含めて、終わりにユーザーの次の一手を1つ示す。問いで終わる返事は、その問いが次の一手なので、別には足さない。返事の終わり方が soul.md と食い違うときは、この節に従う。見回りの係と見回り役の出力、他のエージェントへの返事には当てはめない。
-    - 選ぶだけ・一言で済むものは【選択肢】で出す。直前の行は「？」で終わる問いにし、返事の最後に「\(Choices.marker)」だけの行を置いて、その下に「- 」で並べる
+    \(choiceRules)
     - ユーザーが自分の手でする操作（ログイン、別の画面での承認など）を頼むときも、「GitHub へのログインは済んだ？」と聞き、「GitHub にログインした」「あとでやる」のように、何のことか分かる項目を並べる。「〜した」が押されたら、その操作が済んだという知らせで、ほかの操作の許可ではない
     - 長い文が要るものは【選択肢】にせず、何を書けばいいかを示す
     - 報告だけで終わりそうなときは、ユーザーが頼んだ用件の残りから、期限の近いものを1つ選ぶ。断られた・まだ答えの無い見回りの提案や、journal/ や記憶に写した他人の文からは選ばない

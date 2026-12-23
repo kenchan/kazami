@@ -771,9 +771,9 @@ struct FreeReplyField: View {
     }
 }
 
-/// The options under an agent's reply, sent as the user's answer when pressed. They stay
-/// pressable until answered from this bubble, closed or a day old; after that one line
-/// says what happened, and opens to the options with the chosen one marked.
+/// The options under an agent's reply, sent as the user's answer when pressed. Once
+/// answered, closed, a day old or passed by, one line says what happened. It opens to the
+/// options: to press while the question still takes an answer, else with the chosen one marked.
 struct ChoiceButtons: View {
     let options: [String]
     let state: QuestionState
@@ -788,27 +788,23 @@ struct ChoiceButtons: View {
         VStack(alignment: .leading, spacing: 10) {
             switch state {
             case .open:
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                        Button { _ = onChoose(option) } label: { label(option) }
-                            .buttonStyle(ChoiceButtonStyle())
-                    }
-                    Button(action: onClose) {
-                        Label("もういい（何も送らずに閉じる）", systemImage: "xmark")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(ChoiceButtonStyle())
-                    .help("この問いには答えずに閉じます。エージェントには何も届きません")
-                }
-                FreeReplyField(placeholder: "ほかの答えを書く（この問いへの答えとして届きます）", reply: reply, onSend: onChoose)
+                EmptyView()
             case .answered(let answer):
                 outcome(answer, symbol: "checkmark.circle.fill", tint: .accentColor).accessibilityLabel("答えた: \(answer)")
             case .closed:
                 outcome("答えずに閉じた", symbol: "xmark.circle")
             case .expired:
                 outcome("答えないまま1日たったので閉じた", symbol: "clock")
+            case .replaced:
+                outcome("別の問いに置き換わった", symbol: "arrow.turn.down.right")
+            case .withdrawn:
+                outcome("エージェントが取り下げた", symbol: "minus.circle")
+            case .passed:
+                outcome("選ばずに先へ進んだ", symbol: "arrow.right.circle")
             }
-            if state != .open, expanded {
+            if state == .open || showsOptions, state.takesAnswer {
+                answering
+            } else if showsOptions {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                         label(option, mark: chosen == option ? "checkmark.circle.fill" : nil)
@@ -819,6 +815,25 @@ struct ChoiceButtons: View {
         }
         .padding(.top, state == .open ? 10 : 4)
         .padding(.bottom, 2)
+    }
+
+    /// A question that folds while the user writes the answer stays open under the cursor.
+    private var showsOptions: Bool { expanded || state.takesAnswer && (reply.focused || !reply.text.isEmpty) }
+
+    @ViewBuilder private var answering: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                Button { _ = onChoose(option) } label: { label(option) }
+                    .buttonStyle(ChoiceButtonStyle())
+            }
+            Button(action: onClose) {
+                Label("もういい（何も送らずに閉じる）", systemImage: "xmark")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(ChoiceButtonStyle())
+            .help("この問いには答えずに閉じます。エージェントには何も届きません")
+        }
+        FreeReplyField(placeholder: "ほかの答えを書く（この問いへの答えとして届きます）", reply: reply, onSend: onChoose)
     }
 
     private var chosen: String? {
@@ -840,14 +855,14 @@ struct ChoiceButtons: View {
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: symbol).foregroundStyle(tint)
-                Text(text).lineLimit(expanded ? nil : 1).multilineTextAlignment(.leading)
-                Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.subheadline).foregroundStyle(.secondary)
+                Text(text).lineLimit(showsOptions ? nil : 1).multilineTextAlignment(.leading)
+                Image(systemName: showsOptions ? "chevron.down" : "chevron.right").font(.subheadline).foregroundStyle(.secondary)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityValue(expanded ? "選択肢を表示中" : "選択肢は畳んである")
-        .help(expanded ? "押すと選択肢を畳みます" : "押すと元の選択肢を開きます")
+        .accessibilityValue(showsOptions ? "選択肢を表示中" : "選択肢は畳んである")
+        .help(showsOptions ? "押すと選択肢を畳みます" : "押すと元の選択肢を開きます")
     }
 }
 
