@@ -85,6 +85,17 @@ change a `soul.md` that is already there, but the section wins over it on how a
 reply ends. To turn it off, keep the heading and write your own rule under it; a
 section that is deleted comes back at the next launch.
 
+## Links in messages
+
+Messages can carry text from outside, so Kazami opens only web (`http`, `https`), mail,
+file and its own terminal links. Any other link opens nothing, and a line in the chat
+says so. Documents, images and folders open as usual, and other text files open when
+their app is an editor or a browser. The rest is selected in Finder instead of opened:
+apps, shell scripts, AppleScript, installers, any file with the executable bit, and files
+no such app is set to open. HTML, SVG and XML files do open, and the browser runs the
+scripts in them. The GitHub mark is for github.com and the hosts `gh auth login` has
+set up (`~/.config/gh/hosts.yml`, read at launch).
+
 ## Heartbeat (見回り)
 
 Kazami itself starts no agent for patrols. kazami-agent keeps two patrol children
