@@ -27,7 +27,7 @@ import Testing
         #expect(suggestion?.body == "片づけた。次に進める？" && suggestion?.options == ["進める", "今はいい"])
     }
 
-    @Test(arguments: ["【選択肢】前の問いの続き", " 【選択肢】 前の問いの続き ", "【選択肢】（前の問いの続き）"])
+    @Test(arguments: ["【選択肢】前の問いの続き", " 【選択肢】 前の問いの続き ", "【選択肢】（前の問いの続き）", "【選択肢】：前の問いの続き"])
     func aQuestionAskedAgainSaysSoAfterItsMarker(line: String) {
         let c = Choices.parse("改めて、どうする？\n\(line)\n- A")
         #expect(c?.continuesEarlier == true && c?.options == ["A"])
@@ -87,12 +87,13 @@ import Testing
         #expect(state(c, "a") == .open)
     }
 
-    @Test func aQuestionThatQuotesAnotherLeavesThatOneOpen() {
+    @Test(arguments: ["「main に入れる？」の件、明日にする？", "「「main に入れる？」の件、明日にする？」"])
+    func aQuestionThatQuotesAnotherLeavesThatOneOpen(quoted: String) {
         var c = Conversation()
         c.apply([
             agent("a", "main に入れる？\n【選択肢】\n- はい"),
             agent("b", "「main に入れる？」の件、明日にする？\n【選択肢】\n- はい"),
-            agent("c", "【取り下げ】「main に入れる？」の件、明日にする？"),
+            agent("c", "【取り下げ】\(quoted)"),
         ])
         #expect(state(c, "a") == .open && state(c, "b") == .withdrawn)
     }
@@ -101,6 +102,28 @@ import Testing
     func aQuestionIsTakenBackAfterACodeBlock(block: String) {
         var c = Conversation()
         c.apply([agent("a", "いつ送る？\n【選択肢】\n- 今日"), agent("b", block + "\n【取り下げ】「いつ送る？」")])
+        #expect(state(c, "a") == .withdrawn)
+    }
+
+    @Test func theLongestQuestionALineCanQuoteIsTheOneTakenBack() {
+        var c = Conversation()
+        c.apply([
+            agent("a", "A\n【選択肢】\n- はい"),
+            agent("b", "A」と「B\n【選択肢】\n- はい"),
+            agent("c", "【取り下げ】「A」と「B」（決まった）"),
+        ])
+        #expect(state(c, "a") == .open && state(c, "b") == .withdrawn)
+    }
+
+    @Test func aBoldQuestionWithANoteUnderItIsTakenBack() {
+        var c = Conversation()
+        c.apply([agent("a", "**main に入れる？**\n補足。\n【選択肢】\n- はい"), agent("b", "【取り下げ】「main に入れる？」")])
+        #expect(state(c, "a") == .withdrawn)
+    }
+
+    @Test func aQuestionTakenBackIsNotReplacedByALaterOne() {
+        var c = Conversation()
+        c.apply([agent("a", "いつ送る？\n【選択肢】\n- 今日"), agent("b", "【取り下げ】「いつ送る？」"), agent("c", "誰に送る？\n【選択肢】前の問いの続き\n- 全員")])
         #expect(state(c, "a") == .withdrawn)
     }
 
