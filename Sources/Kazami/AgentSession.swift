@@ -87,23 +87,28 @@ final class AgentSession: ObservableObject {
     /// Returns false when it was not taken: no text, or the agent is not running, which a note in the chat says.
     func reply(to message: ChatMessage, text: String) -> Bool {
         let reply = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !reply.isEmpty else { return false }
+        guard !reply.isEmpty, canAnswer() else { return false }
         guard let finding = patrolFindings[message.id] else {
             guard send(ReplyTarget.asPlainText(reply)) else { return false }
             answered[message.id] = reply
             attention = false
             return true
         }
-        return deliver(Patrol.replyMessage(finding, reply: reply, user: config.callName), answering: finding, with: reply)
+        deliver(Patrol.replyMessage(finding, reply: reply, user: config.callName), answering: finding, with: reply)
+        return true
+    }
+
+    /// Whether an answer can go to the agent now; a note in the chat says so when it cannot.
+    private func canAnswer() -> Bool {
+        if address != nil, Delivery.reachesAgent(status: status, exited: exited) { return true }
+        addLocalNote("エージェントが動いていないので、返事を送れませんでした。端末で開いて確かめてください")
+        return false
     }
 
     /// Sends the answer to a suggestion, and records it once it is sent. When the send fails
     /// the suggestion opens again and a note keeps the answer's text.
-    private func deliver(_ text: String, answering finding: PatrolFinding, with reply: String) -> Bool {
-        guard let address, Delivery.reachesAgent(status: status, exited: exited) else {
-            addLocalNote("エージェントが動いていないので、返事を送れませんでした。端末で開いて確かめてください")
-            return false
-        }
+    private func deliver(_ text: String, answering finding: PatrolFinding, with reply: String) {
+        guard let address else { return }
         let id = finding.message.id
         answered[id] = reply
         attention = false
@@ -113,11 +118,11 @@ final class AgentSession: ObservableObject {
                 record(reply, for: finding)
             } catch {
                 answered[id] = nil
-                let reason = (error as? HCError)?.isBlocked == true ? "確認待ちのため" : "\(error.localizedDescription)"
+                attention = true
+                let reason = (error as? HCError)?.isBlocked == true ? "確認待ちのため" : error.localizedDescription
                 addLocalNote("見回りの提案への返事を送れませんでした（\(reason)）。もう一度答えてください。送れなかった返事: \(reply)")
             }
         }
-        return true
     }
 
     private func record(_ reply: String, for finding: PatrolFinding) {
@@ -199,6 +204,7 @@ final class AgentSession: ObservableObject {
 
     func respond(to message: ChatMessage, accept: Bool) {
         let reply = accept ? Patrol.acceptReply : Patrol.declineReply
+        if accept, !canAnswer() { return }
         guard let finding = patrolFindings[message.id] else {
             answered[message.id] = reply
             attention = false
@@ -206,7 +212,7 @@ final class AgentSession: ObservableObject {
             return
         }
         if accept {
-            _ = deliver(Patrol.acceptMessage(finding, user: config.callName), answering: finding, with: reply)
+            deliver(Patrol.acceptMessage(finding, user: config.callName), answering: finding, with: reply)
         } else {
             answered[message.id] = reply
             attention = false
