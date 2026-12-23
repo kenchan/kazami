@@ -1,0 +1,273 @@
+#!/bin/bash
+# Usage: scripts/install-app [--dry-run] [<pr>@<reviewed sha>...]
+#        scripts/install-app [--dry-run] --rollback
+#
+# Merges the pull requests in the order given, updates main, tests, builds, and
+# replaces the installed Kazami. Without a pull request it installs main as it is.
+# --rollback puts the newest kept version back.
+#
+# KAZAMI_APP_DIR  where Kazami.app is installed (default: ~/Applications)
+# GH_TOKEN        used for GitHub only; not passed to the build or to Kazami
+
+set -u
+
+dry_run= rollback= locked= was_running= backup=
+progress="nothing"
+app_state="The app was not touched."
+prs=()
+
+usage() { sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; }
+
+die() {
+    trap - INT TERM HUP
+    echo "Stopped: $1" >&2
+    echo "Done so far: $progress. $app_state" >&2
+    exit 1
+}
+
+unlock() { [ -z "$locked" ] || rmdir "$app.lock"; }
+
+did() { if [ "$progress" = nothing ]; then progress=$1; else progress="$progress, $1"; fi; }
+
+with_token() { GH_TOKEN=$gh_token "$@"; }
+
+running() { pgrep -U "$(id -u)" -x Kazami >/dev/null; }
+
+check_checkout() {
+    local changes
+    [ "$(git symbolic-ref --short HEAD 2>/dev/null)" = main ] || die "$root is not on main"
+    changes=$(git status --porcelain) || die "git status failed"
+    [ -z "$changes" ] || die "main has local changes: $(echo "$changes" | head -3 | tr '\n' ' ')"
+    git merge-base --is-ancestor HEAD origin/main || die "main has commits that are not on origin/main"
+}
+
+# Sets state, draft, head, branch, base, mergeable, unfinished and failed.
+look_at() {
+    local line
+    line=$(with_token gh pr view "$1" \
+        --json state,isDraft,headRefOid,headRefName,baseRefName,mergeable,statusCheckRollup --jq '
+        [.statusCheckRollup[] | if .__typename == "StatusContext" then .state
+            elif .status == "COMPLETED" then .conclusion else "PENDING" end] as $checks |
+        [.state, .isDraft, .headRefOid, .headRefName, .baseRefName, .mergeable,
+         ([$checks[] | select(IN("PENDING", "EXPECTED"))] | length),
+         ([$checks[] | select(IN("PENDING", "EXPECTED", "SUCCESS", "NEUTRAL", "SKIPPED") | not)] | length)
+        ] | map(tostring) | join(" ")') || die "cannot read #$1 from GitHub"
+    read -r state draft head branch base mergeable unfinished failed <<<"$line"
+}
+
+check_prs() {
+    local pr number sha earlier=" main "
+    for pr in ${prs[@]+"${prs[@]}"}; do
+        number=${pr%@*} sha=${pr#*@}
+        look_at "$number"
+        [ "$head" = "$sha" ] || die "the head of #$number is $head, not the reviewed $sha"
+        case $state in
+        MERGED) ;;
+        OPEN)
+            [ "$failed" = 0 ] || die "$failed checks of #$number failed"
+            [ "$unfinished" = 0 ] || die "$unfinished checks of #$number have not finished"
+            [ "$mergeable" != CONFLICTING ] || die "#$number conflicts with $base"
+            case $earlier in
+            *" $base "*) ;;
+            *) die "#$number goes into $base, not main or a pull request given before it" ;;
+            esac
+            ;;
+        *) die "#$number is $state" ;;
+        esac
+        earlier="$earlier$branch "
+    done
+}
+
+merge_prs() {
+    local pr number sha try
+    for pr in ${prs[@]+"${prs[@]}"}; do
+        number=${pr%@*} sha=${pr#*@}
+        look_at "$number"
+        if [ "$state" = MERGED ]; then
+            echo "#$number is already merged"
+            continue
+        fi
+        if [ -n "$dry_run" ]; then
+            [ "$base" = main ] || echo "Would point #$number at main instead of $base"
+            [ "$draft" = false ] || echo "Would mark #$number ready"
+            echo "Would merge #$number at $sha"
+            continue
+        fi
+        if [ "$base" != main ]; then
+            with_token gh api -X PATCH "repos/{owner}/{repo}/pulls/$number" -f base=main --silent ||
+                die "cannot point #$number at main"
+            did "pointed #$number at main"
+        fi
+        if [ "$draft" = true ]; then
+            with_token gh pr ready "$number" || die "cannot mark #$number ready"
+            did "marked #$number ready"
+        fi
+        # Why not once: GitHub refuses a merge for a moment after main has changed.
+        for try in 1 2 3 4; do
+            with_token gh pr merge "$number" --merge --match-head-commit "$sha" && break
+            [ "$try" != 4 ] || die "cannot merge #$number"
+            sleep 5
+        done
+        did "merged #$number"
+    done
+}
+
+update_main() {
+    local pr
+    with_token git pull --ff-only origin main || die "cannot fast-forward main"
+    check_checkout
+    for pr in ${prs[@]+"${prs[@]}"}; do
+        git merge-base --is-ancestor "${pr#*@}" HEAD || die "#${pr%@*} is not in main after the merge"
+    done
+    commit=$(git rev-parse --short HEAD)
+    did "updated main to $commit"
+}
+
+build() {
+    make test || die "make test failed"
+    did "tested"
+    make app || die "make app failed"
+    did "built"
+    check_checkout
+    [ "$(git rev-parse --short HEAD)" = "$commit" ] || die "main moved during the build"
+}
+
+# The name after the last one used today, so that the names sort by age.
+next_backup() {
+    local day suffix
+    day=$(date +%Y%m%d)
+    for suffix in "" b c d e f g h i j k l m n o p q r s t u v w x y z; do
+        if [ -e "$app.$day$suffix" ]; then backup=
+        elif [ -z "$backup" ]; then backup=$app.$day$suffix
+        fi
+    done
+    [ -n "$backup" ] || die "no name is left for today's kept version"
+}
+
+newest_backup() {
+    local kept newest=
+    for kept in "$app".[0-9]*; do
+        [ ! -d "$kept" ] || newest=$kept
+    done
+    [ -n "$newest" ] || die "no kept version in $dir"
+    echo "$newest"
+}
+
+quit() {
+    local i
+    running || return 0
+    was_running=1
+    app_state="Kazami was asked to quit; the installed version is the same as before."
+    osascript -e 'tell application "Kazami" to quit' || die "cannot ask Kazami to quit"
+    for i in $(seq 60); do
+        running || return 0
+        sleep 0.5
+    done
+    die "Kazami did not quit in 30 seconds"
+}
+
+# Why not a plain open: the app gets the environment of whoever opens it, here an
+# agent's session with its tokens.
+launch() { env -i HOME="$HOME" USER="${USER:-}" PATH="$PATH" open "$app"; }
+
+put_back() {
+    [ -z "$was_running" ] || launch || app_state="$app_state It could not be opened again."
+    die "$1"
+}
+
+install() {
+    local source=$1 i
+    next_backup
+    if [ -n "$dry_run" ]; then
+        echo "Would copy $source to $app.new and check its signature"
+        echo "Would quit Kazami if it runs"
+        [ ! -e "$app" ] || echo "Would keep $app as $backup"
+        echo "Would move the copy to $app and open it"
+        return
+    fi
+    rm -rf "$app.new" || die "cannot remove the old $app.new"
+    ditto "$source" "$app.new" || die "cannot copy $source"
+    codesign --verify --deep "$app.new" || die "the signature of $app.new is not valid"
+    cmp "$source/$binary" "$app.new/$binary" || die "the copy differs from $source"
+
+    quit
+    trap '' INT TERM HUP PIPE
+    app_state="The installed version is the same as before."
+    if [ -e "$app" ]; then
+        mv "$app" "$backup" || put_back "cannot move $app to $backup"
+    else
+        backup=
+    fi
+    if ! mv "$app.new" "$app"; then
+        [ -z "$backup" ] || mv "$backup" "$app" ||
+            { app_state="Kazami.app is missing; the version before is $backup."; die "cannot move anything to $app"; }
+        put_back "cannot move $app.new to $app"
+    fi
+    app_state="The new version is installed${backup:+; the one before is $backup, and --rollback puts it back}."
+    did "replaced the app"
+    trap - INT TERM HUP PIPE
+
+    cmp "$source/$binary" "$app/$binary" || die "the installed app differs from $source"
+    launch || die "cannot open $app"
+    for i in $(seq 20); do
+        ! running || return 0
+        sleep 0.5
+    done
+    die "Kazami is not running 10 seconds after it was opened"
+}
+
+main() {
+    local arg source
+    while [ $# -gt 0 ]; do
+        arg=$1
+        shift
+        case $arg in
+        --dry-run) dry_run=1 ;;
+        --rollback) rollback=1 ;;
+        -h | --help) usage; exit 0 ;;
+        *)
+            [[ $arg =~ ^[1-9][0-9]*@[0-9a-f]{40}$ ]] ||
+                { echo "Not <pr>@<full sha>: $arg" >&2; usage >&2; exit 2; }
+            prs+=("$arg")
+            ;;
+        esac
+    done
+    [ -z "$rollback" ] || [ ${#prs[@]} = 0 ] || { usage >&2; exit 2; }
+
+    gh_token=${GH_TOKEN:-${GITHUB_TOKEN:-}}
+    unset GH_TOKEN GITHUB_TOKEN
+    root=$(cd "$(dirname "$0")/.." && pwd) && cd "$root" || exit 1
+    dir=${KAZAMI_APP_DIR:-$HOME/Applications}
+    app=$dir/Kazami.app
+    binary=Contents/MacOS/Kazami
+    [ -d "$dir" ] || die "$dir does not exist"
+
+    trap 'die interrupted' INT TERM HUP
+    trap unlock EXIT
+    if [ -z "$dry_run" ]; then
+        mkdir "$app.lock" || die "another run is going on; if not, remove $app.lock"
+        locked=1
+    fi
+
+    if [ -n "$rollback" ]; then
+        source=$(newest_backup) || exit 1
+        install "$source"
+        [ -n "$dry_run" ] || echo "Put back $source.${backup:+ The version it replaced is $backup.}"
+        return
+    fi
+
+    check_checkout
+    check_prs
+    merge_prs
+    if [ -n "$dry_run" ]; then
+        echo "Would update main, then run make test and make app"
+    else
+        update_main
+        build
+    fi
+    install "$root/build/Kazami.app"
+    [ -n "$dry_run" ] || echo "Installed $commit.${backup:+ The version before is $backup.}"
+}
+
+# Why not a bare main: updating main can change this file while bash reads it.
+main "$@"; exit
