@@ -32,7 +32,6 @@ struct ChatView: View {
     /// The message picked in the list of unanswered ones, for the chat to go to.
     @State private var wanted: String?
     @State private var highlighted: String?
-    @State private var picks = 0
 
     private var agentName: String { session.config.name }
     private var blocked: Bool { session.condition.state == "blocked" }
@@ -209,16 +208,14 @@ struct ChatView: View {
 
     /// Goes to a message picked in the list and marks it for a moment.
     private func show(_ id: String, _ proxy: ScrollViewProxy) {
-        place.follow.leave()
-        picks += 1
-        let pick = picks
+        let pick = place.follow.leave()
         withAnimation(.easeOut(duration: 0.15)) {
             proxy.scrollTo(id, anchor: .center)
             highlighted = id
         }
         // Why again: the heights of messages not drawn yet are guesses, so the first move can miss.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            guard picks == pick, !place.follow.following else { return }
+            guard place.follow.holds(pick: pick) else { return }
             proxy.scrollTo(id, anchor: .center)
             DispatchQueue.main.async {
                 // Why not stay at the middle: a long message can be taller than the window, with
@@ -226,14 +223,13 @@ struct ChatView: View {
                 proxy.scrollTo(Bubble.optionsID(id))
                 // Why not at once: the chat may not have moved yet.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    guard picks == pick else { return }
-                    place.follow.reached(toEnd: place.toEnd)
+                    place.follow.reached(pick: pick, toEnd: place.toEnd)
                     updateUnseen()
                 }
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            guard picks == pick else { return }
+            guard place.follow.isLatest(pick: pick) else { return }
             withAnimation(.easeOut(duration: 0.4)) { highlighted = nil }
         }
     }
@@ -417,7 +413,7 @@ struct Bubble: View {
                 if !choices.body.isEmpty {
                     MessageText(text: choices.body, color: textColor)
                 }
-                ChoiceButtons(options: choices.options, state: question, isLatest: isLatest, reply: reply, onChoose: onChoose, onClose: onClose, onExpand: onExpand)
+                ChoiceButtons(options: choices.options, state: question, isLatest: isLatest, isSuggestion: choices.isSuggestion, reply: reply, onChoose: onChoose, onClose: onClose, onExpand: onExpand)
                     .id(Self.optionsID(message.id))
             } else if message.speaker == .user, let target = ReplyTarget.parse(message.text) {
                 Text("\(Image(systemName: "arrowshape.turn.up.left")) \(target.label)")
@@ -894,11 +890,13 @@ struct CloseQuestionButton: View {
 
 /// The options under an agent's reply, sent as the user's answer when pressed. Once
 /// answered, closed, a day old or passed by, one line says what happened. One that still waits
-/// folds to a line too when a newer message has options. The line opens to the options: to press while the question still takes an answer, else with the chosen one marked.
+/// folds to a line too when a newer message has options. The line opens to the options: to
+/// press while the question still takes an answer, else with the chosen one marked.
 struct ChoiceButtons: View {
     let options: [String]
     let state: QuestionState
     let isLatest: Bool
+    let isSuggestion: Bool
     let reply: ReplyDraft
     let onChoose: (String) -> Bool
     var onClose: () -> Void = {}
@@ -910,7 +908,11 @@ struct ChoiceButtons: View {
         VStack(alignment: .leading, spacing: 10) {
             switch state {
             case .open:
-                if !isLatest { outcome("未返信・選択肢 \(options.count)つ", symbol: "questionmark.circle.fill", tint: .accentColor) }
+                if !isLatest, isSuggestion {
+                    outcome("提案・選択肢 \(options.count)つ", symbol: "lightbulb")
+                } else if !isLatest {
+                    outcome("未返信・選択肢 \(options.count)つ", symbol: "questionmark.circle.fill", tint: .accentColor)
+                }
             case .answered(let answer):
                 outcome(answer, symbol: "checkmark.circle.fill", tint: .accentColor).accessibilityLabel("答えた: \(answer)")
             case .closed:

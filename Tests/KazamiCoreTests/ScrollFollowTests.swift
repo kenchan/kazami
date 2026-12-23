@@ -81,7 +81,7 @@ import Testing
 
     @Test func goingToAnEarlierMessageStaysThereUntilTheUserMovesTheChat() {
         var f = ScrollFollow()
-        f.leave()
+        _ = f.leave()
         f.settled(top: 1000, toEnd: 0)
         f.settled(top: 100, toEnd: 900)
         let moves = f.arrived(writing: false)
@@ -89,7 +89,7 @@ import Testing
         #expect(f.unseen)
         f.scrolled(top: 1000, toEnd: 0)
         #expect(f.following && !f.unseen)
-        f.leave()
+        _ = f.leave()
         f.jump()
         _ = f.arrived(writing: true)
         f.settled(top: 1000, toEnd: 0)
@@ -98,19 +98,30 @@ import Testing
 
     @Test func goingToAMessageAtTheEndKeepsFollowing() {
         var f = ScrollFollow()
-        f.leave()
-        f.reached(toEnd: 300)
+        let pick = f.leave()
+        f.reached(pick: pick, toEnd: 300)
         #expect(!f.following)
-        f.reached(toEnd: 10)
+        f.reached(pick: pick, toEnd: 10)
+        #expect(f.following)
+    }
+
+    @Test func onlyTheLatestPickEndsItsHold() {
+        var f = ScrollFollow()
+        let first = f.leave()
+        let second = f.leave()
+        f.reached(pick: first, toEnd: 0)
+        #expect(!f.following && !f.holds(pick: first) && f.holds(pick: second))
+        f.reached(pick: second, toEnd: 0)
         #expect(f.following)
     }
 
     @Test func writingAfterMovingOnFromAPickedMessageIsNotUndone() {
         var f = ScrollFollow()
-        f.leave()
+        let pick = f.leave()
         f.scrolled(top: 0, toEnd: 500)
+        #expect(!f.holds(pick: pick) && f.isLatest(pick: pick))
         _ = f.arrived(writing: true)
-        f.reached(toEnd: 0)
+        f.reached(pick: pick, toEnd: 0)
         #expect(!f.following && f.unseen)
     }
 

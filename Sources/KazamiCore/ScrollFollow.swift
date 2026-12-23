@@ -10,6 +10,7 @@ public struct ScrollFollow: Sendable {
 
     /// The chat went to an earlier message, and the user has not moved it since.
     private var held = false
+    private var picks = 0
 
     static let tolerance: CGFloat = 24
     /// The first point in view when the user's scroll began or last moved, or the chat was at its end.
@@ -62,15 +63,23 @@ public struct ScrollFollow: Sendable {
         return following
     }
 
-    /// The user asked for an earlier message.
-    public mutating func leave() {
+    /// The user picked an earlier message to go to. Returns the number of this pick.
+    public mutating func leave() -> Int {
         held = true
         following = false
+        picks += 1
+        return picks
     }
 
-    /// The move to the message the user asked for is over. One near the end leaves the end in view.
-    public mutating func reached(toEnd distance: CGFloat) {
-        if held, distance <= Self.tolerance { jump() }
+    /// Whether no other message was picked since.
+    public func isLatest(pick: Int) -> Bool { pick == picks }
+
+    /// Whether the chat is still where this pick took it: the user has not moved it or picked again.
+    public func holds(pick: Int) -> Bool { held && isLatest(pick: pick) }
+
+    /// The move to the picked message is over. One near the end leaves the end in view.
+    public mutating func reached(pick: Int, toEnd distance: CGFloat) {
+        if holds(pick: pick), distance <= Self.tolerance { jump() }
     }
 
     /// The user asked for the end: they sent something, or pressed the button that goes there.
