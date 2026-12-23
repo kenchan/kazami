@@ -866,10 +866,11 @@ struct ChoiceButtons: View {
 
     @ViewBuilder private func outcome(_ text: String, symbol: String, tint: Color = .secondary) -> some View {
         let line = HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: symbol).foregroundStyle(tint)
+            Image(systemName: symbol).foregroundStyle(tint).accessibilityHidden(true)
             Text(text).lineLimit(shown == .folded ? 1 : nil).multilineTextAlignment(.leading)
             if !writing {
                 Image(systemName: shown == .folded ? "chevron.right" : "chevron.down").font(.subheadline).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
             }
         }
         if writing {
