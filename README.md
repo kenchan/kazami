@@ -75,7 +75,8 @@ Kazami shows the options as buttons with a field for a free answer. They stay
 pressable until answered from that bubble, even after newer messages (what is
 typed in the input below answers no question): an answer to the latest
 question is sent as it is, or in 「」 when it starts with `/`, `!` or `#` so that
-Claude Code does not run it, and an answer to an earlier one gets a first line
+Claude Code does not run it, or when Kazami would read it as something other than the user's
+own words, and an answer to an earlier one gets a first line
 saying which question it is for (`[返事の宛先] 12:03 に聞いた「…」への返事（q:…）`),
 which the home's `CLAUDE.md` (section 「返事の宛先」) tells the agent how to read.
 Once a question is answered or closed, its options fold into one line that opens

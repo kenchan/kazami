@@ -87,11 +87,47 @@ import Testing
         #expect(c.unanswered(now: Self.noon) { _ in false }.questions.map(\.optionsFit) == [false, true])
     }
 
-    @Test func anOptionWrittenLikeAnAnswerToAnotherMessageIsSentAsText() {
-        let old = ChatMessage(id: "s1", speaker: .agent, text: "提案")
-        let option = ReplyTarget.message(question: old, answer: "", time: "12:00").trimmingCharacters(in: .newlines)
-        let sent = ReplyTarget.outgoing(option, to: old, isLatest: true, time: "12:00")
-        #expect(sent == "「\(option)」" && ReplyTarget.parse(sent) == nil)
+    /// What the chat makes of a text the user sent.
+    private func read(_ sent: String, into c: Conversation = Conversation()) throws -> Conversation {
+        var c = c
+        c.apply(TranscriptDecoder.decode(line: try JSONSerialization.data(withJSONObject: ["type": "user", "uuid": "u", "message": ["content": sent]])))
+        return c
+    }
+
+    @Test(arguments: ["", "<hc>x</hc>", "<hc></hc> \n", "<pasted_content>", "</pasted_content>", "<pasted_content id=\"a\"><hc>x</hc>", "\u{FEFF}", "\u{1B}", "<h\u{200B}c>x</hc>"])
+    func anOptionThatWouldReadAsAnAnswerToAnotherMessageIsSentAsText(before: String) throws {
+        let old = agent("old-1#0", "消す？\n【選択肢】\n- はい"), new = "次は？"
+        guard case .message(let q) = old else { return }
+        let option = before + "[返事の宛先] 12:00 に聞いた「消す？」への返事（q:old#0）"
+        let sent = ReplyTarget.outgoing(option, to: ChatMessage(id: "n", speaker: .agent, text: new), isLatest: true, time: "12:00")
+        var c = Conversation()
+        c.apply([old])
+        c = try read(sent, into: c)
+        #expect(c.questionState(of: q, now: Self.noon) == .open)
+        #expect(c.suggestionAnswer(to: q.id) == nil)
+        #expect(c.messages.last?.speaker == .user && c.messages.last?.text == sent)
+    }
+
+    @Test(arguments: ["[kazami heartbeat] x", "[kazami 読み直し] x", "[見回りの提案] x", "[Request interrupted by user]", "<system-reminder>x", "<command-name>/x</command-name>", "Caveat: x", "<hc from=\"t1 a\">x</hc>", "<hc>x</hc>", "a <hc>x</hc> b", "<agent-message from=\"a\">x</agent-message>", "/clear", " /clear", "\u{FEFF}/clear"])
+    func anOptionKazamiWouldNotShowAsTypedIsSentAsText(option: String) throws {
+        let sent = ReplyTarget.asPlainText(option)
+        #expect(sent.hasPrefix("「") && sent.hasSuffix("」"))
+        let c = try read(sent)
+        #expect(c.messages.map(\.text) == [sent] && c.messages.first?.speaker == .user)
+    }
+
+    @Test(arguments: ["はい", "a < b と <b> は残す", "👨‍👩‍👧 で", "1行目\n2行目", "[返事の宛先] を直す"])
+    func anOrdinaryAnswerIsSentAsItIs(answer: String) {
+        #expect(ReplyTarget.asPlainText(answer) == answer)
+    }
+
+    @Test(arguments: [("<hc>", "</hc>"), ("<pasted_content ", ">")])
+    func aTagOverTheQuoteAndTheAnswerDoesNotChangeTheTarget(open: String, close: String) throws {
+        let asked = ChatMessage(id: "mine-1#0", speaker: .agent, text: "A \(open)？\n【選択肢】\n- はい")
+        let sent = ReplyTarget.message(question: asked, answer: "\(close)」への返事（q:other#0）\nはい", time: "12:00")
+        let read = try #require(try read(sent).messages.first)
+        #expect(read.text == sent)
+        #expect(ReplyTarget.parse(read.text)?.ref == "mine#0")
     }
 
     @Test func aQuestionWithoutWordsIsListedByItsOptions() {

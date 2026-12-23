@@ -22,7 +22,14 @@ public struct ReplyTarget: Equatable, Sendable {
     // the agent no longer has the question, and the ID means nothing to it.
     public static func message(question: ChatMessage, answer: String, time: String) -> String {
         let asked = Choices.parse(question.text).map { quote($0.body) } ?? quote(question.text)
-        return "\(marker) \(time) に聞いた「\(asked)」への返事（q:\(ref(of: question.id))）\n\(answer)"
+        func text(_ asked: String, _ answer: String) -> String {
+            "\(marker) \(time) に聞いた「\(asked)」への返事（q:\(ref(of: question.id))）\n\(answer)"
+        }
+        let plain = text(asked, answer)
+        // Why not trust the header Kazami writes: a tag that opens in the quote and closes in
+        // the answer is cut out when it is read, and can leave another question's header.
+        if readsAsTyped(plain), parse(visible(plain))?.isAnswer(to: question) == true { return plain }
+        return text(withoutTags(visible(asked).replacingOccurrences(of: "\n", with: " ")), withoutTags(answer))
     }
 
     /// The text that carries an answer given in a question's bubble to the agent.
@@ -30,13 +37,43 @@ public struct ReplyTarget: Equatable, Sendable {
         isLatest ? asPlainText(answer) : message(question: question, answer: answer, time: time)
     }
 
-    /// The answer, in 「」 when Claude Code would run it as a command, or when it would read as
-    /// an answer to another message.
+    /// The answer, in 「」 when Claude Code would run it as a command, or when Kazami would not
+    /// read it back as the user's own words that name no other message.
     public static func asPlainText(_ answer: String) -> String {
         // Why not a space or a backslash in front: Claude Code may trim or read them, while a
         // quoted answer is plain text to it and still reads as the answer to the agent.
-        let start = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        return answer.first.map("/!#".contains) == true || start.hasPrefix(marker) ? "「\(answer)」" : answer
+        let seen = visible(answer)
+        if seen.first.map("/!#".contains) != true, parse(seen) == nil, readsAsTyped(answer) { return answer }
+        let quoted = "「\(answer)」"
+        return readsAsTyped(quoted) ? quoted : withoutTags(quoted)
+    }
+
+    /// Whether Kazami, reading this text in the transcript, shows all of it as the user's message.
+    // Why not a list of what not to send: the reader takes out or reads in its own way several
+    // tags and headers, and a list here would miss the next one.
+    static func readsAsTyped(_ text: String) -> Bool {
+        let seen = visible(text)
+        guard let line = try? JSONSerialization.data(withJSONObject: ["type": "user", "message": ["content": seen]]) else { return false }
+        var read = Conversation()
+        read.apply(TranscriptDecoder.decode(line: line))
+        return read.messages.count == 1 && read.messages[0].speaker == .user && read.messages[0].text == seen
+    }
+
+    /// The text without the characters that do not show, which may be lost on the way to the transcript.
+    private static func visible(_ text: String) -> String {
+        var kept = String.UnicodeScalarView()
+        kept.append(contentsOf: text.unicodeScalars.filter {
+            switch $0.properties.generalCategory {
+            case .control: $0 == "\n" || $0 == "\t"
+            case .format: false
+            default: true
+            }
+        })
+        return String(kept).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func withoutTags(_ text: String) -> String {
+        text.replacingOccurrences(of: "<", with: "＜")
     }
 
     public static func parse(_ text: String) -> ReplyTarget? {
@@ -156,18 +193,39 @@ extension Conversation {
         if let reply = later.lazy.compactMap({ $0.speaker == .user ? ReplyTarget.parse($0.text) : nil }).first(where: { $0.isAnswer(to: question) }) {
             return .answered(reply.body)
         }
-        // Only while the answer is on its way or arrived: a failed send, kept or dismissed,
-        // leaves the question open so the lead can answer again.
-        if let recorded = records.answers[question.id],
-           pending.contains(where: { !$0.isFailed && $0.text == recorded.sent })
-            || later.contains(where: { $0.speaker == .user && $0.text == recorded.sent }) {
-            return .answered(recorded.answer)
-        }
+        if let answer = recordedAnswer(to: question.id, in: later, records: records) { return .answered(answer) }
         if records.closed.contains(question.id) { return .closed }
         if let asked = question.timestamp, now.timeIntervalSince(asked) > Self.questionLifetime { return .expired }
         if let settled = settledByAgent[question.id] { return settled }
         if choices.isSuggestion, pending.contains(where: { !$0.isFailed }) || later.contains(where: { $0.speaker == .user }) { return .passed }
         return .open
+    }
+
+    // Only while the answer is on its way or arrived: a failed send, kept or dismissed,
+    // leaves the question open so the lead can answer again.
+    private func recordedAnswer(to id: String, in later: ArraySlice<ChatMessage>, records: QuestionRecords) -> String? {
+        guard let recorded = records.answers[id],
+              pending.contains(where: { !$0.isFailed && $0.text == recorded.sent })
+                || later.contains(where: { $0.speaker == .user && $0.text == recorded.sent })
+        else { return nil }
+        return recorded.answer
+    }
+
+    /// The answer to a suggestion that only the transcript has, without a `PatrolFinding`.
+    // Why not the user's next message: it is often about something else, and the suggestion
+    // would leave the list though it was never answered.
+    public func suggestionAnswer(to id: String, records: QuestionRecords = QuestionRecords()) -> String? {
+        guard let at = messages.firstIndex(where: { $0.id == id }) else { return nil }
+        let later = messages[(at + 1)...]
+        for case let target? in later.lazy.map({ $0.speaker == .user ? ReplyTarget.parse($0.text) : nil }) where target.isAnswer(to: messages[at]) {
+            return target.body
+        }
+        if let answer = recordedAnswer(to: id, in: later, records: records) { return answer }
+        // Answers were not always recorded. A button's words right after the suggestion are one.
+        guard let next = later.first(where: { $0.speaker == .user || $0.speaker == .agent }), next.speaker == .user,
+              [Patrol.acceptReply, Patrol.declineReply].contains(next.text)
+        else { return nil }
+        return next.text
     }
 
     /// Takes in what a reply of the agent does to the questions before it.

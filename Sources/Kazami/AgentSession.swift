@@ -100,8 +100,7 @@ final class AgentSession: ObservableObject {
         let reply = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !reply.isEmpty, canAnswer() else { return false }
         guard let finding = patrolFindings[message.id] else {
-            guard send(outgoing(reply, to: message)) else { return false }
-            answered[message.id] = reply
+            guard sendRecorded(reply, to: message) else { return false }
             attention = false
             return true
         }
@@ -167,9 +166,14 @@ final class AgentSession: ObservableObject {
     /// Returns false when the answer was not taken: no text, no agent yet, or a question that takes no answer any more.
     func choose(_ answer: String, for question: ChatMessage) -> Bool {
         let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, address != nil, questionState(of: question)?.takesAnswer == true else { return false }
-        let sent = outgoing(text, to: question)
-        questionRecords.answers[question.id] = QuestionRecords.Answer(answer: text, sent: sent)
+        guard !text.isEmpty, questionState(of: question)?.takesAnswer == true else { return false }
+        return sendRecorded(text, to: question)
+    }
+
+    private func sendRecorded(_ answer: String, to message: ChatMessage) -> Bool {
+        guard address != nil else { return false }
+        let sent = outgoing(answer, to: message)
+        questionRecords.answers[message.id] = QuestionRecords.Answer(answer: answer, sent: sent)
         try? questionStore.save(questionRecords)
         return send(sent)
     }
@@ -219,16 +223,14 @@ final class AgentSession: ObservableObject {
 
     func answer(for message: ChatMessage) -> String? {
         if let finding = patrolFindings[message.id] { return answered[message.id] ?? finding.answer }
-        return answered[message.id] ?? conversation.replyAfter(message.id)
+        return conversation.suggestionAnswer(to: message.id, records: questionRecords)
     }
 
     func respond(to message: ChatMessage, accept: Bool) {
         let reply = accept ? Patrol.acceptReply : Patrol.declineReply
         if accept, !canAnswer() { return }
         guard let finding = patrolFindings[message.id] else {
-            guard send(outgoing(reply, to: message)) else { return }
-            answered[message.id] = reply
-            attention = false
+            if sendRecorded(reply, to: message) { attention = false }
             return
         }
         if accept {
