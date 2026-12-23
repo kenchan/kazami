@@ -31,7 +31,7 @@ struct ChatView: View {
     @State private var hasUnseen = false
 
     private var agentName: String { session.config.name }
-    private var blocked: Bool { session.status?.state == "blocked" }
+    private var blocked: Bool { !session.exited && session.status?.state == "blocked" }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -70,7 +70,7 @@ struct ChatView: View {
                 Text(agentName).font(.headline)
                 HStack(spacing: 4) {
                     StatusDot(state: session.exited ? "exited" : session.status?.state).accessibilityHidden(true)
-                    Text(statusLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).help(statusLine)
+                    Text(session.condition.line).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).help(session.condition.line)
                 }
             }
             Spacer()
@@ -86,14 +86,6 @@ struct ChatView: View {
                 .help("設定")
         }
         .padding(10)
-    }
-
-    private var statusLine: String {
-        if session.exited { return "終了しました" }
-        if let error = session.lastError { return error }
-        if session.address == nil { return "起こしています…" }
-        guard let status = session.status else { return session.transcriptPath == nil ? "会話ログを探しています" : "" }
-        return status.summary
     }
 
     private var transcript: some View {
@@ -117,13 +109,13 @@ struct ChatView: View {
                                    reply: replyDraft(for: m),
                                    onChoose: { session.choose($0, for: m) },
                                    onClose: { session.closeQuestion(m) },
-                                   onExpand: { stayAtBottom(proxy) })
+                                   onExpand: { if m.id == session.conversation.messages.last?.id { stayAtBottom(proxy) } })
                         }
                     }
                     ForEach(session.conversation.pending) { p in
                         PendingBubble(item: p) { session.dismiss(p.id) }
                     }
-                    if session.status?.state == "working" {
+                    if !session.exited, session.status?.state == "working" {
                         TypingIndicator(text: session.status?.message)
                     }
                     EndMarker { marker in
@@ -843,7 +835,7 @@ struct ChoiceButtons: View {
 
     private func label(_ text: String, mark: String? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if let mark { Image(systemName: mark).foregroundStyle(Color.accentColor) }
+            if let mark { Image(systemName: mark).foregroundStyle(Color.accentColor).accessibilityLabel("選んだ答え") }
             Text(text).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
         }
     }

@@ -40,6 +40,15 @@ final class AgentSession: ObservableObject {
 
     var displayMood: AgentMood { attention && mood == .idle ? .blocked : mood }
 
+    var condition: AgentCondition {
+        AgentCondition(status: status, exited: exited, error: lastError, attached: address != nil, hasTranscript: transcriptPath != nil)
+    }
+
+    /// The tooltip of the menu bar item and the floating character. `cue` is what the voice input is doing.
+    func tooltip(voice cue: String?) -> String {
+        "\(config.name) — \(cue ?? (attention ? "見回りで気づいたことがあります" : condition.detail))"
+    }
+
     private(set) var lastVoiceActivity: Date?
 
     var lastUserActivity: Date? {
