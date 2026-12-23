@@ -70,7 +70,7 @@ struct ChatView: View {
                 Text(agentName).font(.headline)
                 HStack(spacing: 4) {
                     StatusDot(state: session.exited ? "exited" : session.status?.state).accessibilityHidden(true)
-                    Text(statusLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    Text(statusLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).help(statusLine)
                 }
             }
             Spacer()
@@ -116,14 +116,15 @@ struct ChatView: View {
                                    question: session.questionState(of: m),
                                    reply: replyDraft(for: m),
                                    onChoose: { session.choose($0, for: m) },
-                                   onClose: { session.closeQuestion(m) })
+                                   onClose: { session.closeQuestion(m) },
+                                   onExpand: { stayAtBottom(proxy) })
                         }
                     }
                     ForEach(session.conversation.pending) { p in
                         PendingBubble(item: p) { session.dismiss(p.id) }
                     }
                     if session.status?.state == "working" {
-                        TypingIndicator(text: session.status?.msg)
+                        TypingIndicator(text: session.status?.message)
                     }
                     EndMarker { marker in
                         place.end = marker
@@ -282,6 +283,7 @@ struct Bubble: View {
     var reply: ReplyDraft? = nil
     var onChoose: ((String) -> Bool)? = nil
     var onClose: () -> Void = {}
+    var onExpand: () -> Void = {}
     @Environment(\.openURL) private var openURL
     @Environment(\.terminalWords) private var terminals
     @State private var expanded = false
@@ -350,7 +352,7 @@ struct Bubble: View {
                 if !choices.body.isEmpty {
                     MessageText(text: choices.body, color: textColor)
                 }
-                ChoiceButtons(options: choices.options, state: question, reply: reply, onChoose: onChoose, onClose: onClose)
+                ChoiceButtons(options: choices.options, state: question, reply: reply, onChoose: onChoose, onClose: onClose, onExpand: onExpand)
             } else if message.speaker == .user, let target = ReplyTarget.parse(message.text) {
                 Text("\(Image(systemName: "arrowshape.turn.up.left")) \(target.label)")
                     .font(.subheadline).foregroundStyle(foreground)
@@ -446,7 +448,6 @@ extension LinkKind {
         case .web: "globe"
         }
     }
-
 }
 
 /// Icons drawn before links, looked up once per kind.
@@ -464,7 +465,7 @@ enum LinkIcons {
         } else if let symbol = NSImage(systemSymbolName: kind.symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(textStyle: .body)) {
             let size = CGSize(width: symbol.size.width + 0.5, height: symbol.size.height)
-            attachment.image = drawn(symbol, in: size, tint: .controlAccentColor)
+            attachment.image = drawn(symbol, in: size, tint: color == .white ? color : .controlAccentColor)
             // Why not -2.5 for all: the tallest symbols would make their lines taller.
             attachment.bounds = CGRect(origin: CGPoint(x: 0, y: min(-2.5, NSFont.preferredFont(forTextStyle: .body).pointSize - size.height)), size: size)
         } else {
@@ -561,7 +562,7 @@ struct TypingIndicator: View {
     var body: some View {
         HStack(spacing: 6) {
             ProgressView().controlSize(.small)
-            Text(text ?? "考え中…").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            Text(text ?? "考え中…").font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
         }
         .padding(.vertical, 4)
     }
@@ -574,7 +575,7 @@ struct BlockedBanner: View {
     var body: some View {
         HStack {
             Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
-            Text(status?.msg ?? "確認を待っています").lineLimit(2)
+            Text(status?.message ?? "確認を待っています").lineLimit(2)
             Spacer()
             Button("端末で答える", action: onOpen).buttonStyle(.borderedProminent)
         }
@@ -779,6 +780,8 @@ struct ChoiceButtons: View {
     let reply: ReplyDraft
     let onChoose: (String) -> Bool
     var onClose: () -> Void = {}
+    /// The options came into view again under the line, and may be below the end of the window.
+    var onExpand: () -> Void = {}
     @State private var expanded = false
 
     var body: some View {
@@ -799,7 +802,7 @@ struct ChoiceButtons: View {
                 }
                 FreeReplyField(placeholder: "ほかの答えを書く（この問いへの答えとして届きます）", reply: reply, onSend: onChoose)
             case .answered(let answer):
-                outcome(answer, symbol: "checkmark.circle.fill", tint: .accentColor)
+                outcome(answer, symbol: "checkmark.circle.fill", tint: .accentColor).accessibilityLabel("答えた: \(answer)")
             case .closed:
                 outcome("答えずに閉じた", symbol: "xmark.circle")
             case .expired:
@@ -831,7 +834,10 @@ struct ChoiceButtons: View {
     }
 
     private func outcome(_ text: String, symbol: String, tint: Color = .secondary) -> some View {
-        Button { expanded.toggle() } label: {
+        Button {
+            expanded.toggle()
+            if expanded { onExpand() }
+        } label: {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: symbol).foregroundStyle(tint)
                 Text(text).lineLimit(expanded ? nil : 1).multilineTextAlignment(.leading)
@@ -851,7 +857,7 @@ struct AnsweredLine: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor).accessibilityHidden(true)
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor).accessibilityLabel("答えた")
             Text(answer).textSelection(.enabled)
         }
         .padding(.top, 4)
@@ -870,7 +876,7 @@ struct ChoiceChrome: ViewModifier {
             .background(RoundedRectangle(cornerRadius: 7).fill(fill))
             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(stroke, lineWidth: emphasis == .chosen ? 1 : 0.5))
             .contentShape(RoundedRectangle(cornerRadius: 7))
-            .opacity(emphasis == .faded ? 0.4 : 1)
+            .opacity(emphasis == .faded ? 0.6 : 1)
     }
 
     private var fill: Color {

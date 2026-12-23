@@ -107,7 +107,7 @@ final class StatusItemController {
         let look = CharacterLook.of(session)
         let voice = model?.voice?.cue
         item.button?.image = look.menuImage(mood: session.displayMood, voice: voice)
-        item.button?.toolTip = "\(session.config.name) — \(voice.map(VoiceInput.describe) ?? (session.attention ? "見回りで気づいたことがあります" : session.mood.rawValue))"
+        item.button?.toolTip = "\(session.config.name) — \(voice.map(VoiceInput.describe) ?? (session.attention ? "見回りで気づいたことがあります" : AgentStatus.tooltip(session.status, gone: session.mood == .offline)))"
     }
 
     @objc private func clicked() {
@@ -195,7 +195,7 @@ final class FloatingCharacterController {
         let look = CharacterLook.of(session)
         let cue = voice?.cue
         view.image = look.sprite(size: size, mood: session.displayMood, phase: cue == .hearing ? voice?.animationPhase ?? 0 : (session.mood == .working ? phase : 0.25), voice: cue)
-        view.toolTip = "\(session.config.name) — \(cue.map(VoiceInput.describe) ?? (session.attention ? "見回りで気づいたことがあります" : session.status?.msg ?? session.status?.title ?? "動いていません"))"
+        view.toolTip = "\(session.config.name) — \(cue.map(VoiceInput.describe) ?? (session.attention ? "見回りで気づいたことがあります" : AgentStatus.tooltip(session.status, gone: session.mood == .offline)))"
     }
 
     private static func savedOrigin() -> NSPoint? {

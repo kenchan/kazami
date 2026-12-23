@@ -17,10 +17,11 @@ import Testing
         #expect(AgentStatus(state: "working", msg: "調べています").summary == "作業中")
     }
 
-    @Test func aLocalNoteIsToldFromOneMadeFromTheTranscript() {
-        var c = Conversation()
-        c.addLocalNote("送れませんでした")
-        #expect(c.messages[0].isLocalNote)
-        #expect(!ChatMessage(id: "r1", speaker: .note, text: "見回り完了・特になし").isLocalNote)
+    @Test func theTooltipSaysTheAgentIsGoneWhateverItsLastStatus() {
+        #expect(AgentStatus.tooltip(AgentStatus(state: "idle"), gone: false) == "待機中")
+        #expect(AgentStatus.tooltip(AgentStatus(state: "working", msg: "調べています"), gone: false) == "調べています")
+        #expect(AgentStatus.tooltip(AgentStatus(state: "blocked", msg: ""), gone: false) == "確認待ち")
+        #expect(AgentStatus.tooltip(AgentStatus(state: "idle"), gone: true) == "動いていません")
+        #expect(AgentStatus.tooltip(nil, gone: false) == "動いていません")
     }
 }

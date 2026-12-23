@@ -24,11 +24,20 @@ public struct AgentStatus: Codable, Equatable, Sendable {
         }
     }
 
-    /// The line under the agent's name. Only an error brings its message: the chat shows
-    /// what the agent works on or waits for elsewhere.
+    /// What it says about the state, when it says anything.
+    public var message: String? { msg?.isEmpty == false ? msg : nil }
+
+    /// The line under the agent's name. Only an error brings its message: what the agent
+    /// works on is under the chat, and what it waits for is in the banner.
     public var summary: String {
-        guard state == "error", let msg, !msg.isEmpty else { return title }
-        return "\(title) · \(msg)"
+        guard state == "error", let message else { return title }
+        return "\(title) · \(message)"
+    }
+
+    /// The state for a tooltip. The last status stays after the agent is gone, so `gone` comes first.
+    public static func tooltip(_ status: AgentStatus?, gone: Bool) -> String {
+        guard !gone, let status else { return "動いていません" }
+        return status.message ?? status.title
     }
 }
 
