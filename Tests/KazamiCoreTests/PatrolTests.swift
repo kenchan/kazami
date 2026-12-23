@@ -56,6 +56,17 @@ private func home() throws -> AgentHome {
         #expect(!Patrol.logLine(answered: f, answer: "半分だけ片づけて", at: at).contains("却下"))
     }
 
+    @Test func aReplyOfSeveralLinesIsOneLineInTheLogs() {
+        let at = Date(timeIntervalSince1970: 1_797_400_000)
+        let f = PatrolFinding(id: "x", at: at, reasons: ["定期"], text: "done が15件残ってる。")
+        let reply = "半分だけ\r\n\n- 12:34 これは出来事ではない\n  残りは明日"
+        let journal = Patrol.journalLine(f, answer: reply, at: at)
+        #expect(journal.contains("半分だけ - 12:34 これは出来事ではない 残りは明日（"))
+        #expect(ReloadPrompt.timeline(fromJournal: journal) == [journal])
+        #expect(Patrol.logLine(answered: f, answer: reply, at: at).components(separatedBy: .newlines).count == 1)
+        #expect(Patrol.replyMessage(f, reply: reply).contains(reply))
+    }
+
     @Test func findingsSitAmongMessagesByTime() {
         var c = Conversation()
         let t = Date(timeIntervalSince1970: 1000)
