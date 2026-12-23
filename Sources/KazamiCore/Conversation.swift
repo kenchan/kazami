@@ -151,7 +151,7 @@ public struct Conversation: Sendable {
 
     public func replyAfter(_ id: String) -> String? {
         guard let i = messages.firstIndex(where: { $0.id == id }) else { return nil }
-        return messages[(i + 1)...].first { $0.speaker == .user }?.text
+        return messages[(i + 1)...].first { $0.speaker == .user }.map { ReplyTarget.parse($0.text)?.body ?? $0.text }
     }
 
     private func contains(_ id: String) -> Bool {

@@ -7,12 +7,19 @@ public struct Unanswered: Equatable, Sendable {
         public let message: ChatMessage
         /// The line that asks, to list it by; the options where there is none.
         public let line: String
+        /// All of the message above its options, or nil when `line` says it all. An answer is to
+        /// this, so it has to be in view before one can be given.
+        public let body: String?
         public let options: [String]
         public var id: String { message.id }
 
-        init(message: ChatMessage, line: String, options: [String]) {
+        // Why not longer: the list cuts a line at three rows, and what it cuts has to be in `body`.
+        static let lineLimit = 60
+
+        init(message: ChatMessage, line: String, body: String, options: [String]) {
             self.message = message
-            self.line = String(line.prefix(200))
+            self.line = String(line.prefix(Self.lineLimit))
+            self.body = body.isEmpty || body == self.line ? nil : body
             self.options = options
         }
     }
@@ -48,11 +55,11 @@ extension Conversation {
             if findings.contains(message.id) {
                 guard !isAnswered(message) else { continue }
                 let first = message.text.split(separator: "\n").lazy.map { ReplyTarget.plain(String($0)) }.first { !$0.isEmpty }
-                found.suggestions.append(.init(message: message, line: first ?? "見回りの提案", options: []))
+                found.suggestions.append(.init(message: message, line: first ?? "見回りの提案", body: message.text, options: []))
             } else if asked.contains(message.id), questionState(of: message, records: records, now: now) == .open,
                       let choices = Choices.parse(message.text) {
                 let line = ReplyTarget.asking(choices.body)
-                found.questions.append(.init(message: message, line: line.isEmpty ? choices.options.joined(separator: " / ") : line, options: choices.options))
+                found.questions.append(.init(message: message, line: line.isEmpty ? choices.options.joined(separator: " / ") : line, body: choices.body, options: choices.options))
             }
         }
         return found

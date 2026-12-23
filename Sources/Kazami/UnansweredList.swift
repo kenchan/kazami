@@ -68,7 +68,11 @@ struct UnansweredList: View {
             // Why not a ScrollView alone: in a popover it takes all the height it may have.
             ViewThatFits(in: .vertical) {
                 items
-                ScrollView { items }
+                ScrollViewReader { proxy in
+                    ScrollView { items }
+                        .onAppear { if let picked { proxy.scrollTo(picked, anchor: .top) } }
+                        .onChange(of: picked) { if let picked { proxy.scrollTo(picked, anchor: .top) } }
+                }
             }
             footer
             let added = all.count - unanswered.count
@@ -134,7 +138,7 @@ struct UnansweredList: View {
                 onPick(item.id)
             } label: {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(item.line).lineLimit(3).multilineTextAlignment(.leading)
+                    Text(item.line).lineLimit(picked == item.id ? nil : 3).multilineTextAlignment(.leading)
                     Spacer()
                     if let at = item.message.timestamp { Text(Self.time(at)).font(.subheadline).foregroundStyle(.secondary) }
                 }
@@ -143,8 +147,12 @@ struct UnansweredList: View {
             .buttonStyle(.plain)
             .accessibilityAddTraits(picked == item.id ? .isSelected : [])
             .help(answerable ? "押すと会話のその場所へ移り、ここで答えられます" : "押すと会話のその場所へ移ります")
-            if picked == item.id { answers() }
+            if picked == item.id {
+                if let body = item.body { MessageText(text: body) }
+                answers()
+            }
         }
+        .id(item.id)
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(picked == item.id ? 0.05 : 0)))
     }

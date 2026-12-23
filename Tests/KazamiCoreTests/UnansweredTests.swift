@@ -75,6 +75,13 @@ import Testing
         #expect(c.unanswered(records: closed, now: Self.noon) { _ in false }.only(opened).questions.map(\.id) == ["c"])
     }
 
+    @Test func whatTheLineLeavesOutIsInTheBody() {
+        var c = Conversation()
+        let long = String(repeating: "あ", count: 80) + "？"
+        c.apply([agent("a", "全部消します。\nいい？\n【選択肢】\n- はい"), agent("b", "いい？\n【選択肢】\n- はい"), agent("c", long + "\n【選択肢】\n- はい")])
+        #expect(c.unanswered(now: Self.noon) { _ in false }.questions.map(\.body) == [long, nil, "全部消します。\nいい？"])
+    }
+
     @Test func aQuestionWithoutWordsIsListedByItsOptions() {
         var c = Conversation()
         c.apply([agent("a", "【選択肢】\n- 進める\n- やめる")])

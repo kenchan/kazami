@@ -89,6 +89,9 @@ private func at(_ hour: Int, _ minute: Int = 0) -> Date {
         #expect(c.replyAfter("a2") == nil)
         c.apply([user("u", "今はいい")])
         #expect(c.replyAfter("a2") == "今はいい")
+        c.apply([.message(ChatMessage(id: "a9", speaker: .agent, text: "別の提案")),
+                 .message(ChatMessage(id: "u9", speaker: .user, text: ReplyTarget.message(question: ChatMessage(id: "a9", speaker: .agent, text: "別の提案"), answer: "やって", time: "12:00")))])
+        #expect(c.replyAfter("a9") == "やって")
     }
 
     @Test func userInterruptionDropsTheHeartbeatTurn() {

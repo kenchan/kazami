@@ -100,7 +100,7 @@ final class AgentSession: ObservableObject {
         let reply = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !reply.isEmpty, canAnswer() else { return false }
         guard let finding = patrolFindings[message.id] else {
-            guard send(ReplyTarget.asPlainText(reply)) else { return false }
+            guard send(outgoing(reply, to: message)) else { return false }
             answered[message.id] = reply
             attention = false
             return true
@@ -168,11 +168,16 @@ final class AgentSession: ObservableObject {
     func choose(_ answer: String, for question: ChatMessage) -> Bool {
         let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, address != nil, questionState(of: question)?.takesAnswer == true else { return false }
-        let time = Self.timeFormatter.string(from: question.timestamp ?? Date())
-        let sent = ReplyTarget.outgoing(text, to: question, isLatest: answerableMessageID == question.id, time: time)
+        let sent = outgoing(text, to: question)
         questionRecords.answers[question.id] = QuestionRecords.Answer(answer: text, sent: sent)
         try? questionStore.save(questionRecords)
         return send(sent)
+    }
+
+    /// The answer as it is sent, with what it answers when that is not the agent's last message.
+    private func outgoing(_ answer: String, to message: ChatMessage) -> String {
+        let time = Self.timeFormatter.string(from: message.timestamp ?? Date())
+        return ReplyTarget.outgoing(answer, to: message, isLatest: answerableMessageID == message.id, time: time)
     }
 
     var unanswered: Unanswered {
@@ -221,9 +226,10 @@ final class AgentSession: ObservableObject {
         let reply = accept ? Patrol.acceptReply : Patrol.declineReply
         if accept, !canAnswer() { return }
         guard let finding = patrolFindings[message.id] else {
+            let sent = outgoing(reply, to: message)
             answered[message.id] = reply
             attention = false
-            send(reply)
+            send(sent)
             return
         }
         if accept {
