@@ -12,6 +12,74 @@ public struct AgentStatus: Codable, Equatable, Sendable {
         self.kind = kind
         self.app = app
     }
+
+    /// The state in the user's words; a state Kazami does not know stays as hc says it.
+    public var title: String {
+        switch state {
+        case "working": "作業中"
+        case "blocked": "確認待ち"
+        case "error": "エラー"
+        case "idle", "done": "待機中"
+        default: state
+        }
+    }
+
+    /// What it says about the state, when it says anything.
+    public var message: String? { msg?.isEmpty == false ? msg : nil }
+
+    /// The line under the agent's name. Only an error brings its message: what the agent
+    /// works on is under the chat, and what it waits for is in the banner.
+    public var summary: String {
+        guard state == "error", let message else { return title }
+        return "\(title) · \(message)"
+    }
+}
+
+/// What Kazami knows about the agent, in words. The last status stays after the agent is
+/// gone, so whether it is comes first.
+public struct AgentCondition: Equatable, Sendable {
+    public var status: AgentStatus?
+    public var exited: Bool
+    public var error: String?
+    public var attached: Bool
+    public var hasTranscript: Bool
+    /// hc gave a status since Kazami attached. One that is gone then means Claude exited to a shell.
+    public var hadStatus: Bool
+
+    public init(status: AgentStatus?, exited: Bool = false, error: String? = nil, attached: Bool = true, hasTranscript: Bool = true, hadStatus: Bool = true) {
+        self.status = status
+        self.exited = exited
+        self.error = error
+        self.attached = attached
+        self.hasTranscript = hasTranscript
+        self.hadStatus = hadStatus
+    }
+
+    private var running: Bool { !exited && error == nil && attached && status != nil }
+
+    /// The state the agent is in now: the last one hc gave, "exited", or nil before Kazami is attached.
+    public var state: String? { exited ? "exited" : attached ? status?.state : nil }
+
+    /// The line under the agent's name.
+    public var line: String {
+        if exited { return "終了しました" }
+        if let error { return error }
+        guard attached else { return "起こしています…" }
+        if let status { return status.summary }
+        if hadStatus { return "動いていません" }
+        return hasTranscript ? "状態を確かめています" : "会話ログを探しています"
+    }
+
+    /// For a tooltip, where nothing else says what the agent works on or waits for.
+    public var detail: String {
+        guard running, let status, status.state != "error", let message = status.message else { return line }
+        return message
+    }
+
+    /// `cue` is what the voice input is doing, `attention` whether a suggestion waits for an answer.
+    public func tooltip(name: String, cue: String?, attention: Bool) -> String {
+        "\(name) — \(cue ?? (attention && running ? "見回りで気づいたことがあります" : detail))"
+    }
 }
 
 public struct TerminalSummary: Codable, Identifiable, Equatable, Sendable {

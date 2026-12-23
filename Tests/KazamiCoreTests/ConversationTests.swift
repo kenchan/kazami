@@ -3,6 +3,13 @@ import Testing
 @testable import KazamiCore
 
 @Suite struct ConversationTests {
+    @Test func aLocalNoteIsToldFromOneMadeFromTheTranscript() {
+        var c = Conversation()
+        c.addLocalNote("送れませんでした")
+        #expect(c.messages[0].isLocalNote)
+        #expect(!ChatMessage(id: "r1", speaker: .note, text: "見回り完了・特になし").isLocalNote)
+    }
+
     @Test func theRecordOfASentMessageIsNotAnArrival() {
         var c = Conversation()
         c.addPending("自分の発言")

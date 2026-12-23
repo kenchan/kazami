@@ -12,8 +12,8 @@ public enum AgentMood: String, CaseIterable, Sendable {
         switch state {
         case "working": self = .working
         case "blocked", "error": self = .blocked
-        case "idle", "done": self = .idle
-        default: self = .offline
+        case nil: self = .offline
+        default: self = .idle
         }
     }
 }

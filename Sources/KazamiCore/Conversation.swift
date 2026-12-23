@@ -60,7 +60,7 @@ public struct Conversation: Sendable {
     }
 
     public mutating func addLocalNote(_ text: String, at date: Date = Date()) {
-        add(ChatMessage(id: "local-\(UUID().uuidString)", speaker: .note, text: text, timestamp: date))
+        add(ChatMessage(id: ChatMessage.localNotePrefix + UUID().uuidString, speaker: .note, text: text, timestamp: date))
     }
 
     public mutating func dismiss(_ id: UUID) {

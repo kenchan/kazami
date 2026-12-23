@@ -43,7 +43,7 @@ open build/Kazami.app
    named `kazami-agent`.
 2. **Trust the folder.** Claude Code asks whether to trust a new folder, so the
    agent shows as waiting ("trust this folder") until you answer. Click
-   **端末で開く** in Kazami (or run `hc attach kazami-agent`), choose
+   **端末で答える** in Kazami (or run `hc attach kazami-agent`), choose
    "Yes, proceed", and close the viewer. Kazami does not answer this for you.
    Hooks in `~/kazami/.claude/settings.json` only run once the folder is trusted.
 3. Allow notifications when asked (heartbeat findings are posted there).
@@ -78,7 +78,8 @@ question is sent as it is, or in 「」 when it starts with `/`, `!` or `#` so t
 Claude Code does not run it, and an answer to an earlier one gets a first line
 saying which question it is for (`[返事の宛先] 12:03 に聞いた「…」への返事（q:…）`),
 which the home's `CLAUDE.md` (section 「返事の宛先」) tells the agent how to read.
-「もういい」 closes a question without sending anything; answers and closed
+Once a question is answered or closed, its options fold into one line that opens
+them again. 「もういい」 closes a question without sending anything; answers and closed
 questions are kept in `~/kazami/.kazami/questions.json`. A question left
 unanswered for a day closes by itself.
 

@@ -40,6 +40,17 @@ final class AgentSession: ObservableObject {
 
     var displayMood: AgentMood { attention && mood == .idle ? .blocked : mood }
 
+    private var hadStatus = false
+
+    var condition: AgentCondition {
+        AgentCondition(status: status, exited: exited, error: lastError, attached: address != nil, hasTranscript: transcriptPath != nil, hadStatus: hadStatus)
+    }
+
+    /// The tooltip of the menu bar item and the floating character. `cue` is what the voice input is doing.
+    func tooltip(voice cue: String?) -> String {
+        condition.tooltip(name: config.name, cue: cue, attention: attention)
+    }
+
     private(set) var lastVoiceActivity: Date?
 
     var lastUserActivity: Date? {
@@ -244,6 +255,9 @@ final class AgentSession: ObservableObject {
     func restart() {
         eventsTask?.cancel()
         address = nil
+        lastError = nil
+        hadStatus = false
+        status = nil
         exited = false
         pid = nil
         rootPid = nil
@@ -267,7 +281,7 @@ final class AgentSession: ObservableObject {
             do {
                 try await runtime.send(address, text: trimmed)
             } catch let error as HCError {
-                conversation.markFailed(id, reason: error.isBlocked ? "確認待ちのため送れませんでした。端末で開いて答えてください" : error.localizedDescription)
+                conversation.markFailed(id, reason: error.isBlocked ? "確認待ちのため送れませんでした。端末で答えてください" : error.localizedDescription)
             } catch {
                 conversation.markFailed(id, reason: error.localizedDescription)
             }
@@ -394,7 +408,7 @@ final class AgentSession: ObservableObject {
             do {
                 try await runtime.openInTerminal(address)
             } catch {
-                lastError = error.localizedDescription
+                addLocalNote("端末で開けませんでした: \(error.localizedDescription)")
             }
         }
     }
@@ -420,6 +434,7 @@ final class AgentSession: ObservableObject {
             // Picks up a space given by hand too, so the next agent started again goes there.
             var state = home.loadState()
             if state.remember(herdrLabels: detail.labels) { try? home.saveState(state) }
+            hadStatus = detail.status != nil
             status = detail.status
             exited = detail.state != "live"
             pid = detail.foreground?.pid
@@ -438,6 +453,7 @@ final class AgentSession: ObservableObject {
                 guard let self else { return }
                 switch event {
                 case .status(let status):
+                    if status != nil { self.hadStatus = true }
                     self.status = status
                     self.lastError = nil
                 case .foreground(let pid):
