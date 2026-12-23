@@ -51,10 +51,11 @@ struct UnansweredList: View {
     // and a press would send another answer than the user meant.
     @State private var shown: Unanswered
     @State private var picked: String?
-    /// Whether the answers of the picked row take a press.
-    // Why not at once: the rows move when one opens, and the second press of a double click
-    // would send an answer the user has not read.
-    @State private var armed = false
+    /// How often the user's own presses moved what is in the list, and the last move that is over.
+    // Why not take presses at once after a move: the second one of a double click would land on
+    // what is there now, and send an answer the user has not read.
+    @State private var moves = 0
+    @State private var settled = 0
     /// The questions to close once the user confirms it.
     @State private var closing: [String] = []
 
@@ -87,15 +88,19 @@ struct UnansweredList: View {
                 Button("新しい \(added)件を出す") {
                     shown = all
                     closing = []
+                    moves += 1
                 }
                 .buttonStyle(.borderless).padding(.horizontal, 8)
             }
         }
         .padding(8)
         .frame(width: 340)
-        .task(id: picked) {
-            try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
-            if !Task.isCancelled { armed = true }
+        .allowsHitTesting(settled == moves)
+        .task(id: moves) {
+            let move = moves
+            // Why not all of a long interval: the list would seem not to work.
+            try? await Task.sleep(for: .seconds(min(NSEvent.doubleClickInterval, 1)))
+            settled = move
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -145,7 +150,7 @@ struct UnansweredList: View {
     private func row(_ item: Unanswered.Item, waits: Bool, answerable: Bool = true, @ViewBuilder answers: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
-                if picked != item.id { armed = false }
+                if picked != item.id { moves += 1 }
                 picked = item.id
                 closing = []
                 onPick(item.id)
@@ -164,7 +169,7 @@ struct UnansweredList: View {
             .help(answerable ? "押すと会話のその場所へ移り、ここで答えられます" : "押すと会話のその場所へ移ります")
             if picked == item.id, waits {
                 if let body = item.body { MessageText(text: body) }
-                Group { answers() }.allowsHitTesting(armed)
+                answers()
             }
         }
         .id(item.id)
@@ -181,14 +186,17 @@ struct UnansweredList: View {
                 Spacer()
                 Button("やめる") { closing = [] }
                 Button("閉じる") {
-                    session.closeQuestions(closing)
+                    session.closeQuestions(closing.filter(all.ids.contains))
                     closing = []
                 }
             }
             .padding(.horizontal, 8)
         } else if !older.isEmpty {
             Divider().padding(.vertical, 4)
-            Button("これより前の問い \(older.count)件をまとめて閉じる…") { closing = older }
+            Button("これより前の問い \(older.count)件をまとめて閉じる…") {
+                closing = older
+                moves += 1
+            }
                 .buttonStyle(.borderless)
                 .help("選んだ問いより前の問いを、答えずに閉じます。見回りの提案と、返事を書きかけの問いは残ります")
                 .padding(.horizontal, 8)
