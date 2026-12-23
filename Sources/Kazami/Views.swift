@@ -26,7 +26,7 @@ struct ChatView: View {
     @State private var replyDrafts: [String: String] = [:]
     @State private var showingSettings = false
     @State private var showingJournal = false
-    @FocusState private var inputFocused: Bool
+    @FocusState private var focus: ComposerID?
 
     private var agentName: String { session.config.name }
 
@@ -52,11 +52,11 @@ struct ChatView: View {
         }
         .environment(\.terminalWords, session.terminalWords)
         .environment(\.openURL, OpenURLAction { session.open($0) })
-        .onAppear { inputFocused = true }
+        .onAppear { focus = .chat }
         .sheet(isPresented: $showingSettings) { SettingsSheet(session: session) }
         .sheet(isPresented: $showingJournal) { JournalSheet(home: session.home) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            inputFocused = true
+            if focus == nil { focus = .chat }
         }
     }
 
@@ -96,18 +96,18 @@ struct ChatView: View {
                     ForEach(session.conversation.messages) { m in
                         if let finding = session.finding(of: m), finding.isBriefing {
                             BriefingBubble(message: m, recommended: finding.routines ?? [], answer: session.answer(for: m),
-                                           replyDraft: replyDraft(for: m),
+                                           reply: replyDraft(for: m),
                                            onEnable: { ids in session.enableRoutines(ids, from: m) },
                                            onReply: { session.reply(to: m, text: $0) })
                         } else if session.conversation.findings.contains(m.id) {
                             FindingBubble(message: m, finding: session.finding(of: m), answer: session.answer(for: m),
-                                          replyDraft: replyDraft(for: m),
+                                          reply: replyDraft(for: m),
                                           onAnswer: { session.respond(to: m, accept: $0) },
                                           onReply: { session.reply(to: m, text: $0) })
                         } else {
                             Bubble(message: m, agentName: agentName, userName: session.config.userName,
                                    question: session.questionState(of: m),
-                                   replyDraft: replyDraft(for: m),
+                                   reply: replyDraft(for: m),
                                    onChoose: { session.choose($0, for: m) },
                                    onClose: { session.closeQuestion(m) })
                         }
@@ -129,8 +129,15 @@ struct ChatView: View {
         }
     }
 
-    private func replyDraft(for message: ChatMessage) -> Binding<String> {
-        Binding(get: { replyDrafts[message.id] ?? "" }, set: { replyDrafts[message.id] = $0.isEmpty ? nil : $0 })
+    private func replyDraft(for message: ChatMessage) -> ReplyDraft {
+        let id = ComposerID.reply(message.id)
+        return ReplyDraft(id: id, text: Binding(get: { replyDrafts[message.id] ?? "" }, set: { replyDrafts[message.id] = $0.isEmpty ? nil : $0 }),
+                          focus: $focus, focused: focus == id)
+    }
+
+    private var replying: Bool {
+        if case .reply = focus { return true }
+        return false
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool = true) {
@@ -144,16 +151,15 @@ struct ChatView: View {
     }
 
     private var input: some View {
-        MessageComposer(placeholder: "\(agentName) に話しかける（⌥↩ で改行）", text: $draft, lines: 1...8,
-                        enabled: !session.exited, focus: $inputFocused, onSend: submit)
+        MessageComposer(placeholder: "\(agentName) に話しかける（⌥↩ で改行）", sendLabel: "\(agentName) に送る", text: $draft, lines: 1...8,
+                        enabled: session.address != nil && !session.exited, id: .chat, focus: $focus,
+                        hasShortcut: !replying, onSend: submit)
             .padding(10)
     }
 
     private func submit() {
-        let text = draft
-        draft = ""
-        session.send(text)
-        inputFocused = true
+        if session.send(draft) { draft = "" }
+        focus = .chat
     }
 }
 
@@ -162,8 +168,8 @@ struct Bubble: View {
     let agentName: String
     let userName: String?
     var question: QuestionState? = nil
-    var replyDraft: Binding<String> = .constant("")
-    var onChoose: ((String) -> Void)? = nil
+    var reply: ReplyDraft? = nil
+    var onChoose: ((String) -> Bool)? = nil
     var onClose: () -> Void = {}
     @Environment(\.openURL) private var openURL
     @Environment(\.terminalWords) private var terminals
@@ -228,11 +234,11 @@ struct Bubble: View {
                 }
                 .buttonStyle(.plain)
                 .help("押すと全文を開きます")
-            } else if message.speaker == .agent, let onChoose, let question, let choices = Choices.parse(message.text) {
+            } else if message.speaker == .agent, let onChoose, let reply, let question, let choices = Choices.parse(message.text) {
                 if !choices.body.isEmpty {
                     MessageText(text: choices.body, color: textColor)
                 }
-                ChoiceButtons(options: choices.options, state: question, replyDraft: replyDraft, onChoose: onChoose, onClose: onClose)
+                ChoiceButtons(options: choices.options, state: question, reply: reply, onChoose: onChoose, onClose: onClose)
             } else if message.speaker == .user, let target = ReplyTarget.parse(message.text) {
                 Text("\(Image(systemName: "arrowshape.turn.up.left")) \(target.label)")
                     .font(.caption2).foregroundStyle(foreground.opacity(0.8))
@@ -582,14 +588,32 @@ struct VoiceSettingsRow: View {
     }
 }
 
+/// Which composer the user is writing in.
+enum ComposerID: Hashable {
+    case chat
+    case reply(String)
+}
+
+/// The text and the focus of the answer field in one message's bubble.
+struct ReplyDraft {
+    let id: ComposerID
+    @Binding var text: String
+    let focus: FocusState<ComposerID?>.Binding
+    let focused: Bool
+}
+
 /// A field for writing to the agent, with its send button. It grows with the text up to
 /// `lines`, then scrolls. Return sends, ⌥↩ starts a new line.
 struct MessageComposer: View {
     let placeholder: String
+    let sendLabel: String
     @Binding var text: String
     let lines: ClosedRange<Int>
     var enabled = true
-    let focus: FocusState<Bool>.Binding
+    let id: ComposerID
+    let focus: FocusState<ComposerID?>.Binding
+    /// Whether ⌘↩ sends this composer's text; one composer in the window has it at a time.
+    let hasShortcut: Bool
     let onSend: () -> Void
 
     var body: some View {
@@ -597,38 +621,35 @@ struct MessageComposer: View {
             TextField(placeholder, text: $text, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(lines)
-                .focused(focus)
+                .focused(focus, equals: id)
                 .onSubmit(onSend)
                 .padding(8)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: .separatorColor)))
                 .help("↩ で送る、⌥↩ で改行")
             Button(action: onSend) { Image(systemName: "paperplane.fill") }
-                // Why not in every composer: ⌘↩ would send the text of one the user is not writing in.
-                .keyboardShortcut(focus.wrappedValue ? KeyboardShortcut(.return, modifiers: .command) : nil)
+                .keyboardShortcut(hasShortcut ? KeyboardShortcut(.return, modifiers: .command) : nil)
                 .disabled(!enabled || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .accessibilityLabel("送る")
+                .accessibilityLabel(sendLabel)
                 .help("送る")
         }
     }
 }
 
-/// A reply the user writes when none of the offered answers fits.
+/// A reply the user writes when none of the offered answers fits. The text stays when
+/// `onSend` does not take it.
 struct FreeReplyField: View {
     let placeholder: String
-    @Binding var draft: String
-    let onSend: (String) -> Void
-    @FocusState private var focused: Bool
+    let reply: ReplyDraft
+    let onSend: (String) -> Bool
 
     var body: some View {
-        MessageComposer(placeholder: placeholder, text: $draft, lines: 3...8, focus: $focused, onSend: send)
+        MessageComposer(placeholder: placeholder, sendLabel: "この吹き出しへの返事を送る", text: reply.$text, lines: 3...8,
+                        id: reply.id, focus: reply.focus, hasShortcut: reply.focused, onSend: send)
     }
 
     private func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        draft = ""
-        onSend(text)
+        if onSend(reply.text) { reply.text = "" }
     }
 }
 
@@ -638,8 +659,8 @@ struct FreeReplyField: View {
 struct ChoiceButtons: View {
     let options: [String]
     let state: QuestionState
-    @Binding var replyDraft: String
-    let onChoose: (String) -> Void
+    let reply: ReplyDraft
+    let onChoose: (String) -> Bool
     var onClose: () -> Void = {}
 
     var body: some View {
@@ -647,7 +668,7 @@ struct ChoiceButtons: View {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                     if state == .open {
-                        Button { onChoose(option) } label: { label(option) }
+                        Button { _ = onChoose(option) } label: { label(option) }
                             .buttonStyle(ChoiceButtonStyle())
                     } else {
                         label(option, mark: chosen == option ? "checkmark.circle.fill" : nil)
@@ -665,7 +686,7 @@ struct ChoiceButtons: View {
             }
             switch state {
             case .open:
-                FreeReplyField(placeholder: "ほかの答えを書く（この問いへの答えとして届きます）", draft: $replyDraft, onSend: onChoose)
+                FreeReplyField(placeholder: "ほかの答えを書く（この問いへの答えとして届きます）", reply: reply, onSend: onChoose)
             case .answered(let answer):
                 if options.contains(answer) {
                     status("checkmark.circle", "答えた")
@@ -737,9 +758,9 @@ struct FindingBubble: View {
     let message: ChatMessage
     var finding: PatrolFinding? = nil
     let answer: String?
-    @Binding var replyDraft: String
+    let reply: ReplyDraft
     let onAnswer: (Bool) -> Void
-    var onReply: (String) -> Void = { _ in }
+    let onReply: (String) -> Bool
 
     var body: some View {
         HStack {
@@ -754,7 +775,7 @@ struct FindingBubble: View {
                         Button("やって") { onAnswer(true) }.buttonStyle(.borderedProminent)
                         Button("今はいい") { onAnswer(false) }
                     }
-                    FreeReplyField(placeholder: "ほかの返事を書く（窓口に届きます）", draft: $replyDraft, onSend: onReply)
+                    FreeReplyField(placeholder: "ほかの返事を書く（窓口に届きます）", reply: reply, onSend: onReply)
                 }
             }
             .padding(.horizontal, 12)
@@ -778,9 +799,9 @@ struct BriefingBubble: View {
     let message: ChatMessage
     let recommended: [String]
     let answer: String?
-    @Binding var replyDraft: String
+    let reply: ReplyDraft
     let onEnable: ([String]) -> Void
-    var onReply: (String) -> Void = { _ in }
+    let onReply: (String) -> Bool
     @State private var chosen: Set<String> = []
     @State private var touched = false
 
@@ -809,7 +830,7 @@ struct BriefingBubble: View {
                             .disabled(selection.isEmpty)
                         Button("今はいい") { onEnable([]) }
                     }
-                    FreeReplyField(placeholder: "ほかの返事を書く（窓口に届きます）", draft: $replyDraft, onSend: onReply)
+                    FreeReplyField(placeholder: "ほかの返事を書く（窓口に届きます）", reply: reply, onSend: onReply)
                     Text("あとで設定画面からも入れ切りできます").font(.caption2).foregroundStyle(.secondary)
                 }
             }

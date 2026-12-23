@@ -83,16 +83,15 @@ final class AgentSession: ObservableObject {
         patrolFindings[message.id]
     }
 
-    /// The lead's answer to the first briefing: turn on the routines they picked.
     /// A reply the user wrote in a suggestion's bubble instead of pressing a button.
-    func reply(to message: ChatMessage, text: String) {
+    /// Returns false, and does nothing, when there is no text or no agent to send it to yet.
+    func reply(to message: ChatMessage, text: String) -> Bool {
         let reply = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !reply.isEmpty else { return }
+        guard !reply.isEmpty, address != nil else { return false }
         answered[message.id] = reply
         attention = false
         guard var finding = patrolFindings[message.id] else {
-            send(ReplyTarget.asPlainText(reply))
-            return
+            return send(ReplyTarget.asPlainText(reply))
         }
         finding.answer = reply
         patrolFindings[message.id] = finding
@@ -100,6 +99,7 @@ final class AgentSession: ObservableObject {
         try? home.appendJournal(Patrol.journalLine(finding, answer: reply, at: Date(), user: config.callName), at: Date())
         try? home.appendPatrolLog(Patrol.logLine(answered: finding, answer: reply, at: Date()), path: finding.log, title: finding.displayTitle)
         sendQuietly(Patrol.replyMessage(finding, reply: reply, user: config.callName))
+        return true
     }
 
     /// The agent reply an answer goes to without a target: the last message, while
@@ -121,14 +121,15 @@ final class AgentSession: ObservableObject {
     }
 
     /// An answer from a question's own bubble. Only the latest question gets the bare answer.
-    func choose(_ answer: String, for question: ChatMessage) {
+    /// Returns false when the answer was not taken: no text, no agent yet, or a question no longer open.
+    func choose(_ answer: String, for question: ChatMessage) -> Bool {
         let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, address != nil, questionState(of: question) == .open else { return }
+        guard !text.isEmpty, address != nil, questionState(of: question) == .open else { return false }
         let time = Self.timeFormatter.string(from: question.timestamp ?? Date())
         let sent = ReplyTarget.outgoing(text, to: question, isLatest: answerableMessageID == question.id, time: time)
         questionRecords.answers[question.id] = QuestionRecords.Answer(answer: text, sent: sent)
         try? questionStore.save(questionRecords)
-        send(sent)
+        return send(sent)
     }
 
     func closeQuestion(_ question: ChatMessage) {
@@ -136,6 +137,7 @@ final class AgentSession: ObservableObject {
         try? questionStore.save(questionRecords)
     }
 
+    /// The lead's answer to the first briefing: turn on the routines they picked.
     func enableRoutines(_ ids: [String], from message: ChatMessage) {
         guard var finding = patrolFindings[message.id] else { return }
         for id in ids { try? routineStore.setEnabled(id, true) }
@@ -215,14 +217,17 @@ final class AgentSession: ObservableObject {
         Task { await attach() }
     }
 
-    func send(_ text: String) {
+    /// Returns false, and does nothing, when there is no text or no agent to send it to yet.
+    /// A send that fails later stays in the chat with its text.
+    @discardableResult
+    func send(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let address else { return }
+        guard !trimmed.isEmpty, let address else { return false }
         lastLocalSend = Date()
         let id = conversation.addPending(trimmed)
         guard Delivery.reachesAgent(status: status, exited: exited) else {
             conversation.markFailed(id, reason: "エージェントが動いていません。端末で開いて確かめてください")
-            return
+            return true
         }
         Task {
             do {
@@ -233,6 +238,7 @@ final class AgentSession: ObservableObject {
                 conversation.markFailed(id, reason: error.localizedDescription)
             }
         }
+        return true
     }
 
     @Published private(set) var reload: ReloadFlow?
