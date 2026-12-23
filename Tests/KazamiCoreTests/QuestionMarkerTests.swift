@@ -87,6 +87,23 @@ import Testing
         #expect(state(c, "a") == .open)
     }
 
+    @Test func aQuestionThatQuotesAnotherLeavesThatOneOpen() {
+        var c = Conversation()
+        c.apply([
+            agent("a", "main に入れる？\n【選択肢】\n- はい"),
+            agent("b", "「main に入れる？」の件、明日にする？\n【選択肢】\n- はい"),
+            agent("c", "【取り下げ】「main に入れる？」の件、明日にする？"),
+        ])
+        #expect(state(c, "a") == .open && state(c, "b") == .withdrawn)
+    }
+
+    @Test(arguments: ["```\nls\n```", "```ls```"])
+    func aQuestionIsTakenBackAfterACodeBlock(block: String) {
+        var c = Conversation()
+        c.apply([agent("a", "いつ送る？\n【選択肢】\n- 今日"), agent("b", block + "\n【取り下げ】「いつ送る？」")])
+        #expect(state(c, "a") == .withdrawn)
+    }
+
     @Test func aQuestionAskedWithAnAsciiMarkIsFoundToo() {
         var c = Conversation()
         c.apply([agent("a", "いつ送る?\n【選択肢】\n- 今日"), agent("b", "【取り下げ】「いつ送る？」")])

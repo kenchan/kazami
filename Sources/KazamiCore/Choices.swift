@@ -62,18 +62,18 @@ public struct Choices: Equatable, Sendable {
 public enum Withdrawal {
     public static let marker = "【取り下げ】"
 
-    /// The keys of the questions the reply takes back. A line gives one for each way to read
-    /// it: the quote may have 「」 in it, or a note after it. Lines in a code block only show the form.
-    static func questions(in text: String) -> [String] {
+    /// For each question the reply takes back, the keys it may have, likeliest first: the quote
+    /// may have 「」 in it, or a note after it. Lines in a ``` block only show the form.
+    static func questions(in text: String) -> [[String]] {
         var fenced = false
-        return text.components(separatedBy: "\n").flatMap { line -> [String] in
+        return text.components(separatedBy: "\n").compactMap { line -> [String]? in
             let line = line.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("```") { fenced.toggle() }
-            guard !fenced, line.hasPrefix(marker) else { return [] }
+            if line.hasPrefix("```"), !line.dropFirst(3).contains("```") { fenced.toggle() }
+            guard !fenced, line.hasPrefix(marker) else { return nil }
             let quoted = line.dropFirst(marker.count).trimmingCharacters(in: .whitespaces)
             var readings = [quoted]
             if quoted.hasPrefix("「") {
-                readings += quoted.indices.filter { quoted[$0] == "」" }.map { String(quoted[..<$0].dropFirst()) }
+                readings += quoted.indices.reversed().filter { quoted[$0] == "」" }.map { String(quoted[..<$0].dropFirst()) }
             }
             return readings.map(key).filter { !$0.isEmpty }
         }
