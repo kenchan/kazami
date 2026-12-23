@@ -851,9 +851,10 @@ struct ChoiceButtons: View {
             if expanded { onExpand() }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: symbol).foregroundStyle(tint)
+                Image(systemName: symbol).foregroundStyle(tint).accessibilityHidden(true)
                 Text(text).lineLimit(expanded ? nil : 1).multilineTextAlignment(.leading)
                 Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.subheadline).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
             }
             .contentShape(Rectangle())
         }

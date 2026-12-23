@@ -257,6 +257,7 @@ final class AgentSession: ObservableObject {
         address = nil
         lastError = nil
         hadStatus = false
+        status = nil
         exited = false
         pid = nil
         rootPid = nil
@@ -280,7 +281,7 @@ final class AgentSession: ObservableObject {
             do {
                 try await runtime.send(address, text: trimmed)
             } catch let error as HCError {
-                conversation.markFailed(id, reason: error.isBlocked ? "確認待ちのため送れませんでした。端末で開いて答えてください" : error.localizedDescription)
+                conversation.markFailed(id, reason: error.isBlocked ? "確認待ちのため送れませんでした。端末で答えてください" : error.localizedDescription)
             } catch {
                 conversation.markFailed(id, reason: error.localizedDescription)
             }
