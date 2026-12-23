@@ -81,6 +81,19 @@ import Testing
         #expect(c.unanswered(now: Self.noon) { _ in false }.questions.map(\.body) == [long, nil, "全部消します。\nいい？"])
     }
 
+    @Test func anOptionTooLongForTheListIsAnsweredInTheChat() {
+        var c = Conversation()
+        c.apply([agent("a", "A？\n【選択肢】\n- はい"), agent("b", "B？\n【選択肢】\n- はい\n- " + String(repeating: "あ", count: 201))])
+        #expect(c.unanswered(now: Self.noon) { _ in false }.questions.map(\.optionsFit) == [false, true])
+    }
+
+    @Test func anOptionWrittenLikeAnAnswerToAnotherMessageIsSentAsText() {
+        let old = ChatMessage(id: "s1", speaker: .agent, text: "提案")
+        let option = ReplyTarget.message(question: old, answer: "", time: "12:00").trimmingCharacters(in: .newlines)
+        let sent = ReplyTarget.outgoing(option, to: old, isLatest: true, time: "12:00")
+        #expect(sent == "「\(option)」" && ReplyTarget.parse(sent) == nil)
+    }
+
     @Test func aQuestionWithoutWordsIsListedByItsOptions() {
         var c = Conversation()
         c.apply([agent("a", "【選択肢】\n- 進める\n- やめる")])

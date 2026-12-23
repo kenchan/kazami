@@ -12,6 +12,8 @@ public struct Unanswered: Equatable, Sendable {
         public let body: String?
         public let options: [String]
         public var id: String { message.id }
+        /// Whether every option can be seen whole in the list, which has little room.
+        public var optionsFit: Bool { options.allSatisfy { $0.count <= 200 } }
 
         init(message: ChatMessage, line: String, body: String, options: [String]) {
             self.message = message

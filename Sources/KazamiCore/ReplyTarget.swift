@@ -30,11 +30,13 @@ public struct ReplyTarget: Equatable, Sendable {
         isLatest ? asPlainText(answer) : message(question: question, answer: answer, time: time)
     }
 
-    /// The answer, in 「」 when Claude Code would run it as a command.
+    /// The answer, in 「」 when Claude Code would run it as a command, or when it would read as
+    /// an answer to another message.
     public static func asPlainText(_ answer: String) -> String {
         // Why not a space or a backslash in front: Claude Code may trim or read them, while a
         // quoted answer is plain text to it and still reads as the answer to the agent.
-        return answer.first.map("/!#".contains) == true ? "「\(answer)」" : answer
+        let start = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        return answer.first.map("/!#".contains) == true || start.hasPrefix(marker) ? "「\(answer)」" : answer
     }
 
     public static func parse(_ text: String) -> ReplyTarget? {

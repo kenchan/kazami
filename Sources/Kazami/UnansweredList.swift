@@ -111,12 +111,16 @@ struct UnansweredList: View {
                 heading("問い", shown.questions, waiting)
                 ForEach(shown.questions) { item in
                     row(item, waits: waiting.contains(item.id)) {
-                        ForEach(Array(item.options.enumerated()), id: \.offset) { _, option in
-                            Button { _ = session.choose(option, for: item.message) } label: {
-                                Text(option).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                        if item.optionsFit {
+                            ForEach(Array(item.options.enumerated()), id: \.offset) { _, option in
+                                Button { _ = session.choose(option, for: item.message) } label: {
+                                    Text(option).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                                }
+                                .buttonStyle(ChoiceButtonStyle())
+                                .disabled(session.address == nil)
                             }
-                            .buttonStyle(ChoiceButtonStyle())
-                            .disabled(session.address == nil)
+                        } else {
+                            Text("選択肢が長いので、会話の吹き出しで答えてください").foregroundStyle(.secondary)
                         }
                         CloseQuestionButton { session.closeQuestions([item.id]) }
                     }
@@ -184,7 +188,10 @@ struct UnansweredList: View {
             HStack {
                 Text("\(closing.count)件を答えずに閉じます")
                 Spacer()
-                Button("やめる") { closing = [] }
+                Button("やめる") {
+                    closing = []
+                    moves += 1
+                }
                 Button("閉じる") {
                     session.closeQuestions(closing.filter(all.ids.contains))
                     closing = []
