@@ -60,16 +60,21 @@ public enum TranscriptDecoder {
             else { return [] }
             return [.message(ChatMessage(id: uuid, speaker: .peer(AgentMessage.sender(name: origin["name"] as? String)), text: report, timestamp: timestamp))]
         }
-        if obj["isMeta"] as? Bool == true {
-            guard type == "user", obj["scheduledTaskId"] is String,
-                  let content = (obj["message"] as? [String: Any])?["content"] as? String
-            else { return [] }
-            let body = HCTag.splitNotes(HCTag.stripPasted(content)).0
+        // Why before the isMeta check: a booked prompt is a meta user line, but a booked
+        // command is not.
+        if type == "user", obj["scheduledTaskId"] is String,
+           let content = (obj["message"] as? [String: Any])?["content"] as? String {
+            let body = SlashCommand.recorded(content)?.text ?? HCTag.splitNotes(HCTag.stripPasted(content)).0
             return body.isEmpty ? [] : [.scheduled(ChatMessage(id: uuid, speaker: .note, text: body, timestamp: timestamp))]
         }
+        if obj["isMeta"] as? Bool == true { return [] }
 
         switch type {
         case "system":
+            // Some built-in commands are recorded here instead of in a user line.
+            if obj["subtype"] as? String == "local_command", let content = obj["content"] as? String, SlashCommand.recorded(content) != nil {
+                return userMessages(content, id: uuid, timestamp: timestamp).map { .message($0) }
+            }
             return obj["subtype"] as? String == "turn_duration" ? [.turnEnded] : []
         case "queue-operation":
             guard obj["operation"] as? String == "enqueue",
@@ -141,10 +146,8 @@ public enum TranscriptDecoder {
 
     static func userMessages(_ raw: String, id: String, timestamp: Date?) -> [ChatMessage] {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("<command-name>"),
-           let end = trimmed.range(of: "</command-name>") {
-            let command = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 14)..<end.lowerBound])
-            return [ChatMessage(id: id, speaker: .note, text: command, timestamp: timestamp)]
+        if let command = SlashCommand.recorded(trimmed) {
+            return [ChatMessage(id: id, speaker: command.isPrompt ? .user : .note, text: command.text, timestamp: timestamp)]
         }
         if hiddenPrefixes.contains(where: trimmed.hasPrefix) { return [] }
         let unwrapped = HCTag.stripPasted(trimmed)

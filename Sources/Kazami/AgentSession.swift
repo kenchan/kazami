@@ -125,7 +125,7 @@ final class AgentSession: ObservableObject {
         let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, address != nil, questionState(of: question) == .open else { return }
         let time = Self.timeFormatter.string(from: question.timestamp ?? Date())
-        let sent = answerableMessageID == question.id ? text : ReplyTarget.message(question: question, answer: text, time: time)
+        let sent = ReplyTarget.outgoing(text, to: question, isLatest: answerableMessageID == question.id, time: time)
         questionRecords.answers[question.id] = QuestionRecords.Answer(answer: text, sent: sent)
         try? questionStore.save(questionRecords)
         send(sent)

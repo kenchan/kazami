@@ -245,6 +245,79 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         #expect(c.messages.map(\.text) == ["予約した依頼が届きました: 水やり", "水をやる時間です"])
     }
 
+    /// The line Claude Code writes for a command that is a prompt to the agent, such as a skill.
+    private func promptCommand(_ name: String, args: String?, extra: [String: Any] = [:]) -> [TranscriptEntry] {
+        let content = "<command-message>\(name)</command-message>\n<command-name>/\(name)</command-name>"
+            + (args.map { "\n<command-args>\($0)</command-args>" } ?? "")
+        let obj: [String: Any] = ["type": "user", "uuid": "u1", "timestamp": "2026-12-16T01:00:00.000Z",
+                                  "message": ["role": "user", "content": content]]
+        return TranscriptDecoder.decode(line: try! JSONSerialization.data(withJSONObject: obj.merging(extra) { $1 }))
+    }
+
+    @Test(arguments: [("/review", nil), ("/review ", ""), ("/review の結果を閉じて", "の結果を閉じて"),
+                      ("/review  1行目\n2行目 <b>", "1行目\n2行目 <b>")] as [(String, String?)])
+    func sentCommandBecomesTheLeadsBubble(sent: String, args: String?) {
+        var c = Conversation()
+        c.addPending(sent)
+        c.apply(promptCommand("review", args: args, extra: ["origin": ["kind": "human"]]))
+        #expect(c.pending.isEmpty)
+        #expect(c.messages.map(\.speaker) == [.user])
+        #expect(c.messages.map(\.text) == [sent])
+        #expect(c.lastUserMessageAt != nil)
+    }
+
+    @Test func commandRecordedUnderItsFullNameShowsAsSent() {
+        var c = Conversation()
+        c.addPending("/pdf 表を読む")
+        c.apply(promptCommand("tools:pdf", args: "表を読む"))
+        #expect(c.pending.isEmpty)
+        #expect(c.messages.map(\.text) == ["/pdf 表を読む"])
+    }
+
+    @Test func commandRecordedWithoutItsArgumentsShowsAsSent() {
+        var c = Conversation()
+        c.addPending("/review 全部")
+        c.apply(promptCommand("review", args: nil))
+        #expect(c.pending.isEmpty)
+        #expect(c.messages.map(\.text) == ["/review 全部"])
+    }
+
+    @Test func anotherCommandLeavesThePendingOne() {
+        var c = Conversation()
+        c.addPending("/review A")
+        c.addPending("/review B")
+        c.apply(promptCommand("review", args: "B"))
+        #expect(c.pending.map(\.text) == ["/review A"])
+        c.apply(promptCommand("review", args: "C") + promptCommand("reviewer", args: "A"))
+        #expect(c.pending.map(\.text) == ["/review A"])
+    }
+
+    @Test func builtInCommandKeepsItsArgumentsInTheNote() {
+        let content = "<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args>opus</command-args>"
+        for extra in [["type": "user", "message": ["role": "user", "content": content]],
+                      ["type": "system", "subtype": "local_command", "isMeta": false, "content": content]] as [[String: Any]] {
+            var c = Conversation()
+            c.addPending("/model opus")
+            c.apply(TranscriptDecoder.decode(line: try! JSONSerialization.data(withJSONObject: extra.merging(["uuid": "u1"]) { $1 })))
+            #expect(c.pending.isEmpty)
+            #expect(c.messages == [ChatMessage(id: "u1", speaker: .note, text: "/model opus")])
+        }
+    }
+
+    @Test func localCommandOutputInASystemLineStaysHidden() {
+        #expect(TranscriptDecoder.decode(line: line(#"{"type":"system","subtype":"local_command","uuid":"s","content":"<local-command-stdout>ok</local-command-stdout>"}"#)).isEmpty)
+    }
+
+    @Test func scheduledCommandClearsItsPendingAndShowsAsANote() {
+        var c = Conversation()
+        c.apply([.queued("/loop 植木を見る")])
+        c.apply(promptCommand("loop", args: "植木を見る", extra: ["scheduledTaskId": "ab12cd34"]))
+        #expect(c.pending.isEmpty)
+        #expect(c.messages.map(\.speaker) == [.note])
+        #expect(c.messages.map(\.text) == ["予約した依頼が届きました: /loop 植木を見る"])
+        #expect(c.lastUserMessageAt == nil)
+    }
+
     @Test func messageAbsorbedMidTurnArrivesAsAttachment() {
         let lines = [
             #"{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-16T11:42:55.535Z","content":"今日の予定を教えて"}"#,

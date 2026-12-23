@@ -114,11 +114,15 @@ public struct Conversation: Sendable {
                 if message.speaker == .user, let t = message.timestamp, t > (lastUserMessageAt ?? .distantPast) {
                     lastUserMessageAt = t
                 }
+                var shown = message
                 if message.speaker != .agent, let i = matchingPending(message.text) {
-                    pending.remove(at: i)
+                    let sent = pending.remove(at: i)
+                    if SlashCommand.typed(sent.text) != nil {
+                        shown = ChatMessage(id: message.id, speaker: message.speaker, text: sent.text, timestamp: message.timestamp)
+                    }
                 }
                 if !contains(message.id) {
-                    messages.append(message)
+                    messages.append(shown)
                 }
             }
         }
@@ -136,8 +140,10 @@ public struct Conversation: Sendable {
 
     private func matchingPending(_ text: String) -> Int? {
         let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return pending.firstIndex {
+        if let exact = pending.firstIndex(where: {
             !$0.isFailed && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == key
-        }
+        }) { return exact }
+        guard let record = SlashCommand.typed(key) else { return nil }
+        return pending.firstIndex { !$0.isFailed && SlashCommand.typed($0.text)?.isRecorded(as: record) == true }
     }
 }

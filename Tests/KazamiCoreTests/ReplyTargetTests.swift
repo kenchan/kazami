@@ -173,6 +173,28 @@ import Testing
         #expect(c.pending.isEmpty)
     }
 
+    @Test func anAnswerThatLooksLikeACommandIsQuoted() {
+        let q = question()
+        for answer in ["/review の結果を閉じて", "!important を外す", "#12 から見る"] {
+            #expect(ReplyTarget.outgoing(answer, to: q, isLatest: true, time: "12:03") == "「\(answer)」")
+        }
+        #expect(ReplyTarget.outgoing("A で進める", to: q, isLatest: true, time: "12:03") == "A で進める")
+        #expect(ReplyTarget.outgoing("/review を閉じて", to: q, isLatest: false, time: "12:03")
+                == ReplyTarget.message(question: q, answer: "/review を閉じて", time: "12:03"))
+    }
+
+    @Test func aQuotedAnswerMarksTheOptionThatWasPressed() {
+        var c = Conversation()
+        let q = question()
+        let sent = ReplyTarget.outgoing("#12 から見る", to: q, isLatest: true, time: "12:03")
+        let records = QuestionRecords(answers: [q.id: .init(answer: "#12 から見る", sent: sent)])
+        c.apply([.message(q)])
+        c.addPending(sent)
+        c.apply([.message(ChatMessage(id: "u", speaker: .user, text: "「#12 から見る」"))])
+        #expect(c.pending.isEmpty)
+        #expect(c.questionState(of: q, records: records, now: Self.noon) == .answered("#12 から見る"))
+    }
+
     // MARK: - closed questions and the agent's rules
 
     @Test func answersAndClosedQuestionsAreKeptInTheHome() throws {
