@@ -74,14 +74,16 @@ import Testing
         #expect(try read(home, "CLAUDE.md").contains(Templates.sharedRules))
     }
 
-    @Test func anIndexThatIsABrokenLinkIsNotReplaced() throws {
+    @Test func anIndexThatIsABrokenLinkIsNeitherReplacedNorFollowed() throws {
         let home = try tempHome()
         defer { try? fm.removeItem(at: home.url) }
         let index = home.url.appendingPathComponent("shared/index.md")
         try fm.createDirectory(at: index.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try fm.createSymbolicLink(atPath: index.path, withDestinationPath: "/nonexistent/index.md")
+        let target = home.url.appendingPathComponent("elsewhere.md").path
+        try fm.createSymbolicLink(atPath: index.path, withDestinationPath: target)
         try home.ensure()
-        #expect(try fm.destinationOfSymbolicLink(atPath: index.path) == "/nonexistent/index.md")
+        #expect(try fm.destinationOfSymbolicLink(atPath: index.path) == target)
+        #expect(!fm.fileExists(atPath: target))
     }
 
     @Test func aSharedThatCannotBeWrittenDoesNotStopTheHome() throws {
