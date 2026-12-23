@@ -300,37 +300,48 @@ final class AgentSession: ObservableObject {
         }
     }
 
-    /// Opens a link clicked in the chat: a terminal comes forward in Herdr, a file opens in its app.
+    /// Opens a link clicked in the chat, when `LinkOpening` allows it. Every way to open a link in a message ends here.
     // Why not leave file links to SwiftUI's default action: a clicked local path did not open,
     // and handling it here leaves a log line that shows whether the click arrived.
     func open(_ url: URL) -> OpenURLAction.Result {
-        Self.linkLog.notice("open \(url.absoluteString, privacy: .public)")
-        if let terminal = Linkify.focusTerminal(of: url) {
-            guard terminal == address || terminalWords.values.contains(terminal) || terminalWords[terminal] != nil else {
-                addLocalNote("\(terminal) は動いている端末ではないので開きませんでした")
-                return .handled
+        Self.linkLog.notice("open \(LinkOpening.logSummary(of: url), privacy: .public)")
+        switch LinkOpening.of(url) {
+        case .terminal(let terminal):
+            focus(terminal)
+        case .system:
+            return .systemAction
+        case .file(let file):
+            if !NSWorkspace.shared.open(file) {
+                Self.linkLog.error("NSWorkspace could not open the file")
+                addLocalNote("開けませんでした: \(file.path)")
             }
-            Task {
-                do {
-                    if terminal == address {
-                        try await runtime.openInTerminal(terminal)
-                    } else {
-                        try await runtime.focus(terminal)
-                    }
-                } catch {
-                    addLocalNote("\(terminal) を前に出せませんでした: \(error.localizedDescription)")
+        case .reveal(let file):
+            Self.linkLog.notice("revealed in Finder instead")
+            NSWorkspace.shared.activateFileViewerSelecting([file])
+            addLocalNote("開いても何も動かないと言い切れないファイルなので、開かずに Finder で示しました: \(file.lastPathComponent)")
+        case .refuse(let reason):
+            Self.linkLog.notice("refused")
+            addLocalNote(reason)
+        }
+        return .handled
+    }
+
+    private func focus(_ terminal: String) {
+        guard terminal == address || terminalWords.values.contains(terminal) || terminalWords[terminal] != nil else {
+            addLocalNote("\(terminal) は動いている端末ではないので開きませんでした")
+            return
+        }
+        Task {
+            do {
+                if terminal == address {
+                    try await runtime.openInTerminal(terminal)
+                } else {
+                    try await runtime.focus(terminal)
                 }
+            } catch {
+                addLocalNote("\(terminal) を前に出せませんでした: \(error.localizedDescription)")
             }
-            return .handled
         }
-        if url.isFileURL {
-            if !NSWorkspace.shared.open(url) {
-                Self.linkLog.error("NSWorkspace could not open \(url.path, privacy: .public)")
-                addLocalNote("開けませんでした: \(url.path)")
-            }
-            return .handled
-        }
-        return .systemAction
     }
 
     func dismiss(_ id: UUID) {
