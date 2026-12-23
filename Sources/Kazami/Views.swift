@@ -27,6 +27,8 @@ struct ChatView: View {
     @State private var showingSettings = false
     @State private var showingJournal = false
     @FocusState private var focus: ComposerID?
+    @State private var place = ScrollPlace()
+    @State private var hasUnseen = false
 
     private var agentName: String { session.config.name }
 
@@ -121,12 +123,56 @@ struct ChatView: View {
                     Color.clear.frame(height: 1).id("bottom")
                 }
                 .padding(12)
+                .background(ScrollViewFinder { place.scrollView = $0 })
+                .onGeometryChange(for: CGFloat.self) { content in
+                    content.size.height - (content.bounds(of: .scrollView)?.maxY ?? 0)
+                } action: { distance in
+                    place.toEnd = distance
+                    place.follow.moved(toEnd: distance, byUser: false)
+                    updateUnseen()
+                }
             }
-            .onChange(of: session.conversation.messages.count) { scrollToBottom(proxy) }
-            .onChange(of: session.conversation.pending.count) { scrollToBottom(proxy) }
-            .onChange(of: session.status?.state) { scrollToBottom(proxy) }
+            .onReceive(NotificationCenter.default.publisher(for: NSScrollView.didLiveScrollNotification)) { note in
+                guard let moved = note.object as? NSScrollView, moved === place.scrollView else { return }
+                place.follow.moved(toEnd: place.toEnd, byUser: true)
+                updateUnseen()
+            }
+            .overlay(alignment: .bottom) {
+                if hasUnseen {
+                    Button { jumpToBottom(proxy) } label: { Label("新しい発言", systemImage: "arrow.down") }
+                        .buttonStyle(NewMessagesButtonStyle())
+                        .help("一番下に移ります")
+                        .padding(.bottom, 8)
+                }
+            }
+            .onChange(of: session.conversation.messages.count) {
+                if place.follow.arrived(writing: replying) { scrollToBottom(proxy) }
+                updateUnseen()
+            }
+            .onChange(of: session.conversation.pending) { before, after in
+                let new = after.filter { item in !before.contains { $0.id == item.id } }
+                if new.contains(where: { $0.state != .queued }) {
+                    jumpToBottom(proxy)
+                } else if !new.isEmpty {
+                    if place.follow.arrived(writing: replying) { scrollToBottom(proxy) }
+                    updateUnseen()
+                }
+            }
+            .onChange(of: session.status?.state) {
+                if place.follow.following, !replying { scrollToBottom(proxy) }
+            }
             .onAppear { scrollToBottom(proxy, animated: false) }
         }
+    }
+
+    private func updateUnseen() {
+        if hasUnseen != place.follow.unseen { hasUnseen = place.follow.unseen }
+    }
+
+    private func jumpToBottom(_ proxy: ScrollViewProxy) {
+        place.follow.jump()
+        updateUnseen()
+        scrollToBottom(proxy)
     }
 
     private func replyDraft(for message: ChatMessage) -> ReplyDraft {
@@ -144,6 +190,12 @@ struct ChatView: View {
         DispatchQueue.main.async {
             if animated {
                 withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                // Why not trust the animated move alone: the heights of messages not drawn yet are
+                // guesses, so with several arriving in a row it stops short of the end.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    guard place.follow.following, place.toEnd > 1 else { return }
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
             } else {
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
@@ -160,6 +212,54 @@ struct ChatView: View {
     private func submit() {
         if session.send(draft) { draft = "" }
         focus = .chat
+    }
+}
+
+/// Where the chat is scrolled to.
+// Why not values in @State: the place changes on every frame of a scroll, and each
+// change would draw the whole chat again.
+@MainActor
+final class ScrollPlace {
+    var follow = ScrollFollow()
+    var toEnd: CGFloat = 0
+    weak var scrollView: NSScrollView?
+}
+
+/// Hands over the AppKit scroll view it sits in, whose notifications tell the user's scrolling from the app's.
+// Why not take any move up as the user's: the animated move to the end also goes up for
+// a moment, and SwiftUI's own scroll phases need macOS 15.
+private struct ScrollViewFinder: NSViewRepresentable {
+    let found: (NSScrollView?) -> Void
+
+    final class Finder: NSView {
+        var found: ((NSScrollView?) -> Void)?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            found?(enclosingScrollView)
+        }
+    }
+
+    func makeNSView(context: Context) -> Finder {
+        let view = Finder()
+        view.found = found
+        return view
+    }
+
+    func updateNSView(_ view: Finder, context: Context) {}
+}
+
+/// The button over the chat that goes to its end.
+struct NewMessagesButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.callout)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(Color(nsColor: .controlBackgroundColor)))
+            .overlay(Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.1 : 0)))
+            .overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor)))
+            .shadow(color: .black.opacity(0.2), radius: 4, y: 1)
+            .contentShape(Capsule())
     }
 }
 

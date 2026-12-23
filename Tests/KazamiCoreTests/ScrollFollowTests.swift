@@ -1,0 +1,52 @@
+import Foundation
+import Testing
+@testable import KazamiCore
+
+@Suite struct ScrollFollowTests {
+    @Test func stopsWhenTheUserScrollsUp() {
+        var f = ScrollFollow()
+        f.moved(toEnd: 10, byUser: true)
+        let moves1 = f.arrived(writing: false)
+        #expect(moves1)
+        f.moved(toEnd: 300, byUser: true)
+        #expect(!f.following && !f.unseen)
+        let moves2 = f.arrived(writing: false)
+        #expect(!moves2)
+        #expect(f.unseen)
+    }
+
+    @Test func messagesInARowAreAllFollowed() {
+        var f = ScrollFollow()
+        let moves3 = f.arrived(writing: false)
+        #expect(moves3)
+        f.moved(toEnd: 200, byUser: false)
+        let moves4 = f.arrived(writing: false)
+        #expect(moves4)
+        #expect(!f.unseen)
+    }
+
+    @Test func theEndComingIntoViewStartsItAgain() {
+        var f = ScrollFollow()
+        f.moved(toEnd: 300, byUser: true)
+        let moves5 = f.arrived(writing: false)
+        #expect(!moves5)
+        f.moved(toEnd: 200, byUser: true)
+        #expect(!f.following && f.unseen)
+        f.moved(toEnd: 0, byUser: false)
+        #expect(f.following && !f.unseen)
+    }
+
+    @Test func writingInABubbleHoldsTheChatUntilTheEndIsAskedFor() {
+        var f = ScrollFollow()
+        let moves6 = f.arrived(writing: true)
+        #expect(!moves6)
+        #expect(f.unseen)
+        f.moved(toEnd: 100, byUser: false)
+        let moves7 = f.arrived(writing: false)
+        #expect(!moves7)
+        f.jump()
+        #expect(f.following && !f.unseen)
+        let moves8 = f.arrived(writing: false)
+        #expect(moves8)
+    }
+}
