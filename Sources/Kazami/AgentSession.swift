@@ -74,7 +74,7 @@ final class AgentSession: ObservableObject {
     /// Kazami last looked.
     func ingestPatrolFindings() {
         for var finding in patrolStore.findings(since: Date().addingTimeInterval(-3 * 86400)) where patrolFindings[finding.message.id] == nil {
-            show(finding, fresh: finding.fresh == true)
+            show(finding)
             guard finding.fresh == true else { continue }
             finding.fresh = nil
             patrolFindings[finding.message.id] = finding
@@ -203,9 +203,9 @@ final class AgentSession: ObservableObject {
         objectWillChange.send()
     }
 
-    private func show(_ finding: PatrolFinding, fresh: Bool) {
+    private func show(_ finding: PatrolFinding) {
         patrolFindings[finding.message.id] = finding
-        conversation.addFinding(finding.message, fresh: fresh)
+        conversation.addFinding(finding.message, fresh: finding.fresh == true)
     }
 
     func answer(for message: ChatMessage) -> String? {
