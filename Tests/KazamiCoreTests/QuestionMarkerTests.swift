@@ -115,6 +115,11 @@ import Testing
         #expect(state(c, "a") == .open && state(c, "b") == .withdrawn)
     }
 
+    @Test func aLongLineOfClosingQuotesIsReadInAFewWaysOnly() {
+        let line = "【取り下げ】「" + String(repeating: "あ」", count: 5000)
+        #expect(Withdrawal.questions(in: line).map(\.count) == [9])
+    }
+
     @Test func aBoldQuestionWithANoteUnderItIsTakenBack() {
         var c = Conversation()
         c.apply([agent("a", "**main に入れる？**\n補足。\n【選択肢】\n- はい"), agent("b", "【取り下げ】「main に入れる？」")])

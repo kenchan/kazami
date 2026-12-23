@@ -73,7 +73,12 @@ public enum Withdrawal {
             let quoted = line.dropFirst(marker.count).trimmingCharacters(in: .whitespaces)
             var readings = [quoted]
             if quoted.hasPrefix("「") {
-                readings += quoted.indices.reversed().filter { quoted[$0] == "」" }.map { String(quoted[..<$0].dropFirst()) }
+                // Why not all: a long line full of 」 would stall the app at every launch.
+                var rest = quoted.dropFirst()
+                while readings.count < 9, let end = rest.lastIndex(of: "」") {
+                    rest = rest[..<end]
+                    readings.append(String(rest))
+                }
             }
             return readings.map(key).filter { !$0.isEmpty }
         }
