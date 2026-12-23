@@ -22,6 +22,8 @@ struct RootView: View {
 struct ChatView: View {
     @ObservedObject var session: AgentSession
     @State private var draft = ""
+    // Why not a @State in each reply field: the LazyVStack drops it once the bubble scrolls away.
+    @State private var replyDrafts: [String: String] = [:]
     @State private var showingSettings = false
     @State private var showingJournal = false
     @FocusState private var inputFocused: Bool
@@ -94,15 +96,18 @@ struct ChatView: View {
                     ForEach(session.conversation.messages) { m in
                         if let finding = session.finding(of: m), finding.isBriefing {
                             BriefingBubble(message: m, recommended: finding.routines ?? [], answer: session.answer(for: m),
+                                           replyDraft: replyDraft(for: m),
                                            onEnable: { ids in session.enableRoutines(ids, from: m) },
                                            onReply: { session.reply(to: m, text: $0) })
                         } else if session.conversation.findings.contains(m.id) {
                             FindingBubble(message: m, finding: session.finding(of: m), answer: session.answer(for: m),
+                                          replyDraft: replyDraft(for: m),
                                           onAnswer: { session.respond(to: m, accept: $0) },
                                           onReply: { session.reply(to: m, text: $0) })
                         } else {
                             Bubble(message: m, agentName: agentName, userName: session.config.userName,
                                    question: session.questionState(of: m),
+                                   replyDraft: replyDraft(for: m),
                                    onChoose: { session.choose($0, for: m) },
                                    onClose: { session.closeQuestion(m) })
                         }
@@ -124,6 +129,10 @@ struct ChatView: View {
         }
     }
 
+    private func replyDraft(for message: ChatMessage) -> Binding<String> {
+        Binding(get: { replyDrafts[message.id] ?? "" }, set: { replyDrafts[message.id] = $0.isEmpty ? nil : $0 })
+    }
+
     private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool = true) {
         DispatchQueue.main.async {
             if animated {
@@ -135,19 +144,9 @@ struct ChatView: View {
     }
 
     private var input: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("\(agentName) に話しかける（⌥↩ で改行）", text: $draft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .lineLimit(1...8)
-                .focused($inputFocused)
-                .onSubmit(submit)
-                .padding(8)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
-            Button(action: submit) { Image(systemName: "paperplane.fill") }
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || session.exited)
-        }
-        .padding(10)
+        MessageComposer(placeholder: "\(agentName) に話しかける（⌥↩ で改行）", text: $draft, lines: 1...8,
+                        enabled: !session.exited, focus: $inputFocused, onSend: submit)
+            .padding(10)
     }
 
     private func submit() {
@@ -163,6 +162,7 @@ struct Bubble: View {
     let agentName: String
     let userName: String?
     var question: QuestionState? = nil
+    var replyDraft: Binding<String> = .constant("")
     var onChoose: ((String) -> Void)? = nil
     var onClose: () -> Void = {}
     @Environment(\.openURL) private var openURL
@@ -232,7 +232,7 @@ struct Bubble: View {
                 if !choices.body.isEmpty {
                     MessageText(text: choices.body, color: textColor)
                 }
-                ChoiceButtons(options: choices.options, state: question, onChoose: onChoose, onClose: onClose)
+                ChoiceButtons(options: choices.options, state: question, replyDraft: replyDraft, onChoose: onChoose, onClose: onClose)
             } else if message.speaker == .user, let target = ReplyTarget.parse(message.text) {
                 Text("\(Image(systemName: "arrowshape.turn.up.left")) \(target.label)")
                     .font(.caption2).foregroundStyle(foreground.opacity(0.8))
@@ -582,23 +582,46 @@ struct VoiceSettingsRow: View {
     }
 }
 
-/// A reply the user writes when none of the offered answers fits.
-struct FreeReplyField: View {
-    var placeholder = "ほかの答えを書く"
+/// A field for writing to the agent, with its send button. It grows with the text up to
+/// `lines`, then scrolls. Return sends, ⌥↩ starts a new line.
+struct MessageComposer: View {
+    let placeholder: String
+    @Binding var text: String
+    let lines: ClosedRange<Int>
     var enabled = true
-    let onSend: (String) -> Void
-    @State private var draft = ""
+    let focus: FocusState<Bool>.Binding
+    let onSend: () -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
-            TextField(placeholder, text: $draft)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit(send)
-            Button("送る", action: send)
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField(placeholder, text: $text, axis: .vertical)
+                .textFieldStyle(.plain)
+                .lineLimit(lines)
+                .focused(focus)
+                .onSubmit(onSend)
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: .separatorColor)))
+                .help("↩ で送る、⌥↩ で改行")
+            Button(action: onSend) { Image(systemName: "paperplane.fill") }
+                // Why not in every composer: ⌘↩ would send the text of one the user is not writing in.
+                .keyboardShortcut(focus.wrappedValue ? KeyboardShortcut(.return, modifiers: .command) : nil)
+                .disabled(!enabled || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityLabel("送る")
+                .help("送る")
         }
-        .controlSize(.small)
-        .disabled(!enabled)
+    }
+}
+
+/// A reply the user writes when none of the offered answers fits.
+struct FreeReplyField: View {
+    let placeholder: String
+    @Binding var draft: String
+    let onSend: (String) -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        MessageComposer(placeholder: placeholder, text: $draft, lines: 3...8, focus: $focused, onSend: send)
     }
 
     private func send() {
@@ -615,6 +638,7 @@ struct FreeReplyField: View {
 struct ChoiceButtons: View {
     let options: [String]
     let state: QuestionState
+    @Binding var replyDraft: String
     let onChoose: (String) -> Void
     var onClose: () -> Void = {}
 
@@ -641,7 +665,7 @@ struct ChoiceButtons: View {
             }
             switch state {
             case .open:
-                FreeReplyField(placeholder: "ほかの答えを書く（この問いへの答えとして届きます）", onSend: onChoose)
+                FreeReplyField(placeholder: "ほかの答えを書く（この問いへの答えとして届きます）", draft: $replyDraft, onSend: onChoose)
             case .answered(let answer):
                 if options.contains(answer) {
                     status("checkmark.circle", "答えた")
@@ -713,6 +737,7 @@ struct FindingBubble: View {
     let message: ChatMessage
     var finding: PatrolFinding? = nil
     let answer: String?
+    @Binding var replyDraft: String
     let onAnswer: (Bool) -> Void
     var onReply: (String) -> Void = { _ in }
 
@@ -729,8 +754,7 @@ struct FindingBubble: View {
                         Button("やって") { onAnswer(true) }.buttonStyle(.borderedProminent)
                         Button("今はいい") { onAnswer(false) }
                     }
-                    .controlSize(.small)
-                    FreeReplyField(placeholder: "ほかの返事を書く（窓口に届きます）", onSend: onReply)
+                    FreeReplyField(placeholder: "ほかの返事を書く（窓口に届きます）", draft: $replyDraft, onSend: onReply)
                 }
             }
             .padding(.horizontal, 12)
@@ -754,6 +778,7 @@ struct BriefingBubble: View {
     let message: ChatMessage
     let recommended: [String]
     let answer: String?
+    @Binding var replyDraft: String
     let onEnable: ([String]) -> Void
     var onReply: (String) -> Void = { _ in }
     @State private var chosen: Set<String> = []
@@ -784,8 +809,7 @@ struct BriefingBubble: View {
                             .disabled(selection.isEmpty)
                         Button("今はいい") { onEnable([]) }
                     }
-                    .controlSize(.small)
-                    FreeReplyField(placeholder: "ほかの返事を書く（窓口に届きます）", onSend: onReply)
+                    FreeReplyField(placeholder: "ほかの返事を書く（窓口に届きます）", draft: $replyDraft, onSend: onReply)
                     Text("あとで設定画面からも入れ切りできます").font(.caption2).foregroundStyle(.secondary)
                 }
             }
