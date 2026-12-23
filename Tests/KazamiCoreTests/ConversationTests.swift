@@ -40,7 +40,7 @@ import Testing
         #expect(c.pending.isEmpty && c.arrived == 0)
     }
 
-    @Test func aFindingPlacedAmongEarlierMessagesIsNotAnArrival() {
+    @Test func anOldFindingPlacedAmongEarlierMessagesIsNotAnArrival() {
         var c = Conversation()
         let t = Date(timeIntervalSince1970: 1000)
         c.apply([.message(ChatMessage(id: "a", speaker: .agent, text: "1", timestamp: t))])
@@ -48,6 +48,9 @@ import Testing
         #expect(c.arrived == 1)
         c.addFinding(ChatMessage(id: "patrol-2", speaker: .note, text: "新しい提案", timestamp: t.addingTimeInterval(10)))
         #expect(c.arrived == 2)
+        c.addFinding(ChatMessage(id: "patrol-3", speaker: .note, text: "まだ見せていない提案", timestamp: t.addingTimeInterval(-5)), fresh: true)
+        #expect(c.arrived == 3)
+        #expect(c.messages.map(\.id) == ["patrol-1", "patrol-3", "a", "patrol-2"])
     }
 
     @Test func pendingSendIsReplacedByTranscriptUserMessage() {

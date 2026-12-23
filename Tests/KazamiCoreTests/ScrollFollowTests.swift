@@ -47,6 +47,26 @@ import Testing
         #expect(f.following && !f.unseen)
     }
 
+    @Test func onlyAScrollUpLeavesTheEnd() {
+        var f = ScrollFollow()
+        f.scrollBegan(top: 500)
+        f.scrolled(top: 900, toEnd: 0)
+        f.scrolled(top: 900, toEnd: 120)
+        f.scrolled(top: 910, toEnd: 110)
+        #expect(f.following)
+        f.scrolled(top: 880, toEnd: 140)
+        #expect(!f.following)
+    }
+
+    @Test func aNewScrollStartsFromWhereTheChatIsNow() {
+        var f = ScrollFollow()
+        f.scrollBegan(top: 100)
+        f.scrolled(top: 200, toEnd: 0)
+        f.scrollBegan(top: 900)
+        f.scrolled(top: 850, toEnd: 50)
+        #expect(!f.following)
+    }
+
     @Test func writingInABubbleHoldsTheChatUntilTheEndIsAskedFor() {
         var f = ScrollFollow()
         let moves6 = f.arrived(writing: true)
