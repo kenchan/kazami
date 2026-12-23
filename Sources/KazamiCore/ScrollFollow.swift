@@ -1,14 +1,14 @@
 import Foundation
 
 /// Whether the chat moves to its end when something arrives. It stops when the user
-/// scrolls up, writes in a bubble or goes to an earlier message, and starts again once the user
+/// scrolls up, writes in a bubble or picks a message in the list, and starts again once the user
 /// scrolls to the end or asks for it, or the end comes into view while nothing holds the chat.
 public struct ScrollFollow: Sendable {
     public private(set) var following = true
     /// Something arrived that the chat did not move to show.
     public private(set) var unseen = false
 
-    /// The chat went to an earlier message, and the user has not moved it since.
+    /// The chat went to a picked message, and the user has not moved it since.
     private var held = false
     private var picks = 0
 

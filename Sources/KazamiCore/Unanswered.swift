@@ -9,12 +9,25 @@ public struct Unanswered: Equatable, Sendable {
         public let line: String
         public let options: [String]
         public var id: String { message.id }
+
+        init(message: ChatMessage, line: String, options: [String]) {
+            self.message = message
+            self.line = String(line.prefix(200))
+            self.options = options
+        }
     }
 
     public var questions: [Item] = []
     public var suggestions: [Item] = []
 
     public var count: Int { questions.count + suggestions.count }
+    public var ids: Set<String> { Set((questions + suggestions).map(\.id)) }
+
+    /// Only the items with these ids, or all of them when none of those is left.
+    public func only(_ ids: Set<String>) -> Unanswered {
+        let kept = Unanswered(questions: questions.filter { ids.contains($0.id) }, suggestions: suggestions.filter { ids.contains($0.id) })
+        return kept.count > 0 ? kept : self
+    }
 
     /// The questions asked before this item, without the ones in `keeping`.
     public func questions(before id: String, keeping: Set<String> = []) -> [Item] {
@@ -34,8 +47,8 @@ extension Conversation {
         for message in messages.reversed() {
             if findings.contains(message.id) {
                 guard !isAnswered(message) else { continue }
-                let first = message.text.split(separator: "\n").first.map(String.init) ?? ""
-                found.suggestions.append(.init(message: message, line: ReplyTarget.plain(first), options: []))
+                let first = message.text.split(separator: "\n").lazy.map { ReplyTarget.plain(String($0)) }.first { !$0.isEmpty }
+                found.suggestions.append(.init(message: message, line: first ?? "見回りの提案", options: []))
             } else if asked.contains(message.id), questionState(of: message, records: records, now: now) == .open,
                       let choices = Choices.parse(message.text) {
                 let line = ReplyTarget.asking(choices.body)

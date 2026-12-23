@@ -64,24 +64,38 @@ public enum Withdrawal {
 
     /// For each question the reply takes back, the keys it may have, likeliest first: the quote
     /// may have 「」 in it, or a note after it. Lines in a ``` block only show the form.
+    // Why not read all of it: a reply made to be long, with many such lines or quotes, would
+    // stall the app at every launch.
     static func questions(in text: String) -> [[String]] {
         var fenced = false
-        return text.components(separatedBy: "\n").compactMap { line -> [String]? in
+        var found: [[String]] = []
+        for line in text.components(separatedBy: "\n") where found.count < 20 {
             let line = line.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("```"), !line.dropFirst(3).contains("```") { fenced.toggle() }
-            guard !fenced, line.hasPrefix(marker) else { return nil }
-            let quoted = line.dropFirst(marker.count).trimmingCharacters(in: .whitespaces)
-            var readings = [quoted]
-            if quoted.hasPrefix("「") {
-                // Why not all: a long line full of 」 would stall the app at every launch.
-                var rest = quoted.dropFirst()
-                while readings.count < 9, let end = rest.lastIndex(of: "」") {
-                    rest = rest[..<end]
-                    readings.append(String(rest))
-                }
-            }
-            return readings.map(key).filter { !$0.isEmpty }
+            if !fenced, line.hasPrefix(marker) { found.append(readings(of: String(line.dropFirst(marker.count).prefix(lineLimit)))) }
         }
+        return found
+    }
+
+    private static func readings(of quoted: String) -> [String] {
+        let quoted = quoted.trimmingCharacters(in: .whitespaces)
+        var readings = [quoted]
+        if quoted.hasPrefix("「") {
+            var rest = quoted.dropFirst()
+            while readings.count < 9, let end = rest.lastIndex(of: "」") {
+                rest = rest[..<end]
+                readings.append(String(rest))
+            }
+            if let end = rest.firstIndex(of: "」") { readings.append(String(rest[..<end])) }
+        }
+        return readings.map(key).filter { !$0.isEmpty }
+    }
+
+    private static let lineLimit = 1000
+
+    /// What a line that takes this question back may quote: its line, whole or cut as in an answer.
+    static func keys(of line: String) -> [String] {
+        [String(line.prefix(lineLimit)), ReplyTarget.cut(line)].map(key)
     }
 
     /// A question's line without what an agent quoting it from memory gets wrong.

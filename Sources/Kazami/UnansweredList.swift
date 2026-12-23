@@ -43,12 +43,25 @@ struct UnansweredButton: View, Equatable {
 
 struct UnansweredList: View {
     @ObservedObject var session: AgentSession
-    let unanswered: Unanswered
+    let all: Unanswered
     let drafts: Set<String>
     let onPick: (String) -> Void
+    // Why not show what comes in while the list is open: the rows would move under the pointer,
+    // and a press would send another answer than the user meant.
+    @State private var known: Set<String>
     @State private var picked: String?
     /// The questions to close once the user confirms it.
     @State private var closing: [String] = []
+
+    private var unanswered: Unanswered { all.only(known) }
+
+    init(session: AgentSession, unanswered: Unanswered, drafts: Set<String>, onPick: @escaping (String) -> Void) {
+        self.session = session
+        all = unanswered
+        self.drafts = drafts
+        self.onPick = onPick
+        _known = State(initialValue: unanswered.ids)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -58,7 +71,13 @@ struct UnansweredList: View {
                 ScrollView { items }
             }
             footer
+            let added = all.count - unanswered.count
+            if added > 0 {
+                Divider().padding(.vertical, 4)
+                Button("新しい \(added)件を出す") { known = all.ids }.buttonStyle(.borderless).padding(.horizontal, 8)
+            }
         }
+        .onChange(of: all.ids) { if known.isDisjoint(with: all.ids) { known = all.ids } }
         .padding(8)
         .frame(width: 340)
         .frame(maxHeight: 460)
@@ -76,6 +95,7 @@ struct UnansweredList: View {
                                 Text(option).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                             }
                             .buttonStyle(ChoiceButtonStyle())
+                            .disabled(session.address == nil)
                         }
                         CloseQuestionButton { session.closeQuestions([item.id]) }
                     }
