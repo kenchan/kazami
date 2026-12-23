@@ -40,15 +40,20 @@ public struct Choices: Equatable, Sendable {
         let lines = text.components(separatedBy: "\n")
         guard let at = lines.lastIndex(where: { Mark(line: $0) != nil }), let mark = Mark(line: lines[at]) else { return nil }
         var options: [String] = []
+        var withdrawals: [String] = []
         for line in lines[(at + 1)...] {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty || trimmed.hasPrefix(Withdrawal.marker) { continue }
+            if trimmed.isEmpty { continue }
+            if trimmed.hasPrefix(Withdrawal.marker) {
+                withdrawals.append(line)
+                continue
+            }
             guard trimmed.hasPrefix("- ") else { return nil }
             let option = trimmed.dropFirst(2).trimmingCharacters(in: .whitespaces)
             if !option.isEmpty { options.append(option) }
         }
         guard !options.isEmpty else { return nil }
-        let body = lines[..<at].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = (lines[..<at] + withdrawals).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         return Choices(body: body, options: options, isSuggestion: mark.isSuggestion, continuesEarlier: mark.continuesEarlier)
     }
 }
@@ -57,15 +62,20 @@ public struct Choices: Equatable, Sendable {
 public enum Withdrawal {
     public static let marker = "【取り下げ】"
 
-    /// The keys of the questions the reply takes back.
+    /// The keys of the questions the reply takes back. A line gives one for each way to read
+    /// it: the quote may have 「」 in it, or a note after it. Lines in a code block only show the form.
     static func questions(in text: String) -> [String] {
-        text.components(separatedBy: "\n").compactMap { line in
+        var fenced = false
+        return text.components(separatedBy: "\n").flatMap { line -> [String] in
             let line = line.trimmingCharacters(in: .whitespaces)
-            guard line.hasPrefix(marker) else { return nil }
-            var quoted = line.dropFirst(marker.count).trimmingCharacters(in: .whitespaces)
-            if quoted.hasPrefix("「"), let end = quoted.lastIndex(of: "」") { quoted = String(quoted[..<end].dropFirst()) }
-            let key = key(quoted)
-            return key.isEmpty ? nil : key
+            if line.hasPrefix("```") { fenced.toggle() }
+            guard !fenced, line.hasPrefix(marker) else { return [] }
+            let quoted = line.dropFirst(marker.count).trimmingCharacters(in: .whitespaces)
+            var readings = [quoted]
+            if quoted.hasPrefix("「") {
+                readings += quoted.indices.filter { quoted[$0] == "」" }.map { String(quoted[..<$0].dropFirst()) }
+            }
+            return readings.map(key).filter { !$0.isEmpty }
         }
     }
 

@@ -918,7 +918,11 @@ struct ChoiceButtons: View {
                 EmptyView()
             }
         }
-        .onChange(of: state) { expanded = false }
+        .onChange(of: state) { old, new in
+            // Why not at every change: a question opened to answer would close under the pointer
+            // when the agent takes it back.
+            if !new.takesAnswer || new == .open || old == .open && isLatest { expanded = false }
+        }
         .padding(.top, state == .open && isLatest ? 10 : 4)
         .padding(.bottom, 2)
     }
