@@ -83,23 +83,55 @@ final class AgentSession: ObservableObject {
         patrolFindings[message.id]
     }
 
-    /// The lead's answer to the first briefing: turn on the routines they picked.
     /// A reply the user wrote in a suggestion's bubble instead of pressing a button.
-    func reply(to message: ChatMessage, text: String) {
+    /// Returns false when it was not taken: no text, or the agent is not running, which a note in the chat says.
+    func reply(to message: ChatMessage, text: String) -> Bool {
         let reply = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !reply.isEmpty else { return }
-        answered[message.id] = reply
-        attention = false
-        guard var finding = patrolFindings[message.id] else {
-            send(ReplyTarget.asPlainText(reply))
-            return
+        guard !reply.isEmpty, canAnswer() else { return false }
+        guard let finding = patrolFindings[message.id] else {
+            guard send(ReplyTarget.asPlainText(reply)) else { return false }
+            answered[message.id] = reply
+            attention = false
+            return true
         }
+        deliver(Patrol.replyMessage(finding, reply: reply, user: config.callName), answering: finding, with: reply)
+        return true
+    }
+
+    /// Whether an answer can go to the agent now; a note in the chat says so when it cannot.
+    private func canAnswer() -> Bool {
+        if address != nil, Delivery.reachesAgent(status: status, exited: exited) { return true }
+        addLocalNote("エージェントが動いていないので、返事を送れませんでした。端末で開いて確かめてください")
+        return false
+    }
+
+    /// Sends the answer to a suggestion, and records it once it is sent. When the send fails
+    /// the suggestion opens again and a note keeps the answer's text.
+    private func deliver(_ text: String, answering finding: PatrolFinding, with reply: String) {
+        guard let address else { return }
+        let id = finding.message.id
+        answered[id] = reply
+        attention = false
+        Task {
+            do {
+                try await runtime.send(address, text: text)
+                record(reply, for: finding)
+            } catch {
+                answered[id] = nil
+                attention = true
+                let reason = (error as? HCError)?.isBlocked == true ? "確認待ちのため" : error.localizedDescription
+                addLocalNote("見回りの提案への返事を送れませんでした（\(reason)）。もう一度答えてください。送れなかった返事: \(reply)")
+            }
+        }
+    }
+
+    private func record(_ reply: String, for finding: PatrolFinding) {
+        var finding = finding
         finding.answer = reply
-        patrolFindings[message.id] = finding
+        patrolFindings[finding.message.id] = finding
         try? patrolStore.save(finding)
         try? home.appendJournal(Patrol.journalLine(finding, answer: reply, at: Date(), user: config.callName), at: Date())
         try? home.appendPatrolLog(Patrol.logLine(answered: finding, answer: reply, at: Date()), path: finding.log, title: finding.displayTitle)
-        sendQuietly(Patrol.replyMessage(finding, reply: reply, user: config.callName))
     }
 
     /// The agent reply an answer goes to without a target: the last message, while
@@ -121,14 +153,15 @@ final class AgentSession: ObservableObject {
     }
 
     /// An answer from a question's own bubble. Only the latest question gets the bare answer.
-    func choose(_ answer: String, for question: ChatMessage) {
+    /// Returns false when the answer was not taken: no text, no agent yet, or a question no longer open.
+    func choose(_ answer: String, for question: ChatMessage) -> Bool {
         let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, address != nil, questionState(of: question) == .open else { return }
+        guard !text.isEmpty, address != nil, questionState(of: question) == .open else { return false }
         let time = Self.timeFormatter.string(from: question.timestamp ?? Date())
         let sent = ReplyTarget.outgoing(text, to: question, isLatest: answerableMessageID == question.id, time: time)
         questionRecords.answers[question.id] = QuestionRecords.Answer(answer: text, sent: sent)
         try? questionStore.save(questionRecords)
-        send(sent)
+        return send(sent)
     }
 
     func closeQuestion(_ question: ChatMessage) {
@@ -136,6 +169,7 @@ final class AgentSession: ObservableObject {
         try? questionStore.save(questionRecords)
     }
 
+    /// The lead's answer to the first briefing: turn on the routines they picked.
     func enableRoutines(_ ids: [String], from message: ChatMessage) {
         guard var finding = patrolFindings[message.id] else { return }
         for id in ids { try? routineStore.setEnabled(id, true) }
@@ -170,18 +204,20 @@ final class AgentSession: ObservableObject {
 
     func respond(to message: ChatMessage, accept: Bool) {
         let reply = accept ? Patrol.acceptReply : Patrol.declineReply
-        answered[message.id] = reply
-        attention = false
-        guard var finding = patrolFindings[message.id] else {
+        if accept, !canAnswer() { return }
+        guard let finding = patrolFindings[message.id] else {
+            answered[message.id] = reply
+            attention = false
             send(reply)
             return
         }
-        finding.answer = reply
-        patrolFindings[message.id] = finding
-        try? patrolStore.save(finding)
-        try? home.appendJournal(Patrol.journalLine(finding, answer: reply, at: Date(), user: config.callName), at: Date())
-        try? home.appendPatrolLog(Patrol.logLine(answered: finding, answer: reply, at: Date()), path: finding.log, title: finding.displayTitle)
-        if accept { sendQuietly(Patrol.acceptMessage(finding, user: config.callName)) }
+        if accept {
+            deliver(Patrol.acceptMessage(finding, user: config.callName), answering: finding, with: reply)
+        } else {
+            answered[message.id] = reply
+            attention = false
+            record(reply, for: finding)
+        }
     }
 
     private static let timeFormatter: DateFormatter = {
@@ -215,14 +251,17 @@ final class AgentSession: ObservableObject {
         Task { await attach() }
     }
 
-    func send(_ text: String) {
+    /// Returns false, and does nothing, when there is no text or no agent to send it to yet.
+    /// A send that fails later stays in the chat with its text.
+    @discardableResult
+    func send(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let address else { return }
+        guard !trimmed.isEmpty, let address else { return false }
         lastLocalSend = Date()
         let id = conversation.addPending(trimmed)
         guard Delivery.reachesAgent(status: status, exited: exited) else {
             conversation.markFailed(id, reason: "エージェントが動いていません。端末で開いて確かめてください")
-            return
+            return true
         }
         Task {
             do {
@@ -233,6 +272,7 @@ final class AgentSession: ObservableObject {
                 conversation.markFailed(id, reason: error.localizedDescription)
             }
         }
+        return true
     }
 
     @Published private(set) var reload: ReloadFlow?
