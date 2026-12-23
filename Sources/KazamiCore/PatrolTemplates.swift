@@ -52,9 +52,9 @@ cron は作ってから30日で切れるので、毎日作り直す（このた�
 
 ### 1回の回し方
 1. `bin/kazami-patrol gate '<きっかけ>'` を実行する（定期のときは引数なし、手動のときは `'手動'`）
-2. 出力が `skip:` で始まれば、見回りはしない。出力をそのまま1行で返して終わる
-3. `run` で始まれば、Agent ツールでサブエージェントを1つ起動し、次の依頼を渡す:「`bin/kazami-patrol task actions` を実行し、出てきた指示のとおりに1回の待ちの巡回をして。最後の発言は、指示にある1語（「書いた」か HEARTBEAT_OK）だけにして」
-4. 「14:15 待ちの巡回（定期）: HEARTBEAT_OK」のように、サブエージェントの答えを1行で返す
+2. 出力が `skip:` で始まれば、見回りはしない。出力をそのまま1行で返して終わる（前の回が実行中のときも skip になる。きっかけは次の回に引き継がれる）
+3. `run` で始まれば、Agent ツールでサブエージェントを1つ起動し、次の依頼を渡す:「`bin/kazami-patrol task actions` を実行し、出てきた指示のとおりに1回の待ちの巡回をして。最後の発言は、指示にある1語（「書いた」「断った」か HEARTBEAT_OK）だけにして」
+4. 「14:15 待ちの巡回（定期）: HEARTBEAT_OK」のように、サブエージェントの答えを1行で返す。「断った」は、時間がかかりすぎたか、あとから新しい回が始まったので、提案を保存しなかったということ。やり直さない
 5. どちらの場合も、出力に「Monitor が止まっている」とあれば、Monitor を始め直す
 
 ### 手動で頼まれたとき
@@ -82,10 +82,11 @@ cron は作ってから30日で切れるので、毎日作り直す（このた�
   quiet                   "quiet" during the quiet hours, else "awake"
   due                     what the routines child runs now, one job per line
   task <job...>           the instructions for one run (records that it ran)
-  finding <job...>        saves the text on stdin as a suggestion bubble in Kazami
+  finding <job...>        saves the text on stdin as a suggestion bubble in Kazami; for the waiting patrol it needs
+                          the --run number from task, and refuses a run that is too old or no longer the newest
   watch [--stdin] [--window t]  follows hc events (or lines on stdin); one line per event worth a waiting patrol
 """
-import datetime, json, os, re, shutil, subprocess, sys, time
+import contextlib, datetime, fcntl, json, os, re, shutil, subprocess, sys, time, uuid
 
 HOME = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 STATE = os.path.join(HOME, ".kazami", "patrol")
@@ -93,6 +94,7 @@ SELF = os.path.join(HOME, "bin", "kazami-patrol")
 NAMES = {"actions": "kazami-patrol-actions", "routines": "kazami-patrol-routines"}
 OK = "HEARTBEAT_OK"
 MANUAL = "手動"
+RUN_LIMIT = datetime.timedelta(minutes=10)
 CATALOG = __CATALOG__
 
 
@@ -286,6 +288,34 @@ def take_pending():
         return []
 
 
+def add_pending(reason):
+    os.makedirs(STATE, exist_ok=True)
+    with open(os.path.join(STATE, "pending.jsonl"), "a") as f:
+        f.write(json.dumps({"reason": reason}, ensure_ascii=False) + "\n")
+
+
+@contextlib.contextmanager
+def run_lock():
+    os.makedirs(STATE, exist_ok=True)
+    with open(os.path.join(STATE, "actions-run.lock"), "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def start_run(now):
+    """Makes a new run of the waiting patrol the newest one, and returns its number."""
+    run = {"id": uuid.uuid4().hex[:8], "at": now.isoformat(timespec="seconds")}
+    save("actions-run.json", run)
+    return run["id"]
+
+
+def within_limit(run, now):
+    try:
+        return datetime.timedelta(0) <= now - datetime.datetime.fromisoformat(run["at"]) < RUN_LIMIT
+    except (KeyError, ValueError, TypeError):
+        return False
+
+
 def gate(reasons):
     mark_alive("actions")
     _, hb, _ = config()
@@ -293,6 +323,8 @@ def gate(reasons):
     me = os.environ.get("HC_TERMINAL_ID")
     note = " / Monitor が止まっている。かけ直す" if monitor_down() else ""
     if reasons == [MANUAL]:
+        with run_lock():
+            start_run(now)
         save("next-actions.json", {"reasons": [MANUAL]})
         print("run きっかけ: %s%s" % (MANUAL, note))
     elif not hb.get("enabled", True):
@@ -302,6 +334,16 @@ def gate(reasons):
     elif user_talking(hb, window_of(me) if me else None):
         print("skip: ユーザーが窓口と話している最中" + note)
     else:
+        with run_lock():
+            run = load("actions-run.json", {})
+            busy = not run.get("done") and within_limit(run, now)
+            if not busy:
+                start_run(now)
+        if busy:
+            for r in reasons:
+                add_pending(r)
+            print("skip: 前の回が実行中（%s から）" % run["at"][11:16] + note)
+            return 0
         all_reasons = list(dict.fromkeys((reasons or ["定期"]) + take_pending()))
         save("next-actions.json", {"reasons": all_reasons})
         print("run きっかけ: %s%s" % (" / ".join(all_reasons), note))
@@ -407,11 +449,17 @@ def stamp(now):
     return now.strftime("%Y-%m-%d") + "(" + "月火水木金土日"[now.weekday()] + ")" + now.strftime(" %H:%M")
 
 
-def deliver(job):
+def deliver(job, numbered=False):
+    nothing = "finding は使わず、"
+    refused = ""
+    if numbered:
+        nothing = "`echo %s | %s finding %s` を実行してこの回を終え（吹き出しにはならない）、" % (OK, SELF, job)
+        refused = ("- finding が「断った:」と答えたら、文面は保存されていない。やり直さず、journal の今回の見出しの下に「提案は保存されなかった」と"
+                   "1行足し、最後の発言は「断った」の1語だけにする\n")
     return ("\n\n## 結果の返し方（手順ファイルの「返し方」より優先）\n"
             "- 伝えることがあれば、その文面（手順ファイルの「返し方」の形）だけを標準入力で `%s finding %s` に渡す。"
-            "Kazami がユーザーに吹き出しで見せる。渡したら、最後の発言は「書いた」の1語だけにする\n"
-            "- 伝えることが無ければ、finding は使わず、最後の発言を `%s` の1語だけにする" % (SELF, job, OK))
+            "Kazami がユーザーに吹き出しで見せる。渡したら、最後の発言は「書いた」の1語だけにする\n%s"
+            "- 伝えることが無ければ、%s最後の発言を `%s` の1語だけにする" % (SELF, job, refused, nothing, OK))
 
 
 def task(args, now=None):
@@ -423,11 +471,15 @@ def task(args, now=None):
     if kind == "actions":
         reasons = load("next-actions.json", {}).get("reasons") or args[1:] or ["定期"]
         runs["actions"] = now.isoformat(timespec="seconds")
+        # Why not hand out the gate's number: subagents of two runs can both get here late
+        # (the Mac slept), and would then share the newer gate's number.
+        with run_lock():
+            number = start_run(now)
         text = ("[kazami heartbeat] 待ちの巡回 %s きっかけ: %s。あなたはこの1回の待ちの巡回をする見回り役。"
                 "PATROL-ACTIONS.md と patrol-log/actions.md を読み、「見るもの」の各項目を省かずに実際に実行して、journal/%s.md に"
                 "「## HH:MM 待ちの巡回」の見出しで項目ごとに見た結果を1行ずつ追記してから提案を決めて（journal を書かずに終えない）。"
                 "%sの判断待ちで半日以上止まっているものは、前回と同じでもリマインドとして提案してよい。提案は最大1つ。"
-                % (stamp(now), " / ".join(reasons), day, user)) + deliver("actions " + " ".join("'%s'" % r.replace("'", "") for r in reasons))
+                % (stamp(now), " / ".join(reasons), day, user)) + deliver("actions --run %s " % number + " ".join("'%s'" % r.replace("'", "") for r in reasons), numbered=True)
     elif kind == "improve":
         scope = SCOPES.get(args[1] if len(args) > 1 else "")
         reason = scope[0] if scope else (args[1] if len(args) > 1 else "定時")
@@ -468,15 +520,51 @@ def task(args, now=None):
 
 # --- finding ----------------------------------------------------------------
 
+def is_ok(text):
+    return OK in text and len(text) <= len(OK) + 40
+
+
 def finding(args, text=None, now=None):
     text = (sys.stdin.read() if text is None else text).strip()
     if not args:
         print("usage: kazami-patrol finding <job...>  (text on stdin)", file=sys.stderr)
         return 2
-    if not text or (OK in text and len(text) <= len(OK) + 40):
+    if not text:
         return 0
-    now = now or clock()
-    kind, rest = args[0], args[1:]
+    if args[0] == "actions":
+        return actions_finding(args[1:], text, now or clock())
+    if is_ok(text):
+        return 0
+    return save_finding(args[0], args[1:], text, now or clock())
+
+
+def actions_finding(args, text, now):
+    """Saves a waiting patrol's suggestion and ends its run, if the run is still the newest and within the limit."""
+    number, reasons = (args[1], args[2:]) if len(args) > 1 and args[0] == "--run" else (None, args)
+    with run_lock():
+        run = load("actions-run.json", {})
+        mine = number is not None and run.get("id") == number
+        if is_ok(text):
+            if mine:
+                save("actions-run.json", dict(run, done=True))
+            return 0
+        if number is None:
+            why = "task の指示にある --run の番号が無い"
+        elif not mine:
+            why = "この回のあとに、新しい回が始まった"
+        elif run.get("done"):
+            why = "この回はもう終わっている"
+        elif not within_limit(run, now):
+            why = "始めてから%d分を過ぎていて、見たことが古い" % (RUN_LIMIT.total_seconds() // 60)
+        else:
+            save_finding("actions", reasons, text, now)
+            save("actions-run.json", dict(run, done=True))
+            return 0
+    print("断った: %s。この文面は保存していない" % why)
+    return 1
+
+
+def save_finding(kind, rest, text, now):
     record = {"kind": "actions", "reasons": rest or ["定期"]}
     if kind == "improve":
         record = {"kind": "improve", "reasons": rest or ["定時"]}
@@ -602,9 +690,7 @@ class Watch:
         # otherwise start a patrol each time.
         last = self.last_urgent.get(urgent, -cooldown - 1) if urgent else self.last_emit
         if self.now() - last < cooldown:
-            os.makedirs(STATE, exist_ok=True)
-            with open(os.path.join(STATE, "pending.jsonl"), "a") as f:
-                f.write(json.dumps({"reason": reason}, ensure_ascii=False) + "\n")
+            add_pending(reason)
             return None
         if urgent:
             self.last_urgent[urgent] = self.now()

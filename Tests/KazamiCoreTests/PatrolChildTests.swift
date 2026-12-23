@@ -203,6 +203,146 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
     }
 }
 
+/// Runs of the waiting patrol that overlap, as when the Mac slept through several of them.
+@Suite struct PatrolOverlapTests {
+    private func at(_ time: String) -> [String: String] { ["KAZAMI_PATROL_NOW": "2026-12-23T\(time)"] }
+
+    /// Starts one run as its subagent does, and returns the arguments its instructions give for `finding`.
+    private func start(_ home: AgentHome, _ time: String) throws -> [String] {
+        let text = try patrol(home, ["task", "actions"], env: at(time)).out
+        let command = try #require(text.firstMatch(of: #/kazami-patrol (finding actions[^`]*)`/#)).1
+        return command.split(separator: " ").map { $0.trimmingCharacters(in: ["'"]) }
+    }
+
+    private func gate(_ home: AgentHome, _ time: String, _ reasons: String...) throws -> String {
+        try patrol(home, ["gate"] + reasons, env: at(time)).out
+    }
+
+    private func texts(_ home: AgentHome) -> [String] { PatrolStore(home: home).findings(since: .distantPast).map(\.text) }
+
+    @Test func onlyTheNewestOfTwoOverlappingRunsSavesItsFinding() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        #expect(try gate(h, "13:42:00").hasPrefix("run"))
+        #expect(try gate(h, "14:20:00").hasPrefix("run"))
+        let older = try start(h, "14:20:43")
+        let newer = try start(h, "14:20:53")
+        let refused = try patrol(h, older, stdin: "PR 2本がレビュー待ち", env: at("14:21:47"))
+        let saved = try patrol(h, newer, stdin: "PR 2本が、くんさんのレビュー待ち", env: at("14:21:53"))
+        #expect(refused.status != 0 && refused.out.hasPrefix("断った:"))
+        #expect(saved.status == 0 && saved.out.hasPrefix("書いた:"))
+        #expect(texts(h) == ["PR 2本が、くんさんのレビュー待ち"])
+    }
+
+    @Test func theNewestRunSavesEvenWhenItEndsFirst() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        let older = try start(h, "14:20:43")
+        let newer = try start(h, "14:20:53")
+        _ = try patrol(h, newer, stdin: "新しい回", env: at("14:21:47"))
+        #expect(try patrol(h, older, stdin: "古い回", env: at("14:21:53")).status != 0)
+        #expect(texts(h) == ["新しい回"])
+    }
+
+    @Test func aRunThatTookTooLongIsRefusedEvenWithNoNewerRun() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        let run = try start(h, "13:04:36")
+        #expect(try patrol(h, run, stdin: "古い情報", env: at("14:22:00")).out.hasPrefix("断った:"))
+        #expect(texts(h) == [])
+    }
+
+    @Test func theGateWaitsForARunningPatrolAndKeepsTheReason() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        #expect(try gate(h, "10:00:00").hasPrefix("run"))
+        #expect(try gate(h, "10:00:05", "t9（web）が確認待ち").hasPrefix("skip: 前の回"))
+        let run = try start(h, "10:00:10")
+        #expect(try gate(h, "10:01:00").hasPrefix("skip: 前の回"))
+        _ = try patrol(h, run, stdin: "提案", env: at("10:01:30"))
+        let next = try gate(h, "10:02:00")
+        #expect(next.hasPrefix("run") && next.contains("t9（web）が確認待ち"))
+    }
+
+    @Test func aRunWithNothingToSayEndsToo() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        _ = try gate(h, "10:00:00")
+        let run = try start(h, "10:00:10")
+        #expect(try patrol(h, run, stdin: "HEARTBEAT_OK\n", env: at("10:01:00")).status == 0)
+        #expect(try gate(h, "10:01:10").hasPrefix("run"))
+        #expect(texts(h) == [])
+    }
+
+    @Test func anOlderRunWithNothingToSayDoesNotEndTheNewerOne() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        let older = try start(h, "10:00:00")
+        let newer = try start(h, "10:00:10")
+        _ = try patrol(h, older, stdin: "HEARTBEAT_OK", env: at("10:01:00"))
+        #expect(try gate(h, "10:01:10").hasPrefix("skip: 前の回"))
+        #expect(try patrol(h, newer, stdin: "提案", env: at("10:01:20")).status == 0)
+    }
+
+    @Test func aRunThatNeverEndsStopsHoldingTheGate() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        _ = try gate(h, "10:00:00")
+        _ = try start(h, "10:00:10")
+        #expect(try gate(h, "10:09:00").hasPrefix("skip: 前の回"))
+        #expect(try gate(h, "10:15:00").hasPrefix("run"))
+    }
+
+    @Test func aManualRunReplacesTheOneRunning() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        let older = try start(h, "10:00:00")
+        #expect(try gate(h, "10:00:30", "手動").hasPrefix("run きっかけ: 手動"))
+        #expect(try patrol(h, older, stdin: "前の回", env: at("10:01:00")).status != 0)
+        let manual = try start(h, "10:01:10")
+        #expect(try patrol(h, manual, stdin: "手動の回", env: at("10:02:00")).status == 0)
+        #expect(texts(h) == ["手動の回"])
+    }
+
+    @Test func aRunSavesOneFindingAndOnlyWithItsNumber() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        let run = try start(h, "10:00:00")
+        #expect(try patrol(h, ["finding", "actions", "定期"], stdin: "番号なし", env: at("10:00:30")).status != 0)
+        #expect(try patrol(h, run, stdin: "1つめ", env: at("10:01:00")).status == 0)
+        #expect(try patrol(h, run, stdin: "2つめ", env: at("10:01:10")).status != 0)
+        let found = PatrolStore(home: h).findings(since: .distantPast)
+        #expect(found.map(\.text) == ["1つめ"] && found.first?.reasons == ["定期"])
+    }
+
+    @Test func findingsSentAtOnceLeaveOne() async throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        let run = try start(h, "10:00:00")
+        let saved = try await withThrowingTaskGroup(of: Bool.self) { group in
+            for i in 0..<6 { group.addTask { try patrol(h, run, stdin: "提案\(i)", env: at("10:01:0\(i)")).status == 0 } }
+            return try await group.reduce(into: 0) { $0 += $1 ? 1 : 0 }
+        }
+        #expect(saved == 1 && texts(h).count == 1)
+    }
+
+    @Test func routinesRunWhileAWaitingPatrolRuns() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        var c = h.loadConfig()
+        c.briefedAt = Date()
+        try h.saveConfig(c)
+        try writeRoutine(h, "prep", schedule: "every 30m 08:30-18:30")
+        _ = try gate(h, "10:00:00")
+        _ = try start(h, "10:00:10")
+        #expect(lines(try patrol(h, ["due"], env: at("10:01:00")).out) == ["routine prep"])
+        _ = try patrol(h, ["task", "routine", "prep"], env: at("10:01:00"))
+        #expect(try patrol(h, ["finding", "routine", "prep"], stdin: "会議の資料", env: at("10:45:00")).status == 0)
+        #expect(try patrol(h, ["finding", "improve", "昨日の分"], stdin: "効率化", env: at("10:45:10")).status == 0)
+        #expect(texts(h) == ["会議の資料", "効率化"])
+    }
+}
+
 @Suite struct PatrolAliveTests {
     private let tokyo: Calendar = {
         var c = Calendar(identifier: .gregorian)
