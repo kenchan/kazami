@@ -31,7 +31,7 @@ struct ChatView: View {
     @State private var hasUnseen = false
 
     private var agentName: String { session.config.name }
-    private var blocked: Bool { !session.exited && session.status?.state == "blocked" }
+    private var blocked: Bool { session.condition.state == "blocked" }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -69,7 +69,7 @@ struct ChatView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(agentName).font(.headline)
                 HStack(spacing: 4) {
-                    StatusDot(state: session.exited ? "exited" : session.status?.state).accessibilityHidden(true)
+                    StatusDot(state: session.condition.state).accessibilityHidden(true)
                     Text(session.condition.line).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).help(session.condition.line)
                 }
             }
@@ -109,13 +109,13 @@ struct ChatView: View {
                                    reply: replyDraft(for: m),
                                    onChoose: { session.choose($0, for: m) },
                                    onClose: { session.closeQuestion(m) },
-                                   onExpand: { if m.id == session.conversation.messages.last?.id { stayAtBottom(proxy) } })
+                                   onExpand: { reveal(m.id, proxy) })
                         }
                     }
                     ForEach(session.conversation.pending) { p in
                         PendingBubble(item: p) { session.dismiss(p.id) }
                     }
-                    if !session.exited, session.status?.state == "working" {
+                    if session.condition.state == "working" {
                         TypingIndicator(text: session.status?.message)
                     }
                     EndMarker { marker in
@@ -178,6 +178,11 @@ struct ChatView: View {
         place.follow.jump()
         updateUnseen()
         scrollToBottom(proxy)
+    }
+
+    /// Moves only as far as it takes to show all of the message.
+    private func reveal(_ id: String, _ proxy: ScrollViewProxy) {
+        DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) } }
     }
 
     private func replyDraft(for message: ChatMessage) -> ReplyDraft {
