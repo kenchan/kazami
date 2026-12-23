@@ -2,24 +2,34 @@ import SwiftUI
 import KazamiCore
 
 /// The header's button that counts what waits for an answer and lists it.
-// Why a view of its own: what is typed in the chat would otherwise count it again on every key.
-struct UnansweredButton: View {
+// Why a view of its own, compared without the closure: what is typed in the chat would
+// otherwise count it again on every key.
+struct UnansweredButton: View, Equatable {
     @ObservedObject var session: AgentSession
     /// Messages with a reply being written.
     let drafts: Set<String>
     let onPick: (String) -> Void
     @State private var showing = false
 
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        MainActor.assumeIsolated { a.session === b.session && a.drafts == b.drafts }
+    }
+
     var body: some View {
         let unanswered = session.unanswered
-        if unanswered.count > 0 {
-            Button("未返信 \(unanswered.count)") { showing = true }
-                .fixedSize()
-                .help("答えを待っている問いと提案の一覧")
-                .popover(isPresented: $showing, arrowEdge: .bottom) {
-                    UnansweredList(session: session, unanswered: unanswered, drafts: drafts, onPick: onPick)
-                }
+        // Why not leave `showing` to the popover: it goes away with the button, and could open
+        // by itself with the next question.
+        Group {
+            if unanswered.count > 0 {
+                Button("未返信 \(unanswered.count)") { showing = true }
+                    .fixedSize()
+                    .help("答えを待っている問いと提案の一覧")
+                    .popover(isPresented: $showing, arrowEdge: .bottom) {
+                        UnansweredList(session: session, unanswered: unanswered, drafts: drafts, onPick: onPick)
+                    }
+            }
         }
+        .onChange(of: unanswered.count == 0) { showing = false }
     }
 }
 
@@ -132,9 +142,16 @@ struct UnansweredList: View {
     }
 
     private static func time(_ date: Date) -> String {
+        (Calendar.current.isDateInToday(date) ? today : earlier).string(from: date)
+    }
+
+    private static let today = formatter("H:mm")
+    private static let earlier = formatter("M/d H:mm")
+
+    private static func formatter(_ format: String) -> DateFormatter {
         let f = DateFormatter()
         f.locale = Locale(identifier: "ja_JP")
-        f.dateFormat = Calendar.current.isDateInToday(date) ? "H:mm" : "M/d H:mm"
-        return f.string(from: date)
+        f.dateFormat = format
+        return f
     }
 }

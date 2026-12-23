@@ -1,7 +1,8 @@
 import Foundation
 
 /// Whether the chat moves to its end when something arrives. It stops when the user
-/// scrolls up or writes in a bubble, and starts again once the end is in view or asked for.
+/// scrolls up, writes in a bubble or goes to an earlier message, and starts again once the user
+/// scrolls to the end or asks for it, or the end comes into view while nothing holds the chat.
 public struct ScrollFollow: Sendable {
     public private(set) var following = true
     /// Something arrived that the chat did not move to show.
@@ -65,6 +66,11 @@ public struct ScrollFollow: Sendable {
     public mutating func leave() {
         held = true
         following = false
+    }
+
+    /// The move to the message the user asked for is over. One near the end leaves the end in view.
+    public mutating func reached(toEnd distance: CGFloat) {
+        if held, distance <= Self.tolerance { jump() }
     }
 
     /// The user asked for the end: they sent something, or pressed the button that goes there.

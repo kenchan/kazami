@@ -81,7 +81,7 @@ struct ChatView: View {
                 Button("端末で開く") { session.openInTerminal() }
                     .disabled(session.address == nil)
             }
-            UnansweredButton(session: session, drafts: Set(replyDrafts.keys)) { wanted = $0 }
+            UnansweredButton(session: session, drafts: Set(replyDrafts.keys)) { wanted = $0 }.equatable()
             Button { showingJournal = true } label: { Image(systemName: "book") }
                 .accessibilityLabel("見回りの記録")
                 .help("見回りの記録（journal）")
@@ -152,7 +152,7 @@ struct ChatView: View {
                         .help("一番下に移ります")
                         // Why not over the chat alone: it would cover the last line of the field the
                         // user writes in, which sits right above the chat's end.
-                        .offset(y: 13)
+                        .offset(y: 10)
                 }
             }
             .zIndex(1)
@@ -209,8 +209,16 @@ struct ChatView: View {
         }
         // Why again: the heights of messages not drawn yet are guesses, so the first move can miss.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            guard highlighted == id else { return }
+            guard highlighted == id, !place.follow.following else { return }
             proxy.scrollTo(id, anchor: .center)
+            DispatchQueue.main.async {
+                // The options are what to go to, and a long message can be taller than the window.
+                proxy.scrollTo(Bubble.optionsID(id))
+                DispatchQueue.main.async {
+                    place.follow.reached(toEnd: place.toEnd)
+                    updateUnseen()
+                }
+            }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             guard highlighted == id else { return }

@@ -91,8 +91,17 @@ import Testing
         #expect(f.following && !f.unseen)
         f.leave()
         f.jump()
-        f.settled(top: 900, toEnd: 100)
+        _ = f.arrived(writing: true)
         f.settled(top: 1000, toEnd: 0)
+        #expect(f.following)
+    }
+
+    @Test func goingToAMessageAtTheEndKeepsFollowing() {
+        var f = ScrollFollow()
+        f.leave()
+        f.reached(toEnd: 300)
+        #expect(!f.following)
+        f.reached(toEnd: 10)
         #expect(f.following)
     }
 

@@ -91,7 +91,7 @@ Some questions fold before that, and still take an answer when opened:
 - A line `【取り下げ】「問いの文」` takes back the question it quotes.
 
 A question that still waits folds to one line once a newer message has options. 「未返信 N」 in
-the header counts those questions and the patrols' suggestions, and lists them. Picking one
+the header counts every question that waits and the patrols' suggestions, and lists them. Picking one
 goes to it in the chat, and it can be answered in the list too. The list can also close all
 questions older than the picked one, except those with a reply being written.
 

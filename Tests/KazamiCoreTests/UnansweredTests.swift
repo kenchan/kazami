@@ -56,6 +56,12 @@ import Testing
         #expect(u.questions(before: "patrol-1").isEmpty)
     }
 
+    @Test func aQuestionWithoutWordsIsListedByItsOptions() {
+        var c = Conversation()
+        c.apply([agent("a", "【選択肢】\n- 進める\n- やめる")])
+        #expect(c.unanswered(now: Self.noon) { _ in false }.questions.first?.line == "進める / やめる")
+    }
+
     @Test func theLatestIsTheNewestMessageWithOptions() {
         var c = sample()
         #expect(c.latestQuestionID == "c")

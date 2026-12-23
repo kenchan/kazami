@@ -5,7 +5,7 @@ import Foundation
 public struct Unanswered: Equatable, Sendable {
     public struct Item: Identifiable, Equatable, Sendable {
         public let message: ChatMessage
-        /// The line that asks, to list it by.
+        /// The line that asks, to list it by; the options where there is none.
         public let line: String
         public let options: [String]
         public var id: String { message.id }
@@ -38,7 +38,8 @@ extension Conversation {
                 found.suggestions.append(.init(message: message, line: ReplyTarget.plain(first), options: []))
             } else if asked.contains(message.id), questionState(of: message, records: records, now: now) == .open,
                       let choices = Choices.parse(message.text) {
-                found.questions.append(.init(message: message, line: ReplyTarget.asking(choices.body), options: choices.options))
+                let line = ReplyTarget.asking(choices.body)
+                found.questions.append(.init(message: message, line: line.isEmpty ? choices.options.joined(separator: " / ") : line, options: choices.options))
             }
         }
         return found
