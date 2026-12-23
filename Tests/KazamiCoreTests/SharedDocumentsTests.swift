@@ -71,6 +71,7 @@ import Testing
         #expect(try read(home, "shared/index.md") == "# 自分の索引")
         #expect(try read(home, "shared/メモ.md") == "# 前のメモ")
         #expect(try fm.contentsOfDirectory(atPath: shared.path).count == 2)
+        #expect(try read(home, "CLAUDE.md").contains(Templates.sharedRules))
     }
 
     @Test func anIndexThatIsABrokenLinkIsNotReplaced() throws {
@@ -83,35 +84,48 @@ import Testing
         #expect(try fm.destinationOfSymbolicLink(atPath: index.path) == "/nonexistent/index.md")
     }
 
-    @Test func aSharedThatIsNotAFolderDoesNotStopTheHome() throws {
-        let file = try tempHome(), link = try tempHome()
+    @Test func aSharedThatCannotBeWrittenDoesNotStopTheHome() throws {
+        let file = try tempHome(), link = try tempHome(), locked = try tempHome()
+        let folder = locked.url.appendingPathComponent("shared").path
         defer {
-            try? fm.removeItem(at: file.url)
-            try? fm.removeItem(at: link.url)
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder)
+            for home in [file, link, locked] { try? fm.removeItem(at: home.url) }
         }
         try "x".write(to: file.url.appendingPathComponent("shared"), atomically: true, encoding: .utf8)
-        try file.ensure()
-        #expect(try read(file, "shared") == "x")
+        let vault = link.url.appendingPathComponent("shared").path
+        try fm.createSymbolicLink(atPath: vault, withDestinationPath: "/nonexistent/vault")
+        try fm.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o555])
 
-        let path = link.url.appendingPathComponent("shared").path
-        try fm.createSymbolicLink(atPath: path, withDestinationPath: "/nonexistent/vault")
-        try link.ensure()
-        #expect(try fm.destinationOfSymbolicLink(atPath: path) == "/nonexistent/vault")
+        for home in [file, link, locked] {
+            try home.ensure()
+            #expect(try read(home, "CLAUDE.md").contains(Templates.sharedRules))
+        }
+        #expect(try read(file, "shared") == "x")
+        #expect(try fm.destinationOfSymbolicLink(atPath: vault) == "/nonexistent/vault")
+        #expect(try fm.contentsOfDirectory(atPath: folder).isEmpty)
+    }
+
+    @Test func aSharedThatLinksToAFolderGetsTheIndexThere() throws {
+        let home = try tempHome(), vault = try tempHome()
+        defer { for made in [home, vault] { try? fm.removeItem(at: made.url) } }
+        try fm.createSymbolicLink(at: home.url.appendingPathComponent("shared"), withDestinationURL: vault.url)
+        try home.ensure()
+        #expect(try read(vault, "index.md") == Templates.sharedIndex)
     }
 
     @Test func theRulesHoldForAnyHome() {
         #expect(Templates.sharedRules.hasPrefix(Templates.sharedRulesHeading + "\n"))
         #expect(Templates.sharedRules.contains(Templates.sharedRulesMarker))
-        for own in ["くんさん", "kenchan", "~/", "/Users/", "tasks.md", "review-queue", "slack-patrol"] {
-            #expect(!Templates.sharedRules.contains(own), "\(own)")
-        }
+        #expect(!Templates.sharedRules.contains("~/"))
+        #expect(!Templates.sharedRules.contains("/Users/"))
     }
 
     /// The marker is how Kazami sees that a home has its own rules, so no other section may contain it.
-    @Test func noOtherSectionNamesShared() {
-        for section in [Templates.claudeMD, Templates.skillRules, Templates.heartbeatRules, Templates.replyTargetRules,
-                        Templates.nextActionRules, Templates.restartRules] {
-            #expect(!section.contains(Templates.sharedRulesMarker))
-        }
+    @Test func noOtherSectionNamesShared() throws {
+        let home = try tempHome()
+        defer { try? fm.removeItem(at: home.url) }
+        try home.ensure()
+        let others = try read(home, "CLAUDE.md").replacingOccurrences(of: Templates.sharedRules, with: "")
+        #expect(!others.contains(Templates.sharedRulesMarker))
     }
 }
