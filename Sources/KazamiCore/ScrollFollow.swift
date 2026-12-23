@@ -44,6 +44,11 @@ public struct ScrollFollow: Sendable {
         return following
     }
 
+    /// The user asked for an earlier message.
+    public mutating func leave() {
+        following = false
+    }
+
     /// The user asked for the end: they sent something, or pressed the button that goes there.
     public mutating func jump() {
         following = true

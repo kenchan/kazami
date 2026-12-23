@@ -83,7 +83,7 @@ public struct ReplyTarget: Equatable, Sendable {
 public enum QuestionState: Equatable, Sendable {
     case open
     case answered(String)
-    /// The lead pressed 「もういい」.
+    /// The lead closed it without an answer.
     case closed
     /// Left a day without an answer; whatever it asked has likely moved on.
     case expired
@@ -107,9 +107,10 @@ public enum QuestionState: Equatable, Sendable {
     }
 
     /// What the bubble shows of the options. `writing` is whether the question's field has the
-    /// cursor or text, which keeps it open when it would fold.
-    public func options(expanded: Bool, writing: Bool) -> Options {
-        if takesAnswer, self == .open || expanded || writing { return .answerable }
+    /// cursor or text, which keeps it open when it would fold. `latest` is whether no newer
+    /// message has options.
+    public func options(latest: Bool, expanded: Bool, writing: Bool) -> Options {
+        if takesAnswer, self == .open && latest || expanded || writing { return .answerable }
         return expanded ? .readOnly : .folded
     }
 }
@@ -128,7 +129,7 @@ public struct QuestionRecords: Codable, Equatable, Sendable {
     }
 
     public var answers: [String: Answer] = [:]
-    /// Closed with 「もういい」.
+    /// Closed without an answer.
     public var closed: Set<String> = []
 
     public init(answers: [String: Answer] = [:], closed: Set<String> = []) {

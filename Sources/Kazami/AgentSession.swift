@@ -173,8 +173,12 @@ final class AgentSession: ObservableObject {
         return send(sent)
     }
 
-    func closeQuestion(_ question: ChatMessage) {
-        questionRecords.closed.insert(question.id)
+    var unanswered: Unanswered {
+        conversation.unanswered(records: questionRecords) { answer(for: $0) != nil }
+    }
+
+    func closeQuestions(_ ids: [String]) {
+        questionRecords.closed.formUnion(ids)
         try? questionStore.save(questionRecords)
     }
 
