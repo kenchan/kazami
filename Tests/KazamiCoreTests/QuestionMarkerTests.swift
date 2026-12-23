@@ -67,11 +67,24 @@ import Testing
 
     // MARK: - a question taken back
 
-    @Test(arguments: ["「いつ送る?」", "「いつ送る？」。", "いつ送る？", "「いつ送る？」（決まったので）"])
+    @Test(arguments: ["「いつ送る?」", "「いつ送る？」。", "いつ送る？", "「**いつ送る？**」", "「いつ送る？」（決まったので）", "「いつ送る？」（「今日」に決まった）"])
     func aQuoteThatDiffersOnlyInItsMarksStillFindsTheQuestion(quoted: String) {
         var c = Conversation()
         c.apply([agent("a", "いつ送る？\n【選択肢】\n- 今日"), agent("b", "【取り下げ】\(quoted)")])
         #expect(state(c, "a") == .withdrawn)
+    }
+
+    @Test(arguments: ["「A」と「B」どっち？", "「「A」と「B」どっち？」"])
+    func aQuestionWithQuotesInItIsFound(quoted: String) {
+        var c = Conversation()
+        c.apply([agent("a", "「A」と「B」どっち？\n【選択肢】\n- A"), agent("b", "【取り下げ】\(quoted)")])
+        #expect(state(c, "a") == .withdrawn)
+    }
+
+    @Test func anExampleInACodeBlockTakesNothingBack() {
+        var c = Conversation()
+        c.apply([agent("a", "いつ送る？\n【選択肢】\n- 今日"), agent("b", "こう書きます。\n```\n【取り下げ】「いつ送る？」\n```")])
+        #expect(state(c, "a") == .open)
     }
 
     @Test func aQuestionAskedWithAnAsciiMarkIsFoundToo() {
@@ -86,6 +99,7 @@ import Testing
         #expect(state(c, "a") == .withdrawn)
         #expect(state(c, "b") == .open)
         #expect(Choices.parse(c.messages[1].text)?.options == ["今日", "明日"])
+        #expect(Choices.parse(c.messages[1].text)?.body == "いつ送る？\n【取り下げ】「main に入れる？」")
     }
 
     @Test func theLineThatTakesAQuestionBackIsNotQuotedAsAQuestion() {
