@@ -35,13 +35,21 @@ import Testing
     }
 
     @Test func beforeTheFirstStatusTheLineSaysWhatIsGoingOn() {
-        #expect(AgentCondition(status: nil, attached: false, hasTranscript: false).line == "起こしています…")
-        #expect(AgentCondition(status: nil, hasTranscript: false).line == "会話ログを探しています")
+        #expect(AgentCondition(status: nil, attached: false, hasTranscript: false, hadStatus: false).line == "起こしています…")
+        #expect(AgentCondition(status: nil, hasTranscript: false, hadStatus: false).line == "会話ログを探しています")
+        #expect(AgentCondition(status: nil, hadStatus: false).line == "状態を確かめています")
     }
 
     @Test func aStatusClearedWhenClaudeExitsToAShellReadsAsNotRunning() {
         #expect(AgentCondition(status: nil).line == "動いていません")
         #expect(AgentCondition(status: nil).detail == "動いていません")
+    }
+
+    @Test func theStateIsTheLastOneOnlyWhileAttached() {
+        let waiting = AgentStatus(state: "blocked")
+        #expect(AgentCondition(status: waiting).state == "blocked")
+        #expect(AgentCondition(status: waiting, attached: false).state == nil)
+        #expect(AgentCondition(status: nil).state == nil)
     }
 
     @Test func theTooltipOfAnErrorSaysItIsOne() {
@@ -54,5 +62,7 @@ import Testing
         #expect(AgentCondition(status: idle).tooltip(name: "カザミ", cue: "聞いています", attention: true) == "カザミ — 聞いています")
         #expect(AgentCondition(status: idle, exited: true).tooltip(name: "カザミ", cue: nil, attention: true) == "カザミ — 終了しました")
         #expect(AgentCondition(status: nil).tooltip(name: "カザミ", cue: nil, attention: true) == "カザミ — 動いていません")
+        #expect(AgentCondition(status: idle, error: "hc がありません").tooltip(name: "カザミ", cue: nil, attention: true) == "カザミ — hc がありません")
+        #expect(AgentCondition(status: idle, attached: false).tooltip(name: "カザミ", cue: nil, attention: true) == "カザミ — 起こしています…")
     }
 }

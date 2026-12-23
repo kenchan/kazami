@@ -67,6 +67,27 @@ import Testing
         #expect(!f.following)
     }
 
+    @Test func aWheelThatDoesNotSayItStartsStillLeavesTheEnd() {
+        var f = ScrollFollow()
+        f.settled(top: 2000, toEnd: 0)
+        f.scrolled(top: 1950, toEnd: 50)
+        #expect(!f.following)
+        f.jump()
+        f.settled(top: 1990, toEnd: 500)
+        f.settled(top: 2490, toEnd: 0)
+        f.scrolled(top: 2440, toEnd: 50)
+        #expect(!f.following)
+    }
+
+    @Test func goingToAnEarlierMessageStaysThere() {
+        var f = ScrollFollow()
+        f.leave()
+        f.settled(top: 100, toEnd: 900)
+        let moves9 = f.arrived(writing: false)
+        #expect(!moves9)
+        #expect(f.unseen)
+    }
+
     @Test func writingInABubbleHoldsTheChatUntilTheEndIsAskedFor() {
         var f = ScrollFollow()
         let moves6 = f.arrived(writing: true)

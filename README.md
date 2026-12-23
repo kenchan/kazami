@@ -79,7 +79,7 @@ Claude Code does not run it, and an answer to an earlier one gets a first line
 saying which question it is for (`[返事の宛先] 12:03 に聞いた「…」への返事（q:…）`),
 which the home's `CLAUDE.md` (section 「返事の宛先」) tells the agent how to read.
 Once a question is answered or closed, its options fold into one line that opens
-them again. 「もういい」 closes a question without sending anything; answers and closed
+them again. 「答えずに閉じる」 closes a question without sending anything; answers and closed
 questions are kept in `~/kazami/.kazami/questions.json`. A question left
 unanswered for a day closes by itself.
 
@@ -89,6 +89,11 @@ Some questions fold before that, and still take an answer when opened:
   once you say something else.
 - `【選択肢】前の問いの続き` asks the question before it again, and folds that one.
 - A line `【取り下げ】「問いの文」` takes back the question it quotes.
+
+A question that still waits folds to one line once a newer message has options. 「未返信 N」 in
+the header counts those questions and the patrols' suggestions, and lists them. Picking one
+goes to it in the chat, and it can be answered in the list too. The list can also close all
+questions older than the picked one, except those with a reply being written.
 
 The section 「次の一手」 of the home's `CLAUDE.md` asks the agent to end every
 reply with one next step for you, as options when a press or a word is enough.

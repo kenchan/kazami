@@ -13,7 +13,8 @@ struct UnansweredButton: View {
     var body: some View {
         let unanswered = session.unanswered
         if unanswered.count > 0 {
-            Button { showing = true } label: { Label("未返信 \(unanswered.count)", systemImage: "tray.full").labelStyle(.titleAndIcon) }
+            Button("未返信 \(unanswered.count)") { showing = true }
+                .fixedSize()
                 .help("答えを待っている問いと提案の一覧")
                 .popover(isPresented: $showing, arrowEdge: .bottom) {
                     UnansweredList(session: session, unanswered: unanswered, drafts: drafts, onPick: onPick)

@@ -4,11 +4,11 @@ import Foundation
 /// scrolls up or writes in a bubble, and starts again once the end is in view or asked for.
 public struct ScrollFollow: Sendable {
     public private(set) var following = true
-    /// Something arrived below what the user sees.
+    /// Something arrived that the chat did not move to show.
     public private(set) var unseen = false
 
     static let tolerance: CGFloat = 24
-    /// The first point in view when the user's scroll began or last moved.
+    /// The first point in view when the user's scroll began or last moved, or the chat was at its end.
     private var scrolledTop: CGFloat = 0
 
     public init() {}
@@ -25,6 +25,15 @@ public struct ScrollFollow: Sendable {
         }
     }
 
+    /// Takes in a move that is not the user's.
+    // Why not leave the start of a scroll to scrollBegan: AppKit does not say when the wheel
+    // of an older mouse starts to turn.
+    public mutating func settled(top: CGFloat, toEnd distance: CGFloat) {
+        if distance <= Self.tolerance { scrolledTop = top }
+        moved(toEnd: distance, byUser: false)
+    }
+
+    /// The user starts a scroll.
     public mutating func scrollBegan(top: CGFloat) {
         scrolledTop = top
     }

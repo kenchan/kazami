@@ -67,11 +67,25 @@ import Testing
 
     // MARK: - a question taken back
 
-    @Test(arguments: ["「いつ送る?」", "「いつ送る？」。", "いつ送る？", "「**いつ送る？**」"])
+    @Test(arguments: ["「いつ送る?」", "「いつ送る？」。", "いつ送る？", "「いつ送る？」（決まったので）"])
     func aQuoteThatDiffersOnlyInItsMarksStillFindsTheQuestion(quoted: String) {
         var c = Conversation()
         c.apply([agent("a", "いつ送る？\n【選択肢】\n- 今日"), agent("b", "【取り下げ】\(quoted)")])
         #expect(state(c, "a") == .withdrawn)
+    }
+
+    @Test func aQuestionAskedWithAnAsciiMarkIsFoundToo() {
+        var c = Conversation()
+        c.apply([agent("a", "いつ送る?\n【選択肢】\n- 今日"), agent("b", "【取り下げ】「いつ送る？」")])
+        #expect(state(c, "a") == .withdrawn)
+    }
+
+    @Test func takingAQuestionBackUnderTheOptionsKeepsThem() {
+        var c = Conversation()
+        c.apply([agent("a", "main に入れる？\n【選択肢】\n- 入れる"), agent("b", "いつ送る？\n【選択肢】\n- 今日\n- 明日\n【取り下げ】「main に入れる？」")])
+        #expect(state(c, "a") == .withdrawn)
+        #expect(state(c, "b") == .open)
+        #expect(Choices.parse(c.messages[1].text)?.options == ["今日", "明日"])
     }
 
     @Test func theLineThatTakesAQuestionBackIsNotQuotedAsAQuestion() {
@@ -149,15 +163,18 @@ import Testing
     }
 
     @Test func whatTheBubbleShowsOfTheOptions() {
-        #expect(QuestionState.open.options(expanded: false, writing: false) == .answerable)
+        #expect(QuestionState.open.options(latest: true, expanded: false, writing: false) == .answerable)
+        #expect(QuestionState.open.options(latest: false, expanded: false, writing: false) == .folded)
+        #expect(QuestionState.open.options(latest: false, expanded: true, writing: false) == .answerable)
+        #expect(QuestionState.open.options(latest: false, expanded: false, writing: true) == .answerable)
         for s in [QuestionState.replaced, .withdrawn, .passed] {
-            #expect(s.options(expanded: false, writing: false) == .folded)
-            #expect(s.options(expanded: true, writing: false) == .answerable)
-            #expect(s.options(expanded: false, writing: true) == .answerable)
+            #expect(s.options(latest: true, expanded: false, writing: false) == .folded)
+            #expect(s.options(latest: true, expanded: true, writing: false) == .answerable)
+            #expect(s.options(latest: true, expanded: false, writing: true) == .answerable)
         }
         for s in [QuestionState.answered("A"), .closed, .expired] {
-            #expect(s.options(expanded: false, writing: true) == .folded)
-            #expect(s.options(expanded: true, writing: false) == .readOnly)
+            #expect(s.options(latest: true, expanded: false, writing: true) == .folded)
+            #expect(s.options(latest: true, expanded: true, writing: false) == .readOnly)
         }
     }
 
