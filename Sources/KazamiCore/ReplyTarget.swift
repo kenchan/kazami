@@ -73,9 +73,9 @@ public struct ReplyTarget: Equatable, Sendable {
     /// The last line of a question's body that ends in a question mark, else its last line.
     /// A line that takes back another question is neither.
     static func asking(_ body: String) -> String {
-        let lines = body.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        let lines = body.split(separator: "\n").map { plain(String($0)) }
             .filter { !$0.isEmpty && !$0.hasPrefix(Withdrawal.marker) }
-        return plain(lines.last { $0.hasSuffix("？") || $0.hasSuffix("?") } ?? lines.last ?? "")
+        return lines.last { $0.hasSuffix("？") || $0.hasSuffix("?") } ?? lines.last ?? ""
     }
 }
 
@@ -183,7 +183,7 @@ extension Conversation {
             for asked in found ?? [] { settledByAgent[asked.id] = .withdrawn }
         }
         guard let choices = Choices.parse(reply.text) else { return }
-        if choices.continuesEarlier, let last = questions.last(where: { !$0.isSuggestion }) { settledByAgent[last.id] = .replaced }
+        if choices.continuesEarlier, let last = questions.last(where: { !$0.isSuggestion }), settledByAgent[last.id] == nil { settledByAgent[last.id] = .replaced }
         questions.append(AskedQuestion(id: reply.id, line: ReplyTarget.asking(choices.body), isSuggestion: choices.isSuggestion))
     }
 }

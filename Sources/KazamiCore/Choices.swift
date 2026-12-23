@@ -27,7 +27,7 @@ public struct Choices: Equatable, Sendable {
             case suggestionMarker: isSuggestion = true
             default:
                 guard line.hasPrefix(marker),
-                      line.dropFirst(marker.count).trimmingCharacters(in: CharacterSet(charactersIn: "（）() \u{3000}")) == continuation
+                      line.dropFirst(marker.count).trimmingCharacters(in: CharacterSet(charactersIn: "（）()：:・、 \u{3000}")) == continuation
                 else { return nil }
                 continuesEarlier = true
             }
