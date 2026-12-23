@@ -5,6 +5,8 @@ import Testing
 private final class Rig {
     let root: URL
     private(set) var output = ""
+    var token = "secret"
+    let today = "20260102"
 
     init(installed: String? = "old", running: Bool = true) throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("kazami-install-\(UUID().uuidString)")
@@ -25,12 +27,13 @@ private final class Rig {
               sed -i '' 's/"OPEN"/"MERGED"/' $d/pr-$3;;
             esac
             """)
-        try stub("pgrep", "[ -e $d/running ]")
-        try stub("osascript", "[ -e $d/stuck ] || rm $d/running")
-        try stub("open", "env > $d/open-env; touch $d/running")
+        try stub("pgrep", "[ ! -e $d/no-pgrep ] || exit 3\n[ -e $d/running ]")
+        try stub("date", "echo 20260102")
+        try stub("osascript", "[ -e $d/stuck ] || rm $d/running\n[ ! -e $d/no-reply ]")
+        try stub("open", "[ ! -e $d/no-open ] || exit 1\nenv > $d/open-env; [ -e $d/crash ] || touch $d/running")
         try stub("codesign", "[ ! -e $d/unsigned ]")
         try stub("sleep", "")
-        try stub("mv", "for to; do :; done\nif [ -e $d/no-mv ] && [ \"$1\" = \"$(cat $d/no-mv)\" ]; then exit 1; fi\n/bin/mv \"$@\"")
+        try stub("mv", "for to; do :; done\nif grep -qxF \"$1\" $d/no-mv 2>/dev/null; then exit 1; fi\n/bin/mv \"$@\"")
         try sh("""
             git init -q --bare -b main origin.git
             git clone -q origin.git github 2>/dev/null
@@ -38,7 +41,7 @@ private final class Rig {
             mkdir scripts && cp '\(script)' scripts/install-app
             echo build/ > .gitignore
             echo base > version
-            printf 'test:\\n\\t@test ! -e broken && test -z "$$GH_TOKEN"\\napp:\\n\\trm -rf build && mkdir -p build/Kazami.app/Contents/MacOS && cp version build/Kazami.app/Contents/MacOS/Kazami\\n' > Makefile
+            printf 'test:\\n\\t@test ! -e broken && test -z "$$GH_TOKEN$$GITHUB_TOKEN"\\n\\t@test ! -e ../bin/dirty || touch extra.swift\\napp:\\n\\t@test -z "$$GH_TOKEN$$GITHUB_TOKEN"\\n\\trm -rf build && mkdir -p build/Kazami.app/Contents/MacOS && cp version build/Kazami.app/Contents/MacOS/Kazami\\n' > Makefile
             git add -A && git commit -q -m base && git push -q origin main
             cd .. && git clone -q origin.git repo
             """)
@@ -50,7 +53,7 @@ private final class Rig {
 
     private func stub(_ name: String, _ body: String) throws {
         let file = root.appendingPathComponent("bin/\(name)")
-        try "#!/bin/bash\nd=$(cd \"$(dirname \"$0\")\" && pwd)\necho \"\(name) $*\" >> $d/calls\n\(body)\n".write(to: file, atomically: true, encoding: .utf8)
+        try "#!/bin/bash\nd=$(cd \"$(dirname \"$0\")\" && pwd)\necho \"\(name) $*\" >> $d/calls\n[ \"$(cat $d/signal 2>/dev/null)\" != \"\(name) $1\" ] || kill -TERM $PPID\n\(body)\n".write(to: file, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
     }
 
@@ -67,14 +70,14 @@ private final class Rig {
 
     /// Opens a pull request that sets the version, and gives its head.
     func pullRequest(_ number: Int, version: String, from: String = "main", base: String = "main", draft: Bool = true,
-                     state: String = "OPEN", breaking: Bool = false, checks: [[String: String]] = []) throws -> String {
+                     state: String = "OPEN", breaking: Bool = false, mergeable: String = "MERGEABLE", checks: [[String: String]] = []) throws -> String {
         let sha = try sh("""
             cd github && git checkout -q -b pr-\(number) \(from) && echo \(version) > version
             \(breaking ? "touch broken" : "")
             git add -A && git commit -q -m \(version) && git push -q origin pr-\(number) && git rev-parse HEAD && git checkout -q main
             """)
         let pr: [String: Any] = ["state": state, "isDraft": draft, "headRefOid": sha, "headRefName": "pr-\(number)", "baseRefName": base,
-                                 "mergeable": "MERGEABLE", "statusCheckRollup": checks]
+                                 "mergeable": mergeable, "statusCheckRollup": checks]
         try JSONSerialization.data(withJSONObject: pr).write(to: root.appendingPathComponent("bin/pr-\(number)"))
         return sha
     }
@@ -96,7 +99,7 @@ private final class Rig {
         p.arguments = arguments
         p.currentDirectoryURL = directory
         p.environment = ["PATH": root.appendingPathComponent("bin").path + ":/usr/bin:/bin:/usr/sbin:/sbin", "HOME": root.path, "TMPDIR": root.appendingPathComponent("tmp").path,
-                         "KAZAMI_APP_DIR": root.appendingPathComponent("apps").path, "GH_TOKEN": "secret", "CLAUDE_CODE_SESSION_ID": "s1",
+                         "KAZAMI_APP_DIR": root.appendingPathComponent("apps").path, "GH_TOKEN": token, "GITHUB_TOKEN": "other", "KAZAMI_HOME": "/home of kazami", "CLAUDE_CODE_SESSION_ID": "s1",
                          "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@example.com", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@example.com"]
         p.standardOutput = pipe
         p.standardError = pipe
@@ -118,7 +121,6 @@ private final class Rig {
 
     var isRunning: Bool { FileManager.default.fileExists(atPath: root.appendingPathComponent("bin/running").path) }
     var calls: String { (try? String(contentsOf: root.appendingPathComponent("bin/calls"), encoding: .utf8)) ?? "" }
-    var today: String { get throws { try sh("date +%Y%m%d") } }
 
     func expectUntouched(_ reason: String, sourceLocation: SourceLocation = #_sourceLocation) throws {
         #expect(output.contains("Stopped: ") && output.contains(reason), "\(output)", sourceLocation: sourceLocation)
@@ -138,7 +140,7 @@ private final class Rig {
         #expect(rig.isRunning)
         #expect(try rig.sh("git -C repo merge-base --is-ancestor \(sha) HEAD && git -C repo status --porcelain") == "")
         let environment = try String(contentsOf: rig.root.appendingPathComponent("bin/open-env"), encoding: .utf8)
-        #expect(!environment.contains("GH_TOKEN") && !environment.contains("CLAUDE_CODE"))
+        #expect(!environment.contains("_TOKEN") && environment.contains("KAZAMI_HOME=/home of kazami\n") && !environment.contains("CLAUDE_CODE"))
     }
 
     @Test func aStackIsMergedInOrder() throws {
@@ -185,15 +187,20 @@ private final class Rig {
         #expect(try rig.install("1@\(good)", "2@\(good)") == 1)
         try rig.expectUntouched("the head of #2 is \(sha), not the reviewed \(good)")
         #expect(try rig.install("1@\(good)", "2@\(sha)") == 1)
-        try rig.expectUntouched("1 checks of #2 failed")
+        try rig.expectUntouched("failed checks of #2: 1")
         let slow = try rig.pullRequest(3, version: "slow", checks: [["__typename": "CheckRun", "status": "IN_PROGRESS", "conclusion": ""],
                                                                  ["__typename": "StatusContext", "state": "SUCCESS"]])
         #expect(try rig.install("3@\(slow)") == 1)
-        try rig.expectUntouched("1 checks of #3 have not finished")
+        try rig.expectUntouched("unfinished checks of #3: 1")
         let closed = try rig.pullRequest(4, version: "closed", state: "CLOSED")
         #expect(try rig.install("4@\(closed)") == 1)
         try rig.expectUntouched("#4 is CLOSED")
+        let conflicting = try rig.pullRequest(5, version: "conflicting", mergeable: "CONFLICTING")
+        #expect(try rig.install("5@\(conflicting)") == 1)
+        try rig.expectUntouched("#5 conflicts with main")
         #expect(try rig.install("1@\(good.prefix(7))") == 2)
+        rig.token = ""
+        #expect(try rig.install("1@\(good)") == 2)
         #expect(!rig.calls.contains("pr merge") && !rig.calls.contains("pr ready"))
     }
 
@@ -228,7 +235,69 @@ private final class Rig {
         try rig.touch("stuck")
         #expect(try rig.install() == 1)
         #expect(rig.output.contains("did not quit"))
+        #expect(rig.output.contains("still runs"))
         #expect(try rig.apps == ["Kazami.app=old", "Kazami.app.new=base"])
+        try rig.sh("rm bin/stuck")
+        try rig.touch("no-reply")
+        #expect(try rig.install() == 1)
+        #expect(rig.output.contains("It was opened again.") && rig.isRunning)
+        #expect(try rig.apps == ["Kazami.app=old", "Kazami.app.new=base"])
+        try rig.touch("no-pgrep")
+        #expect(try rig.install() == 1)
+        #expect(rig.output.contains("cannot tell whether Kazami runs"))
+        #expect(try rig.apps == ["Kazami.app=old", "Kazami.app.new=base"])
+    }
+
+    @Test func aSignalLeavesAWholeAppRunningAndNoLock() throws {
+        for (command, version) in [("codesign --verify", "old"), ("osascript -e", "old"), ("mv ROOT/apps/Kazami.app", "base"), ("open ROOT/apps/Kazami.app", "base")] {
+            let rig = try Rig()
+            defer { rig.close() }
+            try rig.touch("signal", command.replacingOccurrences(of: "ROOT", with: rig.root.path))
+            let status = try rig.install()
+            #expect(try rig.apps.first == "Kazami.app=\(version)", "\(command)")
+            #expect(try !rig.apps.contains("Kazami.app.lock="), "\(command)")
+            #expect(rig.isRunning, "\(command)")
+            if command.hasPrefix("mv") {
+                #expect(status == 0, "\(rig.output)")
+            } else {
+                #expect(status == 1 && rig.output.contains("Stopped: interrupted"), "\(command): \(rig.output)")
+            }
+        }
+    }
+
+    @Test func aFailureAfterTheSwapSaysThatTheNewVersionIsInstalled() throws {
+        for (failure, reason) in [("no-open", "cannot open"), ("crash", "is not running")] {
+            let rig = try Rig()
+            defer { rig.close() }
+            try rig.touch(failure)
+            #expect(try rig.install() == 1)
+            #expect(rig.output.contains(reason) && rig.output.contains("The new version is installed; the one before is"), "\(rig.output)")
+            #expect(try rig.apps == ["Kazami.app=base", "Kazami.app.\(rig.today)=old"])
+        }
+    }
+
+    @Test func theKeptVersionIsNamedWhenNothingCanBeMovedBack() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let app = rig.root.appendingPathComponent("apps/Kazami.app").path
+        try rig.touch("no-mv", "\(app).new\n\(app).\(rig.today)\n")
+        #expect(try rig.install() == 1)
+        #expect(rig.output.contains("Kazami.app is missing; the version before is \(app).\(rig.today)."))
+        try rig.sh("rm bin/no-mv")
+        #expect(try rig.install("--rollback") == 0, "\(rig.output)")
+        #expect(try rig.apps.first == "Kazami.app=old")
+        #expect(rig.isRunning)
+    }
+
+    @Test func mainMustHoldWhatWasReviewedAndNothingElse() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let squashed = try rig.pullRequest(9, version: "new", state: "MERGED")
+        #expect(try rig.install("9@\(squashed)") == 1)
+        try rig.expectUntouched("main does not contain \(squashed)")
+        try rig.touch("dirty")
+        #expect(try rig.install() == 1)
+        try rig.expectUntouched("main has local changes: ?? extra.swift")
     }
 
     @Test(arguments: ["Kazami.app", "Kazami.app.new"])
@@ -245,14 +314,15 @@ private final class Rig {
     @Test func keptVersionsSortByAgeAndTheNewestComesBack() throws {
         let rig = try Rig()
         defer { rig.close() }
-        let today = try rig.today
+        let today = rig.today
         try rig.app("Kazami.app.old", "older")
+        try rig.app("Kazami.app.9-notes", "notes")
         #expect(try rig.install("--rollback") == 1)
         try rig.expectUntouched("no kept version")
         try rig.app("Kazami.app.20200101", "ancient")
         try rig.app("Kazami.app.\(today)c", "previous")
         #expect(try rig.install("--rollback") == 0, "\(rig.output)")
-        #expect(try rig.apps == ["Kazami.app=previous", "Kazami.app.20200101=ancient", "Kazami.app.\(today)c=previous", "Kazami.app.\(today)d=old", "Kazami.app.old=older"])
+        #expect(try rig.apps == ["Kazami.app=previous", "Kazami.app.20200101=ancient", "Kazami.app.\(today)c=previous", "Kazami.app.\(today)d=old", "Kazami.app.9-notes=notes", "Kazami.app.old=older"])
         #expect(try rig.install("--rollback") == 0, "\(rig.output)")
         #expect(try rig.apps.first == "Kazami.app=old")
         #expect(!rig.calls.contains("gh "))

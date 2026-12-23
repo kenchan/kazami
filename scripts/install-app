@@ -3,11 +3,11 @@
 #        scripts/install-app [--dry-run] --rollback
 #
 # Merges the pull requests in the order given, updates main, tests, builds, and
-# replaces the installed Kazami. Without a pull request it installs main as it is.
+# replaces the installed Kazami. Without a pull request it installs main as it is on origin.
 # --rollback puts the newest kept version back.
 #
 # KAZAMI_APP_DIR  where Kazami.app is installed (default: ~/Applications)
-# GH_TOKEN        used for GitHub only; not passed to the build or to Kazami
+# GH_TOKEN        used for GitHub only; like GITHUB_TOKEN, not passed to the build or to Kazami
 
 set -u
 
@@ -31,7 +31,15 @@ did() { if [ "$progress" = nothing ]; then progress=$1; else progress="$progress
 
 with_token() { GH_TOKEN=$gh_token "$@"; }
 
-running() { pgrep -U "$(id -u)" -x Kazami >/dev/null; }
+# -a: without it pgrep leaves out the processes this one descends from.
+running() {
+    pgrep -a -U "$(id -u)" -x Kazami >/dev/null
+    case $? in
+    0) return 0 ;;
+    1) return 1 ;;
+    *) die "cannot tell whether Kazami runs" ;;
+    esac
+}
 
 check_checkout() {
     local changes
@@ -64,8 +72,8 @@ check_prs() {
         case $state in
         MERGED) ;;
         OPEN)
-            [ "$failed" = 0 ] || die "$failed checks of #$number failed"
-            [ "$unfinished" = 0 ] || die "$unfinished checks of #$number have not finished"
+            [ "$failed" = 0 ] || die "failed checks of #$number: $failed"
+            [ "$unfinished" = 0 ] || die "unfinished checks of #$number: $unfinished"
             [ "$mergeable" != CONFLICTING ] || die "#$number conflicts with $base"
             case $earlier in
             *" $base "*) ;;
@@ -117,7 +125,7 @@ update_main() {
     with_token git pull --ff-only origin main || die "cannot fast-forward main"
     check_checkout
     for pr in ${prs[@]+"${prs[@]}"}; do
-        git merge-base --is-ancestor "${pr#*@}" HEAD || die "#${pr%@*} is not in main after the merge"
+        git merge-base --is-ancestor "${pr#*@}" HEAD || die "main does not contain ${pr#*@}; leave #${pr%@*} out if it was squashed or rebased"
     done
     commit=$(git rev-parse --short HEAD)
     did "updated main to $commit"
@@ -146,8 +154,8 @@ next_backup() {
 
 newest_backup() {
     local kept newest=
-    for kept in "$app".[0-9]*; do
-        [ ! -d "$kept" ] || newest=$kept
+    for kept in "$app".[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*; do
+        [ ! -f "$kept/$binary" ] || newest=$kept
     done
     [ -n "$newest" ] || die "no kept version in $dir"
     echo "$newest"
@@ -157,21 +165,40 @@ quit() {
     local i
     running || return 0
     was_running=1
-    app_state="Kazami was asked to quit; the installed version is the same as before."
-    osascript -e 'tell application "Kazami" to quit' || die "cannot ask Kazami to quit"
+    app_state="The installed version is the same as before."
+    trap 'put_back interrupted' INT TERM HUP
+    osascript -e 'tell application "Kazami" to quit' || put_back "cannot ask Kazami to quit"
     for i in $(seq 60); do
         running || return 0
         sleep 0.5
     done
-    die "Kazami did not quit in 30 seconds"
+    put_back "Kazami did not quit in 30 seconds"
 }
 
 # Why not a plain open: the app gets the environment of whoever opens it, here an
 # agent's session with its tokens.
-launch() { env -i HOME="$HOME" USER="${USER:-}" PATH="$PATH" open "$app"; }
+launch() {
+    local name keep=()
+    for name in HOME USER PATH LANG KAZAMI_HOME WING_HOME GH_CONFIG_DIR XDG_CONFIG_HOME; do
+        [ -z "${!name:-}" ] || keep+=("$name=${!name}")
+    done
+    env -i "${keep[@]}" open "$app"
+}
 
+# Stops with the old version installed, and running if it was.
 put_back() {
-    [ -z "$was_running" ] || launch || app_state="$app_state It could not be opened again."
+    local i
+    trap '' INT TERM HUP
+    if [ -n "$was_running" ]; then
+        for i in $(seq 20); do
+            running || break
+            sleep 0.5
+        done
+        if running; then app_state="$app_state It was asked to quit and still runs."
+        elif launch; then app_state="$app_state It was opened again."
+        else app_state="$app_state It could not be opened again."
+        fi
+    fi
     die "$1"
 }
 
@@ -191,7 +218,7 @@ install() {
     cmp "$source/$binary" "$app.new/$binary" || die "the copy differs from $source"
 
     quit
-    trap '' INT TERM HUP PIPE
+    trap '' INT TERM HUP
     app_state="The installed version is the same as before."
     if [ -e "$app" ]; then
         mv "$app" "$backup" || put_back "cannot move $app to $backup"
@@ -205,7 +232,7 @@ install() {
     fi
     app_state="The new version is installed${backup:+; the one before is $backup, and --rollback puts it back}."
     did "replaced the app"
-    trap - INT TERM HUP PIPE
+    trap 'die interrupted' INT TERM HUP
 
     cmp "$source/$binary" "$app/$binary" || die "the installed app differs from $source"
     launch || die "cannot open $app"
@@ -234,6 +261,7 @@ main() {
     done
     [ -z "$rollback" ] || [ ${#prs[@]} = 0 ] || { usage >&2; exit 2; }
 
+    [ -n "${GH_TOKEN-unset}" ] || { echo "GH_TOKEN is empty" >&2; exit 2; }
     gh_token=${GH_TOKEN:-${GITHUB_TOKEN:-}}
     unset GH_TOKEN GITHUB_TOKEN
     root=$(cd "$(dirname "$0")/.." && pwd) && cd "$root" || exit 1
