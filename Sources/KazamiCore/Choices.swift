@@ -42,7 +42,7 @@ public struct Choices: Equatable, Sendable {
         var options: [String] = []
         for line in lines[(at + 1)...] {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty { continue }
+            if trimmed.isEmpty || trimmed.hasPrefix(Withdrawal.marker) { continue }
             guard trimmed.hasPrefix("- ") else { return nil }
             let option = trimmed.dropFirst(2).trimmingCharacters(in: .whitespaces)
             if !option.isEmpty { options.append(option) }
@@ -63,8 +63,7 @@ public enum Withdrawal {
             let line = line.trimmingCharacters(in: .whitespaces)
             guard line.hasPrefix(marker) else { return nil }
             var quoted = line.dropFirst(marker.count).trimmingCharacters(in: .whitespaces)
-            if quoted.hasSuffix("。") { quoted.removeLast() }
-            if quoted.hasPrefix("「"), quoted.hasSuffix("」") { quoted = String(quoted.dropFirst().dropLast()) }
+            if quoted.hasPrefix("「"), let end = quoted.lastIndex(of: "」") { quoted = String(quoted[..<end].dropFirst()) }
             let key = key(quoted)
             return key.isEmpty ? nil : key
         }

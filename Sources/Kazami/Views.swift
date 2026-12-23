@@ -828,7 +828,7 @@ struct ChoiceButtons: View {
                 EmptyView()
             }
         }
-        .onChange(of: state) { expanded = false }
+        .onChange(of: state) { if !state.takesAnswer { expanded = false } }
         .padding(.top, state == .open ? 10 : 4)
         .padding(.bottom, 2)
     }
