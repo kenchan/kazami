@@ -3,6 +3,57 @@ import Testing
 @testable import KazamiCore
 
 @Suite struct ConversationTests {
+    @Test func theRecordOfASentMessageIsNotAnArrival() {
+        var c = Conversation()
+        c.addPending("自分の発言")
+        #expect(c.sent == 1 && c.arrived == 0)
+        c.apply([.queued("自分の発言")])
+        c.apply([.message(ChatMessage(id: "u1", speaker: .user, text: "自分の発言"))])
+        #expect(c.messages.count == 1 && c.pending.isEmpty && c.arrived == 0)
+        c.apply([.message(ChatMessage(id: "a1", speaker: .agent, text: "はい"))])
+        c.apply([.message(ChatMessage(id: "a1", speaker: .agent, text: "はい"))])
+        #expect(c.arrived == 1)
+        c.apply([.message(ChatMessage(id: "u2", speaker: .user, text: "端末で打った"))])
+        c.addLocalNote("知らせ")
+        c.addFinding(ChatMessage(id: "patrol-1", speaker: .note, text: "提案"))
+        #expect(c.sent == 1 && c.arrived == 4)
+    }
+
+    @Test func aMessageTypedInTheTerminalArrivesOnce() {
+        var c = Conversation()
+        c.apply([.queued("端末で打った")])
+        c.apply([.message(ChatMessage(id: "u1", speaker: .user, text: "端末で打った"))])
+        #expect(c.arrived == 1)
+    }
+
+    @Test func theRecordOfASentCommandIsNotAnArrival() {
+        var c = Conversation()
+        c.addPending("/clear")
+        c.apply([.command(ChatMessage(id: "u1", speaker: .user, text: "/clear"))])
+        #expect(c.pending.isEmpty && c.arrived == 0)
+    }
+
+    @Test func anOldFindingPlacedAmongEarlierMessagesIsNotAnArrival() {
+        var c = Conversation()
+        let t = Date(timeIntervalSince1970: 1000)
+        c.apply([.message(ChatMessage(id: "a", speaker: .agent, text: "1", timestamp: t))])
+        c.addFinding(ChatMessage(id: "patrol-1", speaker: .note, text: "前の提案", timestamp: t.addingTimeInterval(-10)))
+        #expect(c.arrived == 1)
+        c.addFinding(ChatMessage(id: "patrol-2", speaker: .note, text: "新しい提案", timestamp: t.addingTimeInterval(10)))
+        #expect(c.arrived == 2)
+    }
+
+    @Test func aSuggestionNotShownBeforeArrivesOnceWhereverItGoes() {
+        var c = Conversation()
+        let t = Date(timeIntervalSince1970: 1000)
+        c.apply([.message(ChatMessage(id: "a", speaker: .agent, text: "1", timestamp: t))])
+        c.addFinding(ChatMessage(id: "patrol-3", speaker: .note, text: "まだ見せていない提案", timestamp: t.addingTimeInterval(-5)), fresh: true)
+        #expect(c.arrived == 2)
+        #expect(c.messages.map(\.id) == ["patrol-3", "a"])
+        c.addFinding(ChatMessage(id: "patrol-4", speaker: .note, text: "まだ見せていない提案", timestamp: t.addingTimeInterval(5)), fresh: true)
+        #expect(c.arrived == 3)
+    }
+
     @Test func pendingSendIsReplacedByTranscriptUserMessage() {
         var c = Conversation()
         c.addPending("こんにちは ")

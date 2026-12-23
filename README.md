@@ -65,6 +65,9 @@ For an agent started before the hook was installed, Kazami falls back to
 or `/clear`s. If the transcript cannot be found or read, Kazami says so in a red
 banner above the conversation.
 
+New messages move the chat to its end, except while you write in a bubble or read
+further up. A button at the bottom then says there are new ones and goes there.
+
 ## Answering the agent's options
 
 When a reply ends with a line that is only `【選択肢】` followed by `- ` lines,

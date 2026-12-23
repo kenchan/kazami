@@ -194,7 +194,7 @@ final class AgentSession: ObservableObject {
 
     private func show(_ finding: PatrolFinding) {
         patrolFindings[finding.message.id] = finding
-        conversation.addFinding(finding.message)
+        conversation.addFinding(finding.message, fresh: finding.fresh == true)
     }
 
     func answer(for message: ChatMessage) -> String? {
