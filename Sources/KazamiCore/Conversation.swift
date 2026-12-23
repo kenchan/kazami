@@ -24,7 +24,7 @@ public struct Conversation: Sendable {
     public private(set) var lastUserMessageAt: Date?
     /// How many messages the user sent from Kazami.
     public private(set) var sent = 0
-    /// How many entries came in at the end of the chat. The record of a message that waits in
+    /// How many entries came in that the user has not seen. The record of a message that waits in
     /// the chat is not one: it takes that message's place.
     public private(set) var arrived = 0
     private var heartbeatTurn: [ChatMessage]?
@@ -47,12 +47,13 @@ public struct Conversation: Sendable {
         pending[i].state = .failed(reason)
     }
 
-    /// Places a patrol finding among the transcript messages by time.
-    public mutating func addFinding(_ message: ChatMessage) {
+    /// Places a patrol finding among the transcript messages by time. A `fresh` one, which the
+    /// user has not been shown, counts as an arrival wherever it goes.
+    public mutating func addFinding(_ message: ChatMessage, fresh: Bool = false) {
         guard !contains(message.id) else { return }
         let at = message.timestamp ?? Date()
         let index = messages.lastIndex { ($0.timestamp ?? .distantPast) <= at }.map { $0 + 1 } ?? 0
-        if index == messages.count { arrived += 1 }
+        if fresh || index == messages.count { arrived += 1 }
         messages.insert(message, at: index)
         findings.insert(message.id)
     }

@@ -123,23 +123,21 @@ struct ChatView: View {
                     EndMarker { marker in
                         place.end = marker
                         // Why not at once: it is in the window before it has its place.
-                        DispatchQueue.main.async { moved(byUser: false) }
+                        DispatchQueue.main.async { moved() }
                     }
                     .frame(height: 1).id("bottom").accessibilityHidden(true)
                 }
                 .padding(12)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { content in
-                    place.top = -content.minY
-                    moved(byUser: false)
-                }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { _ in moved() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSScrollView.willStartLiveScrollNotification)) { note in
+                guard let view = note.object as? NSScrollView, view === place.scrollView else { return }
+                place.follow.scrollBegan(top: view.contentView.bounds.minY)
             }
             .onReceive(NotificationCenter.default.publisher(for: NSScrollView.didLiveScrollNotification)) { note in
                 guard let view = note.object as? NSScrollView, view === place.scrollView else { return }
-                // Why not every one of these: they go on while a flick to the end runs out, and
-                // a message arriving then would look like the user leaving the end.
-                let top = view.contentView.bounds.minY
-                moved(byUser: top <= place.top)
-                place.top = top
+                place.follow.scrolled(top: view.contentView.bounds.minY, toEnd: place.toEnd)
+                updateUnseen()
             }
             .overlay(alignment: .bottom) {
                 if hasUnseen {
@@ -163,8 +161,8 @@ struct ChatView: View {
         }
     }
 
-    private func moved(byUser: Bool) {
-        place.follow.moved(toEnd: place.toEnd, byUser: byUser)
+    private func moved() {
+        place.follow.moved(toEnd: place.toEnd, byUser: false)
         updateUnseen()
     }
 
@@ -230,8 +228,6 @@ struct ChatView: View {
 @MainActor
 final class ScrollPlace {
     var follow = ScrollFollow()
-    /// The first point in view.
-    var top: CGFloat = 0
     weak var end: NSView? {
         didSet { if let found = end?.enclosingScrollView { scrollView = found } }
     }
