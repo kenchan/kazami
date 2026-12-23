@@ -391,8 +391,11 @@ def routines():
     for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
         if not name.endswith(".md"):
             continue
-        with open(os.path.join(folder, name)) as f:
-            lines = f.read().split("\n")
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                lines = f.read().split("\n")
+        except (OSError, ValueError):
+            continue
         if not lines or lines[0] != "---" or "---" not in lines[1:]:
             continue
         fields = {}

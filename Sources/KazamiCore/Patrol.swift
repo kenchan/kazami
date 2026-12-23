@@ -244,14 +244,18 @@ extension AgentHome {
         try append(line, to: file, heading: "# \(file.deletingPathExtension().lastPathComponent)")
     }
 
-    // Why not read the file as a string: the agent and the user write to it too, and one
-    // byte that is not UTF-8 would make the whole file look empty.
+    // Why not read the file and write it back: the agent adds lines to it too, which would be
+    // lost in between, and one byte that is not UTF-8 would make the whole file look empty.
     private func append(_ line: String, to file: URL, heading: String) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        var data = fm.fileExists(atPath: file.path) ? try Data(contentsOf: file) : Data("\(heading)\n".utf8)
-        if data.last != UInt8(ascii: "\n") { data.append(UInt8(ascii: "\n")) }
-        data.append(Data("\(line)\n".utf8))
-        try data.write(to: file, options: .atomic)
+        if !fm.fileExists(atPath: file.path) { try Data("\(heading)\n".utf8).write(to: file, options: .withoutOverwriting) }
+        let handle = try FileHandle(forUpdating: file)
+        defer { try? handle.close() }
+        let end = try handle.seekToEnd()
+        try handle.seek(toOffset: end == 0 ? 0 : end - 1)
+        let endsLine = try handle.read(upToCount: 1) == Data("\n".utf8)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("\(endsLine ? "" : "\n")\(line)\n".utf8))
     }
 }

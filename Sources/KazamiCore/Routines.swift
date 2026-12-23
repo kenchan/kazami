@@ -132,10 +132,13 @@ public struct RoutineStore: Sendable {
     public func file(_ id: String) -> URL { directory.appendingPathComponent("\(id).md") }
 
     public func routines() -> [Routine] {
+        readable().map(\.routine).sorted { $0.id < $1.id }
+    }
+
+    private func readable() -> [(file: URL, routine: Routine)] {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        return files.filter { $0.pathExtension == "md" }
-            .compactMap { (try? String(contentsOf: $0, encoding: .utf8)).flatMap(Routine.parse) }
-            .sorted { $0.id < $1.id }
+        return files.filter { $0.pathExtension == "md" }.sorted { $0.path < $1.path }
+            .compactMap { file in (try? String(contentsOf: file, encoding: .utf8)).flatMap(Routine.parse).map { (file, $0) } }
     }
 
     public func isEnabled(_ id: String) -> Bool {
@@ -152,13 +155,15 @@ public struct RoutineStore: Sendable {
             try home.saveConfig(config)
             return
         }
-        var routine = routines().first { $0.id == id }
-        if routine == nil, FileManager.default.fileExists(atPath: file(id).path) { throw HomeError.unreadableRoutine(file(id).path) }
-        if routine == nil, let template = RoutineCatalog.template(id) { routine = Routine(template: template, enabled: enabled) }
-        guard var routine else { return }
-        routine.enabled = enabled
+        if var found = readable().first(where: { $0.routine.id == id }) {
+            found.routine.enabled = enabled
+            try found.routine.text.write(to: found.file, atomically: true, encoding: .utf8)
+            return
+        }
+        if FileManager.default.fileExists(atPath: file(id).path) { throw HomeError.unreadableRoutine(file(id).path) }
+        guard let template = RoutineCatalog.template(id) else { return }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try routine.text.write(to: file(id), atomically: true, encoding: .utf8)
+        try Routine(template: template, enabled: enabled).text.write(to: file(id), atomically: true, encoding: .utf8)
     }
 
 }

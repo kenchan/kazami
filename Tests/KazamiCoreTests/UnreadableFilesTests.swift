@@ -33,18 +33,17 @@ import Testing
         let home = try tempHome()
         defer { try? fm.removeItem(at: home.url) }
         let file = try put(shiftJIS, "CLAUDE.md", in: home)
-        try home.ensure()
+        #expect(try home.ensure() == [.unreadableClaudeMD(file.path)])
         #expect(try Data(contentsOf: file) == shiftJIS)
-        #expect(home.claudeMDProblem == .unreadableClaudeMD(file.path))
         #expect(fm.fileExists(atPath: home.soulURL.path))
         #expect(fm.fileExists(atPath: home.claudeSettingsURL.path))
     }
 
-    @Test func aHomeWithAReadableClaudeMDHasNoProblem() throws {
+    @Test func aReadableHomeHasNoProblem() throws {
         let home = try tempHome()
         defer { try? fm.removeItem(at: home.url) }
-        try home.ensure()
-        #expect(home.claudeMDProblem == nil)
+        #expect(try home.ensure().isEmpty)
+        #expect(try home.ensure().isEmpty)
     }
 
     @Test func aClaudeMDWithoutReadPermissionIsKept() throws {
@@ -71,8 +70,10 @@ import Testing
     func aConfigThatCannotBeReadIsNotReplacedBySaving(text: String) throws {
         let home = try tempHome()
         defer { try? fm.removeItem(at: home.url) }
+        try home.saveConfig(AgentConfig(userName: "ハルさん"))
         let file = try put(Data(text.utf8), "kazami.json", in: home)
-        try home.ensure()
+        #expect(try home.ensure() == [.unreadableConfig(file.path)])
+        #expect(try String(contentsOf: home.userURL, encoding: .utf8).contains("ハルさん"))
         #expect(throws: HomeError.unreadableConfig(file.path)) { try home.saveConfig(AgentConfig(name: "x")) }
         #expect(throws: HomeError.unreadableConfig(file.path)) {
             try RoutineStore(home: home).setEnabled(RoutineCatalog.waitingReminderID, false)
@@ -113,5 +114,27 @@ import Testing
             #expect(throws: HomeError.unreadableRoutine(file.path)) { try store.setEnabled("morning-briefing", true) }
             #expect(try Data(contentsOf: file) == data)
         }
+    }
+
+    @Test func aRoutineIsSavedToTheFileItCameFrom() throws {
+        let home = try tempHome()
+        defer { try? fm.removeItem(at: home.url) }
+        let broken = try put(shiftJIS, "routines/morning-briefing.md", in: home)
+        let mine = Routine(id: "morning-briefing", title: "朝", schedule: "daily 08:00", enabled: false, steps: "自分の手順")
+        let file = try put(Data(mine.text.utf8), "routines/mine.md", in: home)
+        try RoutineStore(home: home).setEnabled("morning-briefing", true)
+        #expect(try Data(contentsOf: broken) == shiftJIS)
+        var enabled = mine
+        enabled.enabled = true
+        #expect(try String(contentsOf: file, encoding: .utf8) == enabled.text)
+    }
+
+    @Test(arguments: [#"{"hooks":["x"]}"#, #"{"hooks":{"SessionStart":{"hooks":[]}}}"#])
+    func hooksInAnotherShapeAreKeptAndReported(text: String) throws {
+        let home = try tempHome()
+        defer { try? fm.removeItem(at: home.url) }
+        let file = try put(Data(text.utf8), ".claude/settings.json", in: home)
+        #expect(throws: HomeError.unreadableSettings(file.path)) { try home.ensure() }
+        #expect(try String(contentsOf: file, encoding: .utf8) == text)
     }
 }

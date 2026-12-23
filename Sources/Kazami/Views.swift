@@ -495,6 +495,7 @@ struct SettingsSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var draft = AgentConfig()
+    @State private var saveError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -544,12 +545,19 @@ struct SettingsSheet: View {
                     }
                 }
             }
+            if let saveError {
+                Text(saveError).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Spacer()
                 Button("キャンセル") { dismiss() }
                 Button("保存") {
-                    session.updateConfig(draft)
-                    dismiss()
+                    do {
+                        try session.updateConfig(draft)
+                        dismiss()
+                    } catch {
+                        saveError = error.localizedDescription
+                    }
                 }
                 .keyboardShortcut(.defaultAction)
             }

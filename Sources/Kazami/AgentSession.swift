@@ -72,7 +72,7 @@ final class AgentSession: ObservableObject {
             if finding.isBriefing, config.briefedAt == nil {
                 var updated = home.loadConfig()
                 updated.briefedAt = Date()
-                updateConfig(updated)
+                try? updateConfig(updated)
             }
             attention = true
             onFinding?(finding.message)
@@ -138,14 +138,18 @@ final class AgentSession: ObservableObject {
 
     func enableRoutines(_ ids: [String], from message: ChatMessage) {
         guard var finding = patrolFindings[message.id] else { return }
-        do {
-            for id in ids { try routineStore.setEnabled(id, true) }
-        } catch {
-            addLocalNote(error.localizedDescription)
-            return
+        var enabled: [String] = []
+        for id in ids {
+            do {
+                try routineStore.setEnabled(id, true)
+                enabled.append(id)
+            } catch {
+                addLocalNote(error.localizedDescription)
+            }
         }
         config = home.loadConfig()
-        let titles = ids.compactMap { RoutineCatalog.template($0)?.title }
+        if enabled.isEmpty, !ids.isEmpty { return }
+        let titles = enabled.compactMap { RoutineCatalog.template($0)?.title }
         let reply = titles.isEmpty ? Patrol.declineReply : "有効にした: \(titles.joined(separator: "・"))"
         answered[message.id] = reply
         attention = false
@@ -368,19 +372,19 @@ final class AgentSession: ObservableObject {
         }
     }
 
-    func updateConfig(_ new: AgentConfig) {
-        do {
-            try home.saveConfig(new)
-            config = new
-        } catch {
-            lastError = error.localizedDescription
-        }
+    func updateConfig(_ new: AgentConfig) throws {
+        try home.saveConfig(new)
+        config = new
     }
+
+    /// Unreadable files the chat already names, so starting the agent again does not repeat them.
+    private var notedProblems: [HomeError] = []
 
     private func attach() async {
         do {
-            try home.ensure()
-            if let problem = home.claudeMDProblem { addLocalNote(problem.localizedDescription) }
+            let problems = try home.ensure()
+            for problem in problems where !notedProblems.contains(problem) { addLocalNote(problem.localizedDescription) }
+            notedProblems = problems
             config = home.loadConfig()
             questionRecords = questionStore.load()
             let address = try await runtime.ensureRunning()

@@ -62,8 +62,9 @@ JSON, Kazami leaves it alone and reports the problem.
 
 The other files you can edit are not replaced either when Kazami cannot read them.
 With a `CLAUDE.md` that is not UTF-8 the agent still starts, without the rules a new
-version adds, and the chat says so. A `kazami.json` or a routine that cannot be read
-stays as it is, and the change you made in the settings is not saved.
+version adds. With a `kazami.json` that cannot be read it runs on the default settings,
+and changes to the settings are not saved until you fix the file. The chat names the
+file in both cases. A routine that cannot be read stays as it is and is not turned on.
 
 For an agent started before the hook was installed, Kazami falls back to
 `~/.claude/sessions/<pid>.json` and the process tree until the agent restarts
