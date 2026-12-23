@@ -213,7 +213,7 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
     private func start(_ home: AgentHome, _ time: String) throws -> [String]? {
         let text = try patrol(home, ["task", "actions"], env: at(time)).out
         guard let command = text.firstMatch(of: #/kazami-patrol (finding actions[^`]*)`/#)?.1 else {
-            #expect(text.hasPrefix("この回は要らない") && text.contains("HEARTBEAT_OK"))
+            #expect(text.hasPrefix("始める回が無い") && text.contains("HEARTBEAT_OK"))
             return nil
         }
         return command.split(separator: " ").map { $0.trimmingCharacters(in: ["'"]) }
@@ -347,6 +347,35 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         #expect(found.map(\.text) == ["1つめ"] && found.first?.reasons == ["定期"])
     }
 
+    @Test func aRunThatSaidNothingCannotSaveLater() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        _ = try gate(h, "10:00:00")
+        let run = try #require(try start(h, "10:00:10"))
+        _ = try patrol(h, run, stdin: "HEARTBEAT_OK", env: at("10:01:00"))
+        let late = try patrol(h, run, stdin: "やっぱり提案", env: at("10:01:10"))
+        #expect(late.status != 0 && late.out.hasPrefix("断った:") && texts(h) == [])
+    }
+
+    @Test func aTaskNoGateAllowedDoesNotStart() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        #expect(try start(h, "10:00:00") == nil)
+        _ = try gate(h, "10:00:00")
+        let run = try #require(try start(h, "10:00:10"))
+        #expect(try start(h, "10:00:20") == nil)
+        #expect(try patrol(h, run, stdin: "提案", env: at("10:01:00")).status == 0)
+    }
+
+    @Test func aManualRunBeforeTheFirstSubagentStartsMakesOneManualRun() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        _ = try gate(h, "10:00:00")
+        _ = try gate(h, "10:00:05", "手動")
+        #expect(try #require(try start(h, "10:00:10")).last == "手動")
+        #expect(try start(h, "10:00:11") == nil)
+    }
+
     @Test func gateTaskAndFindingWaitForTheLock() throws {
         let h = try tempHome()
         defer { try? FileManager.default.removeItem(at: h.url) }
@@ -354,7 +383,7 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         let run = try #require(try start(h, "10:00:10"))
         let fd = open(h.url.appendingPathComponent(".kazami/patrol/actions-run.lock").path, O_RDWR)
         try #require(fd >= 0 && flock(fd, LOCK_EX) == 0)
-        let waiting = try [["gate"], ["task", "actions"], run].map { args in
+        let waiting = try [["gate", "t9（web）が確認待ち"], ["task", "actions"], run].map { args in
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
             p.arguments = [h.url.appendingPathComponent(Templates.patrolScriptPath).path] + args

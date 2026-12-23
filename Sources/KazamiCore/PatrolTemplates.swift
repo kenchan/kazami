@@ -52,7 +52,7 @@ cron は作ってから30日で切れるので、毎日作り直す（このた�
 
 ### 1回の回し方
 1. `bin/kazami-patrol gate '<きっかけ>'` を実行する（定期のときは引数なし、手動のときは `'手動'`）
-2. 出力が `skip:` で始まれば、見回りはしない。出力をそのまま1行で返して終わる（前の回が実行中のときも skip になる。きっかけは次の定期の回に引き継がれる）
+2. 出力が `skip:` で始まれば、見回りはしない。出力をそのまま1行で返して終わる（前の回が実行中のときも skip になる。きっかけは、次に通った回に引き継がれる）
 3. `run` で始まれば、Agent ツールでサブエージェントを1つ起動し、次の依頼を渡す:「`bin/kazami-patrol task actions` を実行し、出てきた指示のとおりに1回の待ちの巡回をして。最後の発言は、指示にある1語（「書いた」「断った」か HEARTBEAT_OK）だけにして」
 4. 「14:15 待ちの巡回（定期）: HEARTBEAT_OK」のように、サブエージェントの答えを1行で返す。「断った」は、提案が保存されなかったということ。やり直さない
 5. どちらの場合も、出力に「Monitor が止まっている」とあれば、Monitor を始め直す
@@ -286,11 +286,12 @@ def run_lock():
 
 
 def take_pending():
+    """The triggers left for the next run. The caller holds run_lock."""
     path = os.path.join(STATE, "pending.jsonl")
     try:
-        with run_lock(), open(path) as f:
+        with open(path) as f:
             lines = [json.loads(l)["reason"] for l in f if l.strip()]
-            os.remove(path)
+        os.remove(path)
         return lines
     except (OSError, ValueError, KeyError):
         return []
@@ -301,19 +302,20 @@ def add_pending(reason):
         f.write(json.dumps({"reason": reason}, ensure_ascii=False) + "\n")
 
 
-def allow_run(now):
-    """Lets one `task actions` start, in place of any run before it."""
-    save("actions-run.json", {"id": uuid.uuid4().hex[:8], "state": "allowed", "at": now.isoformat(timespec="seconds")})
+def allow_run(now, reasons):
+    """Lets one `task actions` start, in place of any run before it. The caller holds run_lock."""
+    save("actions-run.json", {"id": uuid.uuid4().hex[:8], "state": "allowed", "at": now.isoformat(timespec="seconds"),
+                              "reasons": reasons})
 
 
 def start_run(now):
-    """The number of the run the gate allowed, or None when another subagent already took it."""
+    """The run the gate allowed, or None when it was already started."""
     with run_lock():
         run = load("actions-run.json", {})
         if run.get("state") != "allowed":
             return None
         save("actions-run.json", dict(run, state="running", at=now.isoformat(timespec="seconds")))
-        return run["id"]
+        return run
 
 
 def within_limit(run, now):
@@ -331,8 +333,7 @@ def gate(reasons):
     note = " / Monitor が止まっている。かけ直す" if monitor_down() else ""
     if reasons == [MANUAL]:
         with run_lock():
-            allow_run(now)
-        save("next-actions.json", {"reasons": [MANUAL]})
+            allow_run(now, [MANUAL])
         print("run きっかけ: %s%s" % (MANUAL, note))
     elif not hb.get("enabled", True):
         print("skip: 見回りは無効（kazami.json の heartbeat.enabled）" + note)
@@ -343,16 +344,15 @@ def gate(reasons):
     else:
         with run_lock():
             run = load("actions-run.json", {})
-            busy = run.get("state") != "done" and within_limit(run, now)
+            busy = run.get("state") in ("allowed", "running") and within_limit(run, now)
             if not busy:
-                allow_run(now)
+                all_reasons = list(dict.fromkeys((reasons or ["定期"]) + take_pending()))
+                allow_run(now, all_reasons)
         if busy:
             for r in reasons:
                 add_pending(r)
             print("skip: 前の回が実行中（%s から）" % run["at"][11:16] + note)
             return 0
-        all_reasons = list(dict.fromkeys((reasons or ["定期"]) + take_pending()))
-        save("next-actions.json", {"reasons": all_reasons})
         print("run きっかけ: %s%s" % (" / ".join(all_reasons), note))
     return 0
 
@@ -476,18 +476,18 @@ def task(args, now=None):
     day = now.strftime("%Y-%m-%d")
     kind = args[0] if args else ""
     if kind == "actions":
-        number = start_run(now)
-        if number is None:
-            print("この回は要らない（gate が通した1回は、もう別のサブエージェントが始めている）。見回りはせず、journal にも書かず、"
-                  "最後の発言を `%s` の1語だけにする" % OK)
+        run = start_run(now)
+        if run is None:
+            print("始める回が無い（gate が通した1回は、もう始まっている）。自分がこの会話で前に task の指示を受け取っていれば、その指示のまま続ける。"
+                  "受け取っていなければ、見回りはせず、journal にも書かず、最後の発言を `%s` の1語だけにする" % OK)
             return 0
-        reasons = load("next-actions.json", {}).get("reasons") or args[1:] or ["定期"]
+        reasons = run["reasons"]
         runs["actions"] = now.isoformat(timespec="seconds")
         text = ("[kazami heartbeat] 待ちの巡回 %s きっかけ: %s。あなたはこの1回の待ちの巡回をする見回り役。"
                 "PATROL-ACTIONS.md と patrol-log/actions.md を読み、「見るもの」の各項目を省かずに実際に実行して、journal/%s.md に"
                 "「## HH:MM 待ちの巡回」の見出しで項目ごとに見た結果を1行ずつ追記してから提案を決めて（journal を書かずに終えない）。"
                 "%sの判断待ちで半日以上止まっているものは、前回と同じでもリマインドとして提案してよい。提案は最大1つ。"
-                % (stamp(now), " / ".join(reasons), day, user)) + deliver("actions --run %s " % number + " ".join("'%s'" % r.replace("'", "") for r in reasons), numbered=True)
+                % (stamp(now), " / ".join(reasons), day, user)) + deliver("actions --run %s " % run["id"] + " ".join("'%s'" % r.replace("'", "") for r in reasons), numbered=True)
     elif kind == "improve":
         scope = SCOPES.get(args[1] if len(args) > 1 else "")
         reason = scope[0] if scope else (args[1] if len(args) > 1 else "定時")
@@ -553,21 +553,23 @@ def actions_finding(args, text, now):
         run = load("actions-run.json", {})
         mine = number is not None and run.get("id") == number
         if is_ok(text):
-            if mine:
+            if mine and run.get("state") == "running":
                 save("actions-run.json", dict(run, state="done"))
             return 0
         if number is None:
             why = "task の指示にある --run の番号が無い"
         elif not mine:
             why = "この回のあとに、新しい回が始まった"
-        elif run.get("state") == "done":
-            print("この回はもう終わっている。2つめの文面は保存していない")
+        elif run.get("state") == "saved":
+            print("この回の提案はもう保存してある。2つめの文面は保存していない")
             return 0
+        elif run.get("state") == "done":
+            why = "この回は %s で終わっている" % OK
         elif not within_limit(run, now):
             why = "始めてから%d分を過ぎていて、見たことが古い" % (RUN_LIMIT.total_seconds() // 60)
         else:
             save_finding("actions", reasons, text, now)
-            save("actions-run.json", dict(run, state="done"))
+            save("actions-run.json", dict(run, state="saved"))
             return 0
     print("断った: %s。この文面は保存していない" % why)
     return 1
