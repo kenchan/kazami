@@ -16,7 +16,7 @@ public struct ScrollFollow: Sendable {
     /// Takes in how far the end of the chat is below what is in view.
     // Why not stop whenever the end is out of view: a new message puts it there for a
     // moment, and the next one would find the chat not following.
-    public mutating func moved(toEnd distance: CGFloat, byUser: Bool) {
+    mutating func moved(toEnd distance: CGFloat, byUser: Bool) {
         if distance <= Self.tolerance {
             following = true
             unseen = false
@@ -25,7 +25,9 @@ public struct ScrollFollow: Sendable {
         }
     }
 
-    /// Takes in a move that is not the user's.
+    /// Takes in where the chat is after any move, the user's own included.
+    // Why not keep every top: the view may report a step of the user's scroll here before it
+    // comes to `scrolled`, which would then see no move.
     // Why not leave the start of a scroll to scrollBegan: AppKit does not say when the wheel
     // of an older mouse starts to turn.
     public mutating func settled(top: CGFloat, toEnd distance: CGFloat) {

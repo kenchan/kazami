@@ -88,6 +88,14 @@ import Testing
         #expect(f.unseen)
     }
 
+    @Test func aStepTheViewReportsFirstStillLeavesTheEnd() {
+        var f = ScrollFollow()
+        f.settled(top: 2000, toEnd: 0)
+        f.settled(top: 1950, toEnd: 50)
+        f.scrolled(top: 1950, toEnd: 50)
+        #expect(!f.following)
+    }
+
     @Test func writingInABubbleHoldsTheChatUntilTheEndIsAskedFor() {
         var f = ScrollFollow()
         let moves6 = f.arrived(writing: true)

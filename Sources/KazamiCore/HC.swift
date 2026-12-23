@@ -57,7 +57,7 @@ public struct AgentCondition: Equatable, Sendable {
 
     private var running: Bool { !exited && error == nil && attached && status != nil }
 
-    /// The state the agent is in now: the last one hc gave, or "exited".
+    /// The state the agent is in now: the last one hc gave, "exited", or nil before Kazami is attached.
     public var state: String? { exited ? "exited" : attached ? status?.state : nil }
 
     /// The line under the agent's name.
