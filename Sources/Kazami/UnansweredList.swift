@@ -5,14 +5,22 @@ import KazamiCore
 // Why a view of its own, compared without the closure: what is typed in the chat would
 // otherwise count it again on every key.
 struct UnansweredButton: View, Equatable {
-    @ObservedObject var session: AgentSession
+    @ObservedObject private var session: AgentSession
+    private let sessionID: ObjectIdentifier
     /// Messages with a reply being written.
-    let drafts: Set<String>
-    let onPick: (String) -> Void
+    private let drafts: Set<String>
+    private let onPick: (String) -> Void
     @State private var showing = false
 
+    init(session: AgentSession, drafts: Set<String>, onPick: @escaping (String) -> Void) {
+        self.session = session
+        sessionID = ObjectIdentifier(session)
+        self.drafts = drafts
+        self.onPick = onPick
+    }
+
     nonisolated static func == (a: Self, b: Self) -> Bool {
-        MainActor.assumeIsolated { a.session === b.session && a.drafts == b.drafts }
+        a.sessionID == b.sessionID && a.drafts == b.drafts
     }
 
     var body: some View {
@@ -77,9 +85,11 @@ struct UnansweredList: View {
                 if !unanswered.questions.isEmpty { Divider().padding(.vertical, 4) }
                 heading("見回りの提案 \(unanswered.suggestions.count)")
                 ForEach(unanswered.suggestions) { item in
-                    row(item) {
-                        // The briefing asks which routines to turn on, which its bubble shows.
-                        if session.finding(of: item.message)?.isBriefing != true {
+                    // Why not answer the briefing here: it asks which routines to turn on, and its
+                    // bubble has those.
+                    let isBriefing = session.finding(of: item.message)?.isBriefing == true
+                    row(item, answerable: !isBriefing) {
+                        if !isBriefing {
                             HStack {
                                 Button("やって") { session.respond(to: item.message, accept: true) }
                                 Button("今はいい") { session.respond(to: item.message, accept: false) }
@@ -96,7 +106,7 @@ struct UnansweredList: View {
         Text(text).font(.subheadline.bold()).foregroundStyle(.secondary).padding(.leading, 8).accessibilityAddTraits(.isHeader)
     }
 
-    private func row(_ item: Unanswered.Item, @ViewBuilder answers: () -> some View) -> some View {
+    private func row(_ item: Unanswered.Item, answerable: Bool = true, @ViewBuilder answers: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
                 picked = item.id
@@ -111,7 +121,8 @@ struct UnansweredList: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("押すと会話のその場所へ移り、ここで答えられます")
+            .accessibilityAddTraits(picked == item.id ? .isSelected : [])
+            .help(answerable ? "押すと会話のその場所へ移り、ここで答えられます" : "押すと会話のその場所へ移ります")
             if picked == item.id { answers() }
         }
         .padding(8)

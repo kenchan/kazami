@@ -84,8 +84,8 @@ import Testing
         f.leave()
         f.settled(top: 1000, toEnd: 0)
         f.settled(top: 100, toEnd: 900)
-        let moves9 = f.arrived(writing: false)
-        #expect(!moves9)
+        let moves = f.arrived(writing: false)
+        #expect(!moves)
         #expect(f.unseen)
         f.scrolled(top: 1000, toEnd: 0)
         #expect(f.following && !f.unseen)
@@ -103,6 +103,15 @@ import Testing
         #expect(!f.following)
         f.reached(toEnd: 10)
         #expect(f.following)
+    }
+
+    @Test func writingAfterMovingOnFromAPickedMessageIsNotUndone() {
+        var f = ScrollFollow()
+        f.leave()
+        f.scrolled(top: 0, toEnd: 500)
+        _ = f.arrived(writing: true)
+        f.reached(toEnd: 0)
+        #expect(!f.following && f.unseen)
     }
 
     @Test func aStepTheViewReportsFirstStillLeavesTheEnd() {

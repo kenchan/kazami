@@ -32,6 +32,7 @@ struct ChatView: View {
     /// The message picked in the list of unanswered ones, for the chat to go to.
     @State private var wanted: String?
     @State private var highlighted: String?
+    @State private var picks = 0
 
     private var agentName: String { session.config.name }
     private var blocked: Bool { session.condition.state == "blocked" }
@@ -188,7 +189,8 @@ struct ChatView: View {
     }
 
     private func jumpToBottom(_ proxy: ScrollViewProxy) {
-        // Why not leave the cursor in a bubble: it would hold the chat again at the next message.
+        // Why not leave the cursor in a bubble, also after an answer to another one: the chat moves
+        // away from it, and it would hold the chat again at the next message.
         if replying { focus = .chat }
         place.follow.jump()
         updateUnseen()
@@ -208,25 +210,30 @@ struct ChatView: View {
     /// Goes to a message picked in the list and marks it for a moment.
     private func show(_ id: String, _ proxy: ScrollViewProxy) {
         place.follow.leave()
+        picks += 1
+        let pick = picks
         withAnimation(.easeOut(duration: 0.15)) {
             proxy.scrollTo(id, anchor: .center)
             highlighted = id
         }
         // Why again: the heights of messages not drawn yet are guesses, so the first move can miss.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            guard highlighted == id, !place.follow.following else { return }
+            guard picks == pick, !place.follow.following else { return }
             proxy.scrollTo(id, anchor: .center)
             DispatchQueue.main.async {
-                // The options are what to go to, and a long message can be taller than the window.
+                // Why not stay at the middle: a long message can be taller than the window, with
+                // its options out of view.
                 proxy.scrollTo(Bubble.optionsID(id))
-                DispatchQueue.main.async {
+                // Why not at once: the chat may not have moved yet.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                    guard picks == pick else { return }
                     place.follow.reached(toEnd: place.toEnd)
                     updateUnseen()
                 }
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            guard highlighted == id else { return }
+            guard picks == pick else { return }
             withAnimation(.easeOut(duration: 0.4)) { highlighted = nil }
         }
     }
