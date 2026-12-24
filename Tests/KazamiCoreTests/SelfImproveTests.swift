@@ -388,6 +388,14 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
         #expect(r.ledger.compactMap { $0["title"] as? String } == ["二つめ"])
     }
 
+    @Test func theWarningNoteIsAskedForAndNotCountedInTheLength() throws {
+        let (r, id) = try rig()
+        let long = String(repeating: "あ", count: 50) + "を PR に投稿する"
+        #expect(try r.submit(id, ["candidates": [candidate(["action": long])]], at: "\(monday)T13:10").contains("外に出る"))
+        #expect(try r.submit(id, ["candidates": [candidate(["action": long + "（取り消せない・外に出る）"])]], at: "\(monday)T13:11").hasPrefix("書いた"))
+        #expect(r.bubbles.first?.action == long + "（取り消せない・外に出る）")
+    }
+
     @Test func atMostThreeProposalsAreSaved() throws {
         let (r, id) = try rig()
         let given: [String: Any] = ["candidates": (1...5).map { candidate(["title": "題\($0)"]) }]

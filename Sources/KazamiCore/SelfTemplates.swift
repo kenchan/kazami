@@ -580,7 +580,7 @@ INSTRUCTIONS = """[kazami heartbeat] 自己改善 %(now)s。あなたはこの1�
     "waited": false,
     "where": "memory か procedure か code か revert",
     "fix": "どう直すか（160字まで）",
-    "action": "「やって」と言われたら窓口がすること（1文、40字くらい。%(action)d字まで）",
+    "action": "「やって」と言われたら窓口がすること（1文、40字くらい。終わりの（外に出る）などを除いて%(action)d字まで）",
     "revert": "元に戻す方法（80字まで）",
     "recurs": "何が起きたら、効いていないと言えるか（100字まで）",
     "chance": "それが起きうる場面（100字まで）",
@@ -656,7 +656,7 @@ def candidate(c, sources, ledger, failing):
         if where not in RANKS:
             raise ValueError("where は memory・procedure・code・revert のどれかにする")
         made = {"title": title, "where": where, "cause": line_of(c.get("cause"), "cause", 120), "fix": line_of(c.get("fix"), "fix", 160),
-                "action": line_of(c.get("action"), "action", patrol.ACTION_LIMIT), "revert": line_of(c.get("revert"), "revert", 80),
+                "action": line_of(c.get("action"), "action", patrol.ACTION_LIMIT + 20), "revert": line_of(c.get("revert"), "revert", 80),
                 "recurs": line_of(c.get("recurs"), "recurs", 100), "chance": line_of(c.get("chance"), "chance", 100), "attempt": 1,
                 "evidence": [{"at": e["at"], "quote": e["quote"], "user": e["id"].startswith("u")} for e in evidence]}
         after = c.get("after")
@@ -682,6 +682,7 @@ def candidate(c, sources, ledger, failing):
         _, extra = patrol.split_action("%s\n%s: %s" % (text, patrol.ACTION, made["action"]), patrol.BODY_LIMIT)
         if "action" not in extra:
             raise ValueError("action に、することを書く")
+        made["action"] = extra["action"]
         return made
     except ValueError as e:
         raise ValueError("候補「%s」: %s" % (title, e))
