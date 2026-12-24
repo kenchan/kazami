@@ -81,13 +81,170 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
     }
 }
 
+@Suite struct PatrolActionTests {
+    private func routine(_ home: AgentHome, _ text: String) throws -> (out: String, status: Int32) {
+        try patrol(home, ["finding", "routine", "prep"], stdin: text, env: ["KAZAMI_PATROL_NOW": "2026-12-23T10:00:00"])
+    }
+
+    @Test func theLastLineSaysWhatAcceptingDoes() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        #expect(try routine(h, "PR が開いたまま。\n閉じてよさそう。\n\n**やること**：`PR をマージする（取り消せない）`\n").status == 0)
+        let found = try #require(PatrolStore(home: h).findings(since: .distantPast).first)
+        #expect(found.text == "PR が開いたまま。\n閉じてよさそう。" && found.action == "PR をマージする（取り消せない）" && !found.isNotice)
+    }
+
+    @Test(arguments: ["なし", "なし。", "なし.", "特になし", "**無し**"])
+    func aNoticeHasNothingToAccept(none: String) throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        #expect(try routine(h, "今日の会議は2件。\nやること: \(none)").status == 0)
+        let found = try #require(PatrolStore(home: h).findings(since: .distantPast).first)
+        #expect(found.isNotice && found.action == nil && found.text == "今日の会議は2件。")
+    }
+
+    @Test(arguments: [("本文だけ", "最後の行に"), ("やること: 消す", "本文が無い"), ("本文\nやること:", "空"), ("本文\n「やること: 消す」", "最後の行に"), ("「やること: 消す」\nやること: 見る", "2つ以上"), ("本文\nやること: \u{200B}", "空"), ("本文\nやること: \u{2800}", "空"),
+                      ("> や\u{200B}ること: 消す\nやること: 見る", "2つ以上"), (String(repeating: "あ", count: 2001) + "\nやること: 見る", "2001字"), ("本文\nやること: なし、ただし PR をマージする", "なし」とだけ"),
+                      ("本文\nやること: なし（PR をマージする）", "なし」とだけ"), ("本文\nやること: ありません。", "なし」とだけ"), ("本文\nやること: None", "なし」とだけ"), ("本文\nやること: なし！", "なし」とだけ"), ("本文\nやること: なしです。", "なし」とだけ"), ("本文\nやること: （取り消せない）", "書いていない"), ("本文\nやること: 枝を消す（取り消せない・取り消せない）", "「取り消せない」を入れる"),
+                      ("本文\nやること: 見る\nやること: 消す", "2つ以上"), ("本文\nやること: 消す\n補足", "最後の行に"),
+                      ("本文\nやること: " + String(repeating: "あ", count: 61), "61字")])
+    func aTextWithoutAClearActionIsNotSaved(text: String, why: String) throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        let result = try routine(h, text)
+        #expect(result.status != 0 && result.out.hasPrefix("直して:") && result.out.contains(why))
+        #expect(PatrolStore(home: h).findings(since: .distantPast).isEmpty)
+    }
+
+    @Test(arguments: [("やること: `a b` を実行する", "`a b` を実行する"), ("やること: 次を実行する: `a b`", "次を実行する: `a b`"),
+                      ("**やること: 片づける**", "片づける"), ("**やること:** 片づける", "片づける"), ("やること: **片づける**", "片づける"), ("**やること：** `片づける`", "片づける"), ("やること: *.log を片づける", "*.log を片づける"), ("やること: **A** と **B** を比べる", "**A** と **B** を比べる"), ("**やること:** **A** と **B** を比べる", "**A** と **B** を比べる"), ("やること: なし崩しの予定を片づける", "なし崩しの予定を片づける"), ("`やること: 片づける`", "片づける"), ("- **やること**: 片づける", "片づける"), ("やること: 不要な枝を片づける", "不要な枝を片づける")])
+    func onlyMarksAroundTheWholeLineAreTakenOff(line: String, action: String) throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        #expect(try routine(h, "本文\n\(line)").status == 0)
+        #expect(PatrolStore(home: h).findings(since: .distantPast).map(\.action) == [action])
+    }
+
+    @Test func aPatrolsTextIsShorterThanARoutines() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        let text = String(repeating: "あ", count: 601) + "\nやること: 見る"
+        #expect(try patrol(h, ["finding", "improve", "定時"], stdin: text).out.contains("601字"))
+        #expect(try routine(h, text).status == 0)
+    }
+
+    @Test(arguments: [("PR をマージする", "取り消せない", "外に出る"), ("古い枝を消して報告する", "取り消せない", "外に出る"), ("古い枝を消します", "取り消せない", "外に出る"),
+                      ("PR をマージします", "取り消せない", "外に出る"), ("PR をマージ", "取り消せない", "外に出る"), ("`gh pr merge 12` を実行する", "取り消せない", "外に出る"),
+                      ("返事を Slack に送る", "外に出る", "取り消せない"), ("main に push する", "外に出る", "取り消せない"), ("下書きを直し、投稿する", "外に出る", "取り消せない")])
+    func whatCannotBeUndoneOrLeavesNeedsItsOwnNote(action: String, note: String, other: String) throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        for wrong in [action, "\(action)（\(other)）"] {
+            #expect(try routine(h, "本文\nやること: \(wrong)").out.contains("「\(note)」を入れる"))
+        }
+        #expect(try routine(h, "本文\nやること: \(action)（\(note)）").status == 0)
+    }
+
+    @Test func aSentenceThatDoesBothNeedsBothNotes() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        #expect(try routine(h, "本文\nやること: 枝を消して送る（取り消せない）").out.contains("「外に出る」を入れる"))
+        #expect(try routine(h, "本文\nやること: 枝を消して送る（取り消せない・外に出る）").status == 0)
+    }
+
+    @Test(arguments: [("送信の下書きを作る", "送信の下書きを作る"), ("マージできるか見る", "マージできるか見る"), ("コンフリクトを解消する", "コンフリクトを解消する"), ("今回は見送る", "今回は見送る"), ("PR をマージする (取り消せない)", "PR をマージする（取り消せない）"),
+                      ("PR をマージする（取り消せない・外に出る）。", "PR をマージする（取り消せない・外に出る）")])
+    func theNoteIsSavedInOneForm(line: String, action: String) throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        #expect(try routine(h, "本文\nやること: \(line)").status == 0)
+        #expect(PatrolStore(home: h).findings(since: .distantPast).map(\.action) == [action])
+    }
+
+    @Test func theNoteDoesNotCountTowardsTheLimit() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        #expect(try routine(h, "本文\nやること: " + String(repeating: "あ", count: 60) + "（取り消せない・外に出る）").status == 0)
+    }
+
+    @Test func aBriefingThatIsTooLongIsNotSaved() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        #expect(try patrol(h, ["finding", "briefing"], stdin: String(repeating: "あ", count: 4001)).out.contains("4000字まで"))
+        #expect(PatrolStore(home: h).findings(since: .distantPast).isEmpty)
+    }
+
+    @Test func theBriefingKeepsNoSuchLine() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        _ = try patrol(h, ["finding", "briefing"], stdin: "はじめまして\n- やること: 予定を見る\nどれを有効にする？\nやること: なし\nROUTINES: meeting-prep")
+        let found = try #require(PatrolStore(home: h).findings(since: .distantPast).first)
+        #expect(found.text == "はじめまして\n- やること: 予定を見る\nどれを有効にする？" && found.routines == ["meeting-prep"] && found.action == nil && !found.isNotice)
+    }
+
+    @Test func aWaitingPatrolThatCannotMendItsTextEndsItsRun() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        func at(_ time: String) -> [String: String] { ["KAZAMI_PATROL_NOW": "2026-12-23T\(time)"] }
+        _ = try patrol(h, ["gate"], env: at("10:00:00"))
+        let text = try patrol(h, ["task", "actions"], env: at("10:00:10")).out
+        let run = ["finding", "actions", "--run", String(try #require(text.firstMatch(of: #/--run (\w+)/#)?.1))]
+        let answers = try (1...3).map { _ in try patrol(h, run, stdin: "提案", env: at("10:01:00")).out.prefix(3) }
+        #expect(answers == ["直して", "直して", "断った"])
+        #expect(try patrol(h, ["gate"], env: at("10:02:00")).out.hasPrefix("run"))
+    }
+
+    @Test func aWaitingPatrolMayMendItsTextInTheSameRun() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        func at(_ time: String) -> [String: String] { ["KAZAMI_PATROL_NOW": "2026-12-23T\(time)"] }
+        _ = try patrol(h, ["gate"], env: at("10:00:00"))
+        let text = try patrol(h, ["task", "actions"], env: at("10:00:10")).out
+        let number = try #require(text.firstMatch(of: #/--run (\w+)/#)?.1)
+        let run = ["finding", "actions", "--run", String(number), "定期"]
+        #expect(try patrol(h, run, stdin: "提案", env: at("10:01:00")).out.hasPrefix("直して:"))
+        #expect(try patrol(h, run, stdin: "提案\nやること: 返事の下書きを作る", env: at("10:01:10")).status == 0)
+        #expect(PatrolStore(home: h).findings(since: .distantPast).map(\.action) == ["返事の下書きを作る"])
+    }
+
+    @Test func everyTaskButTheBriefingAsksForTheLine() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        try writeRoutine(h, "prep", schedule: "daily 10:00")
+        for job in [["improve", "today"], ["routine", "prep"]] {
+            let text = try patrol(h, ["task"] + job).out
+            #expect(text.contains("最後の行は必ず `やること: ") && text.contains("「直して:」") && text.contains("取り消せないこと"))
+        }
+        #expect(try !patrol(h, ["task", "briefing"]).out.contains("やること:"))
+        #expect(Templates.patrolRun.contains("## 提案の形") && Templates.patrolActions.contains("「提案の形」") && Templates.patrolImprove.contains("「提案の形」"))
+    }
+
+    @Test func theLinesKazamiWroteBeforeAreReplacedAndTheUsersOwnAreKept() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        let file = h.url.appendingPathComponent("CLAUDE.md")
+        let new = try String(contentsOf: file, encoding: .utf8)
+        var old = new
+        for (before, after) in Templates.legacyPatrolLines { old = old.replacingOccurrences(of: after, with: before) }
+        #expect(old != new)
+        try old.write(to: file, atomically: true, encoding: .utf8)
+        try h.ensure()
+        #expect(try String(contentsOf: file, encoding: .utf8) == new)
+        let mine = old.replacingOccurrences(of: Templates.legacyPatrolLines[0].0, with: "- 自分の決まり")
+            .replacingOccurrences(of: Templates.legacyPatrolLines[1].0, with: Templates.legacyPatrolLines[1].0 + "。急がない")
+        try mine.write(to: file, atomically: true, encoding: .utf8)
+        try h.ensure()
+        #expect(try String(contentsOf: file, encoding: .utf8) == mine)
+    }
+}
+
 @Suite struct PatrolScriptTests {
     @Test func aFindingIsWrittenForKazamiToShowOnce() throws {
         let h = try tempHome()
         defer { try? FileManager.default.removeItem(at: h.url) }
         try writeRoutine(h, "meeting-prep", schedule: "every 30m 08:30-18:30")
         let env = ["KAZAMI_PATROL_NOW": "2026-12-18T09:08:00"]
-        _ = try patrol(h, ["finding", "routine", "meeting-prep"], stdin: "会議 10:00\n資料はこれ", env: env)
+        _ = try patrol(h, ["finding", "routine", "meeting-prep"], stdin: "会議 10:00\n資料はこれ\nやること: 確かめる", env: env)
         _ = try patrol(h, ["finding", "actions", "定期"], stdin: "HEARTBEAT_OK\n", env: env)
         _ = try patrol(h, ["finding", "briefing"], stdin: "はじめまして\nROUTINES: morning-briefing, meeting-prep", env: ["KAZAMI_PATROL_NOW": "2026-12-18T09:09:00"])
         let found = PatrolStore(home: h).findings(since: .distantPast)
@@ -240,7 +397,7 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         #expect(try gate(h, "14:20:00").hasPrefix("run"))
         let first = try #require(try start(h, "14:20:43"))
         #expect(try start(h, "14:20:53") == nil)
-        let saved = try patrol(h, first, stdin: "PR 2本がレビュー待ち", env: at("14:21:47"))
+        let saved = try patrol(h, first, stdin: "PR 2本がレビュー待ち\nやること: 確かめる", env: at("14:21:47"))
         #expect(saved.status == 0 && saved.out.hasPrefix("書いた:"))
         #expect(texts(h) == ["PR 2本がレビュー待ち"])
     }
@@ -251,7 +408,7 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         _ = try gate(h, "13:42:00")
         _ = try gate(h, "14:20:00")
         let first = try #require(try start(h, "14:20:10"))
-        _ = try patrol(h, first, stdin: "提案", env: at("14:21:30"))
+        _ = try patrol(h, first, stdin: "提案\nやること: 確かめる", env: at("14:21:30"))
         #expect(try start(h, "14:21:40") == nil)
     }
 
@@ -264,7 +421,7 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         let newer = try #require(try start(h, "14:20:43"))
         let refused = try patrol(h, older, stdin: "古い回", env: at("14:21:47"))
         #expect(refused.status != 0 && refused.out.hasPrefix("断った:"))
-        #expect(try patrol(h, newer, stdin: "新しい回", env: at("14:21:53")).status == 0)
+        #expect(try patrol(h, newer, stdin: "新しい回\nやること: 確かめる", env: at("14:21:53")).status == 0)
         #expect(texts(h) == ["新しい回"])
     }
 
@@ -293,7 +450,7 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         #expect(try gate(h, "10:00:05", "t9（web）が確認待ち").hasPrefix("skip: 前の回"))
         let run = try #require(try start(h, "10:00:10"))
         #expect(try gate(h, "10:01:00").hasPrefix("skip: 前の回"))
-        _ = try patrol(h, run, stdin: "提案", env: at("10:01:30"))
+        _ = try patrol(h, run, stdin: "提案\nやること: 確かめる", env: at("10:01:30"))
         let next = try gate(h, "10:02:00")
         #expect(next.hasPrefix("run") && next.contains("t9（web）が確認待ち"))
     }
@@ -317,7 +474,7 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         let newer = try #require(try start(h, "10:20:10"))
         _ = try patrol(h, older, stdin: "HEARTBEAT_OK", env: at("10:21:00"))
         #expect(try gate(h, "10:21:10").hasPrefix("skip: 前の回"))
-        #expect(try patrol(h, newer, stdin: "提案", env: at("10:21:20")).status == 0)
+        #expect(try patrol(h, newer, stdin: "提案\nやること: 確かめる", env: at("10:21:20")).status == 0)
     }
 
     @Test func aRunThatNeverStartsOrNeverEndsStopsHoldingTheGate() throws {
@@ -339,7 +496,7 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         #expect(try gate(h, "10:00:30", "手動").hasPrefix("run きっかけ: 手動"))
         #expect(try patrol(h, older, stdin: "前の回", env: at("10:01:00")).status != 0)
         let manual = try #require(try start(h, "10:01:10"))
-        #expect(try patrol(h, manual, stdin: "手動の回", env: at("10:02:00")).status == 0)
+        #expect(try patrol(h, manual, stdin: "手動の回\nやること: 確かめる", env: at("10:02:00")).status == 0)
         #expect(texts(h) == ["手動の回"])
     }
 
@@ -348,9 +505,9 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         defer { try? FileManager.default.removeItem(at: h.url) }
         _ = try gate(h, "10:00:00")
         let run = try #require(try start(h, "10:00:00"))
-        #expect(try patrol(h, ["finding", "actions", "定期"], stdin: "番号なし", env: at("10:00:30")).status != 0)
-        #expect(try patrol(h, run, stdin: "1つめ", env: at("10:01:00")).status == 0)
-        #expect(try !patrol(h, run, stdin: "2つめ", env: at("10:01:10")).out.contains("書いた:"))
+        #expect(try patrol(h, ["finding", "actions", "定期"], stdin: "番号なし\nやること: 確かめる", env: at("10:00:30")).status != 0)
+        #expect(try patrol(h, run, stdin: "1つめ\nやること: 確かめる", env: at("10:01:00")).status == 0)
+        #expect(try !patrol(h, run, stdin: "2つめ\nやること: 確かめる", env: at("10:01:10")).out.contains("書いた:"))
         let found = PatrolStore(home: h).findings(since: .distantPast)
         #expect(found.map(\.text) == ["1つめ"] && found.first?.reasons == ["定期"])
     }
@@ -361,7 +518,7 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         _ = try gate(h, "10:00:00")
         let run = try #require(try start(h, "10:00:10"))
         _ = try patrol(h, run, stdin: "HEARTBEAT_OK", env: at("10:01:00"))
-        let late = try patrol(h, run, stdin: "やっぱり提案", env: at("10:01:10"))
+        let late = try patrol(h, run, stdin: "やっぱり提案\nやること: 確かめる", env: at("10:01:10"))
         #expect(late.status != 0 && late.out.hasPrefix("断った:") && texts(h) == [])
     }
 
@@ -372,7 +529,7 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         _ = try gate(h, "10:00:00")
         let run = try #require(try start(h, "10:00:10"))
         #expect(try start(h, "10:00:20") == nil)
-        #expect(try patrol(h, run, stdin: "提案", env: at("10:01:00")).status == 0)
+        #expect(try patrol(h, run, stdin: "提案\nやること: 確かめる", env: at("10:01:00")).status == 0)
     }
 
     @Test func aManualRunBeforeTheFirstSubagentStartsMakesOneManualRun() throws {
@@ -401,7 +558,7 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
             p.standardOutput = FileHandle.nullDevice
             p.standardError = FileHandle.nullDevice
             try p.run()
-            input.fileHandleForWriting.write(Data("提案".utf8))
+            input.fileHandleForWriting.write(Data("提案\nやること: 確かめる".utf8))
             try input.fileHandleForWriting.close()
             return p
         }
@@ -424,8 +581,8 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         _ = try start(h, "10:00:10")
         #expect(lines(try patrol(h, ["due"], env: at("10:01:00")).out) == ["routine prep"])
         _ = try patrol(h, ["task", "routine", "prep"], env: at("10:01:00"))
-        #expect(try patrol(h, ["finding", "routine", "prep"], stdin: "会議の資料", env: at("10:45:00")).status == 0)
-        #expect(try patrol(h, ["finding", "improve", "昨日の分"], stdin: "効率化", env: at("10:45:10")).status == 0)
+        #expect(try patrol(h, ["finding", "routine", "prep"], stdin: "会議の資料\nやること: 確かめる", env: at("10:45:00")).status == 0)
+        #expect(try patrol(h, ["finding", "improve", "昨日の分"], stdin: "効率化\nやること: 確かめる", env: at("10:45:10")).status == 0)
         #expect(texts(h) == ["会議の資料", "効率化"])
     }
 }

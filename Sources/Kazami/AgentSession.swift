@@ -185,7 +185,7 @@ final class AgentSession: ObservableObject {
     }
 
     var unanswered: Unanswered {
-        conversation.unanswered(records: questionRecords) { answer(for: $0) != nil }
+        conversation.unanswered(records: questionRecords, finding: finding(of:)) { answer(for: $0) != nil }
     }
 
     func closeQuestions(_ ids: [String]) {
