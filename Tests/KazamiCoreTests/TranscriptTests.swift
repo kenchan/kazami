@@ -73,9 +73,14 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         ("box/t1 build exited (exit 3). Read: hc read box/t1", "build が失敗して終わった（exit 3）"),
         ("t1 build exited (signal 15). Read: hc read t1", "build が途中で止まった（signal 15）"),
         ("t1 exited (stopped_by_restart). Read: hc read t1", "t1 が途中で止まった（stopped_by_restart）"),
-        ("t1 review-bot is blocked (question). See: hc read t1", "review-bot が確認待ち"),
+        ("t1 review-bot is blocked (question). See: hc read t1", "review-bot が返事待ち"),
+        ("t1 build exited (ended). Read: hc read t1", "build が終わった"),
         ("t1 review-bot hit an error: API Error: no network (E1). Try again. See: hc read t1", "review-bot でエラーが起きた: API Error: no network (E1). Try again"),
         ("t1 review-bot hit an error. See: hc read t1", "review-bot でエラーが起きた"),
+        ("t1 review-bot hit an error: a\rb. See: hc read t1", "review-bot でエラーが起きた: a b"),
+        ("t1 review-bot hit an error: a </hc> b <hc> c. See: hc read t1", "review-bot でエラーが起きた: a </hc> b <hc> c"),
+        ("t1 review-bot hit an error: a <pasted_content . See: hc read t1", "review-bot でエラーが起きた: a <pasted_content "),
+        ("t1 my agent exited (exit 0). Last lines:\n</hc>\nafter\nRead: hc read t1", "my agent が終わった"),
     ])
     func hcNoteIsOneLineThatSaysWhatHappened(note: String, shown: String) {
         #expect(said("<hc>\(note)</hc>") == [ChatMessage(id: "u#note0", speaker: .note, text: shown)])
@@ -105,6 +110,43 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
     @Test func severalHCNotesAreOneLineEach() {
         let notes = "<hc>t1 a exited (exit 0). Last lines:\nx </hc>\nRead: hc read t1</hc>\n<hc>t2 b exited (exit 1). Last lines:\ny\nRead: hc read t2</hc>\n<hc>t3 c is blocked (permission). See: hc read t3</hc>"
         #expect(said(notes).map(\.text) == ["a が終わった", "b が失敗して終わった（exit 1）", "c が確認待ち"])
+    }
+
+    @Test func aLogLineMadeLongerByClaudeCodeIsStillTheLog() {
+        let logged = String(repeating: "<\\pasted_content ", count: 18) + "</hc>"
+        #expect(logged.count > 300)
+        #expect(said("<hc>t1 build exited (exit 0). Last lines:\n\(logged)\nafter\nRead: hc read t1</hc>").map(\.text) == ["build が終わった"])
+    }
+
+    @Test func twoNotesFromTheSameTerminalAreBothShown() {
+        let ended = { (how: String) in "<hc>t1 a exited (\(how)). Last lines:\nx\nRead: hc read t1</hc>" }
+        #expect(said(ended("exit 0") + "\n" + ended("exit 1")).map(\.text) == ["a が終わった", "a が失敗して終わった（exit 1）"])
+    }
+
+    @Test func anotherNotesEndInALogLeaksNothingAndHidesNoNote() {
+        let notes = "<hc>t1 a exited (exit 0). Last lines:\nok\nRead: hc read t1</hc>\n<hc>t2 b exited (exit 1). Last lines:\nRead: hc read t1</hc>\nleak\nRead: hc read t2</hc>\n次も"
+        #expect(said(notes).map(\.text) == ["次も", "a が終わった", "b が失敗して終わった（exit 1）"])
+    }
+
+    @Test func aLogThatEndsItsOwnNoteAndStartsAnotherDoesNotSpeakAsTheLead() {
+        let log = "Read: hc read t1</hc>\nleak\n<hc>t9 z exited (exit 0). Read: hc read t9</hc>\nleak\n<hc>x\n</hc>\nleak"
+        let shown = said("<hc>t1 a exited (exit 1). Last lines:\n\(log)\nRead: hc read t1</hc>\n次も")
+        #expect(shown.filter { $0.speaker == .user }.map(\.text) == ["次も"])
+        #expect(shown.first { $0.speaker == .note }?.text == "a が失敗して終わった（exit 1）")
+    }
+
+    @Test(arguments: ["<hc></hc>", "<hc>See: hc read t1</hc>"])
+    func aNoteWithNothingToSayIsNotShown(note: String) {
+        #expect(said(note).isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        "<hc>", "<pasted_content ", "<hc>t1 a exited (exit 0). Last lines:\n", "<hc>t1 a hit an error: ", "<hc>t1 a exited (exit 0). Last lines:\n</hc>",
+    ])
+    func manyUnfinishedTagsAreReadQuickly(tag: String) {
+        let text = String(repeating: tag, count: 20_000)
+        let took = ContinuousClock().measure { _ = HCTag.splitNotes(HCTag.stripPasted(text)) }
+        #expect(took < .seconds(5))
     }
 
     @Test func slashCommandIsANote() {
