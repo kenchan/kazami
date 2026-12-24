@@ -128,8 +128,8 @@ import Testing
     }
 
     @Test func filesTheRulesDidNotMakeAreLeftAlone() {
-        #expect(Templates.sharedRules.contains("この決まりに沿って作った .md（generated の by が `kazami/` で始まる）と、そこから本文でつないだ添付、これから作るものに当てはめる。shared/ にあるそれ以外のファイルは、頼まれなければ変えない・消さない（frontmatter も足さない）"))
-        #expect(Templates.sharedRules.contains("その文書のものではない同じ名前のフォルダが既にあれば、末尾に -2 を付けた名前にする"))
+        #expect(Templates.sharedRules.contains("この決まりに沿って作った .md（generated の by が `kazami/` で始まる）と、エージェントがその文書のために shared/attachments/ に作った添付（ユーザーが置いたファイルは、文書からつないでいても含めない）、これから作るものに当てはめる。shared/ にあるそれ以外のファイルは、頼まれなければ変えない・消さない（frontmatter も足さない）"))
+        #expect(Templates.sharedRules.contains("その文書のものではない同じ名前のフォルダが既にあれば、添付のフォルダ名の末尾に空いている番号（-2、-3…）を付ける"))
     }
 
     @Test func filesTheAgentKeepsForItselfGoOutsideShared() {
