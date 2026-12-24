@@ -57,18 +57,29 @@ public struct ReplyTarget: Equatable, Sendable {
 
     static let quoteLimit = 60
 
-    /// The line of a question's body that asks it: the last one ending in a question mark,
-    /// else the last line.
+    /// The line of a question's body that asks it, cut to a length that fits a quote.
     public static func quote(_ body: String) -> String {
-        let lines = body.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        let line = lines.last { $0.hasSuffix("？") || $0.hasSuffix("?") } ?? lines.last ?? ""
-        let plain = line.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
-        guard plain.count > quoteLimit else { return plain }
-        return String(plain.prefix(quoteLimit - 1)) + "…"
+        cut(asking(body))
+    }
+
+    static func cut(_ line: String) -> String {
+        line.count > quoteLimit ? String(line.prefix(quoteLimit - 1)) + "…" : line
+    }
+
+    static func plain(_ line: String) -> String {
+        line.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "").trimmingCharacters(in: .whitespaces)
+    }
+
+    /// The last line of a question's body that ends in a question mark, else its last line.
+    /// A line that takes back another question is neither.
+    static func asking(_ body: String) -> String {
+        let lines = body.split(separator: "\n").map { plain(String($0)) }
+            .filter { !$0.isEmpty && !$0.hasPrefix(Withdrawal.marker) }
+        return lines.last { $0.hasSuffix("？") || $0.hasSuffix("?") } ?? lines.last ?? ""
     }
 }
 
-/// Where an agent reply's 【選択肢】 stand.
+/// Where the options of an agent's reply stand.
 public enum QuestionState: Equatable, Sendable {
     case open
     case answered(String)
@@ -76,6 +87,31 @@ public enum QuestionState: Equatable, Sendable {
     case closed
     /// Left a day without an answer; whatever it asked has likely moved on.
     case expired
+    /// The agent asked it again in a later question.
+    case replaced
+    /// The agent took it back.
+    case withdrawn
+    /// A suggestion the user talked past.
+    case passed
+
+    /// Whether an answer from the bubble still goes to the agent.
+    public var takesAnswer: Bool {
+        switch self {
+        case .open, .replaced, .withdrawn, .passed: true
+        case .answered, .closed, .expired: false
+        }
+    }
+
+    public enum Options: Equatable, Sendable {
+        case answerable, readOnly, folded
+    }
+
+    /// What the bubble shows of the options. `writing` is whether the question's field has the
+    /// cursor or text, which keeps it open when it would fold.
+    public func options(expanded: Bool, writing: Bool) -> Options {
+        if takesAnswer, self == .open || expanded || writing { return .answerable }
+        return expanded ? .readOnly : .folded
+    }
 }
 
 /// What the lead did in a question's own bubble, kept so it shows after a restart.
@@ -110,7 +146,7 @@ extension Conversation {
     // Why not close a question the agent asks again with the same options: generic
     // options (「進める」「今はいい」) recur on unrelated questions and would close them unseen.
     public func questionState(of question: ChatMessage, records: QuestionRecords = QuestionRecords(), now: Date = Date()) -> QuestionState? {
-        guard question.speaker == .agent, Choices.parse(question.text) != nil,
+        guard question.speaker == .agent, let choices = Choices.parse(question.text),
               let at = messages.firstIndex(where: { $0.id == question.id })
         else { return nil }
         let later = messages[(at + 1)...]
@@ -126,8 +162,35 @@ extension Conversation {
         }
         if records.closed.contains(question.id) { return .closed }
         if let asked = question.timestamp, now.timeIntervalSince(asked) > Self.questionLifetime { return .expired }
+        if let settled = settledByAgent[question.id] { return settled }
+        if choices.isSuggestion, pending.contains(where: { !$0.isFailed }) || later.contains(where: { $0.speaker == .user }) { return .passed }
         return .open
     }
+
+    /// Takes in what a reply of the agent does to the questions before it.
+    // Why not look past the last question for one still open: asking on from an answered
+    // question would then fold an older one the user has not dealt with.
+    // Why not work it out in questionState: it runs for every bubble on every redraw, and
+    // would read all later replies each time. Why not keep it in questions.json: the
+    // transcript says it, and is read again at launch.
+    mutating func settleQuestions(with reply: ChatMessage) {
+        for readings in Withdrawal.questions(in: reply.text) {
+            // Why not every reading: a question that quotes another one would take that back too.
+            let found = readings.map { quoted in
+                questions.filter { [$0.line, ReplyTarget.cut($0.line)].map(Withdrawal.key).contains(quoted) }
+            }.first { !$0.isEmpty }
+            for asked in found ?? [] { settledByAgent[asked.id] = .withdrawn }
+        }
+        guard let choices = Choices.parse(reply.text) else { return }
+        if choices.continuesEarlier, let last = questions.last(where: { !$0.isSuggestion }), settledByAgent[last.id] == nil { settledByAgent[last.id] = .replaced }
+        questions.append(AskedQuestion(id: reply.id, line: ReplyTarget.asking(choices.body), isSuggestion: choices.isSuggestion))
+    }
+}
+
+struct AskedQuestion: Sendable {
+    let id: String
+    let line: String
+    let isSuggestion: Bool
 }
 
 public struct QuestionStore: Sendable {

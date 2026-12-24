@@ -1,28 +1,86 @@
 import Foundation
 
-/// Options the agent offers at the end of a reply, under a line that is only the marker.
+/// Options the agent offers at the end of a reply, under a line that is only a marker.
 public struct Choices: Equatable, Sendable {
+    /// Over a question the agent needs an answer to.
     public static let marker = "【選択肢】"
+    /// Over a suggestion that can go unanswered. It folds once the user talks on.
+    public static let suggestionMarker = "【次の一手】"
+    /// After `marker`, says the question asks the one before it again.
+    static let continuation = "前の問いの続き"
 
     /// The reply without the options.
     public var body: String
     public var options: [String]
+    public var isSuggestion = false
+    /// The question takes the place of the one before it.
+    public var continuesEarlier = false
+
+    private struct Mark {
+        var isSuggestion = false
+        var continuesEarlier = false
+
+        init?(line: String) {
+            let line = line.trimmingCharacters(in: .whitespaces)
+            switch line {
+            case marker: break
+            case suggestionMarker: isSuggestion = true
+            default:
+                guard line.hasPrefix(marker),
+                      line.dropFirst(marker.count).trimmingCharacters(in: CharacterSet(charactersIn: "（）()：:・、 \u{3000}")) == continuation
+                else { return nil }
+                continuesEarlier = true
+            }
+        }
+    }
 
     // Why a marker instead of reading any closing list as options: replies often end
     // with a plain list of findings, which must not turn into buttons.
     public static func parse(_ text: String) -> Choices? {
         let lines = text.components(separatedBy: "\n")
-        guard let at = lines.lastIndex(where: { $0.trimmingCharacters(in: .whitespaces) == marker }) else { return nil }
+        guard let at = lines.lastIndex(where: { Mark(line: $0) != nil }), let mark = Mark(line: lines[at]) else { return nil }
         var options: [String] = []
+        var withdrawals: [String] = []
         for line in lines[(at + 1)...] {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty { continue }
+            if trimmed.hasPrefix(Withdrawal.marker) {
+                withdrawals.append(line)
+                continue
+            }
             guard trimmed.hasPrefix("- ") else { return nil }
             let option = trimmed.dropFirst(2).trimmingCharacters(in: .whitespaces)
             if !option.isEmpty { options.append(option) }
         }
         guard !options.isEmpty else { return nil }
-        let body = lines[..<at].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        return Choices(body: body, options: options)
+        let body = (lines[..<at] + withdrawals).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return Choices(body: body, options: options, isSuggestion: mark.isSuggestion, continuesEarlier: mark.continuesEarlier)
+    }
+}
+
+/// A line in the agent's reply that takes back a question it asked: `【取り下げ】「問いの文」`.
+public enum Withdrawal {
+    public static let marker = "【取り下げ】"
+
+    /// For each question the reply takes back, the keys it may have, likeliest first: the quote
+    /// may have 「」 in it, or a note after it. Lines in a ``` block only show the form.
+    static func questions(in text: String) -> [[String]] {
+        var fenced = false
+        return text.components(separatedBy: "\n").compactMap { line -> [String]? in
+            let line = line.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("```"), !line.dropFirst(3).contains("```") { fenced.toggle() }
+            guard !fenced, line.hasPrefix(marker) else { return nil }
+            let quoted = line.dropFirst(marker.count).trimmingCharacters(in: .whitespaces)
+            var readings = [quoted]
+            if quoted.hasPrefix("「") {
+                readings += quoted.indices.reversed().filter { quoted[$0] == "」" }.map { String(quoted[..<$0].dropFirst()) }
+            }
+            return readings.map(key).filter { !$0.isEmpty }
+        }
+    }
+
+    /// A question's line without what an agent quoting it from memory gets wrong.
+    static func key(_ line: String) -> String {
+        ReplyTarget.plain(line).replacingOccurrences(of: "?", with: "？").trimmingCharacters(in: CharacterSet(charactersIn: "。 "))
     }
 }

@@ -164,10 +164,10 @@ final class AgentSession: ObservableObject {
     }
 
     /// An answer from a question's own bubble. Only the latest question gets the bare answer.
-    /// Returns false when the answer was not taken: no text, no agent yet, or a question no longer open.
+    /// Returns false when the answer was not taken: no text, no agent yet, or a question that takes no answer any more.
     func choose(_ answer: String, for question: ChatMessage) -> Bool {
         let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, address != nil, questionState(of: question) == .open else { return false }
+        guard !text.isEmpty, address != nil, questionState(of: question)?.takesAnswer == true else { return false }
         let time = Self.timeFormatter.string(from: question.timestamp ?? Date())
         let sent = ReplyTarget.outgoing(text, to: question, isLatest: answerableMessageID == question.id, time: time)
         questionRecords.answers[question.id] = QuestionRecords.Answer(answer: text, sent: sent)

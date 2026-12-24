@@ -182,7 +182,12 @@ struct ChatView: View {
 
     /// Moves only as far as it takes to show all of the view with this id.
     private func reveal(_ id: String, _ proxy: ScrollViewProxy) {
-        DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) } }
+        // Why not once: the options may not be laid out yet, and the chat would stay where it is.
+        for delay in [0, 0.2] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
+            }
+        }
     }
 
     private func replyDraft(for message: ChatMessage) -> ReplyDraft {
@@ -783,9 +788,9 @@ struct FreeReplyField: View {
     }
 }
 
-/// The options under an agent's reply, sent as the user's answer when pressed. They stay
-/// pressable until answered from this bubble, closed or a day old; after that one line
-/// says what happened, and opens to the options with the chosen one marked.
+/// The options under an agent's reply, sent as the user's answer when pressed. Once
+/// answered, closed, a day old or passed by, one line says what happened. It opens to the
+/// options: to press while the question still takes an answer, else with the chosen one marked.
 struct ChoiceButtons: View {
     let options: [String]
     let state: QuestionState
@@ -800,37 +805,60 @@ struct ChoiceButtons: View {
         VStack(alignment: .leading, spacing: 10) {
             switch state {
             case .open:
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                        Button { _ = onChoose(option) } label: { label(option) }
-                            .buttonStyle(ChoiceButtonStyle())
-                    }
-                    Button(action: onClose) {
-                        Label("もういい（何も送らずに閉じる）", systemImage: "xmark")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(ChoiceButtonStyle())
-                    .help("この問いには答えずに閉じます。エージェントには何も届きません")
-                }
-                FreeReplyField(placeholder: "ほかの答えを書く（この問いへの答えとして届きます）", reply: reply, onSend: onChoose)
+                EmptyView()
             case .answered(let answer):
                 outcome(answer, symbol: "checkmark.circle.fill", tint: .accentColor).accessibilityLabel("答えた: \(answer)")
             case .closed:
                 outcome("答えずに閉じた", symbol: "xmark.circle")
             case .expired:
                 outcome("答えないまま1日たったので閉じた", symbol: "clock")
+            case .replaced:
+                outcome("別の問いに置き換わった", symbol: "arrow.turn.down.right")
+            case .withdrawn:
+                outcome("エージェントが取り下げた", symbol: "minus.circle")
+            case .passed:
+                outcome("選ばずに先へ進んだ", symbol: "arrow.right.circle")
             }
-            if state != .open, expanded {
+            switch shown {
+            case .answerable:
+                answering
+            case .readOnly:
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                         label(option, mark: chosen == option ? "checkmark.circle.fill" : nil)
                             .modifier(ChoiceChrome(emphasis: chosen == option ? .chosen : .faded))
                     }
                 }
+            case .folded:
+                EmptyView()
             }
+        }
+        .onChange(of: state) { _, new in
+            // Why not at every change: a question opened to answer would close under the pointer
+            // when the agent takes it back.
+            if !new.takesAnswer || new == .open { expanded = false }
         }
         .padding(.top, state == .open ? 10 : 4)
         .padding(.bottom, 2)
+    }
+
+    private var writing: Bool { state.takesAnswer && (reply.focused || !reply.text.isEmpty) }
+    private var shown: QuestionState.Options { state.options(expanded: expanded, writing: writing) }
+
+    @ViewBuilder private var answering: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                Button { _ = onChoose(option) } label: { label(option) }
+                    .buttonStyle(ChoiceButtonStyle())
+            }
+            Button(action: onClose) {
+                Label("もういい（何も送らずに閉じる）", systemImage: "xmark")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(ChoiceButtonStyle())
+            .help("この問いには答えずに閉じます。エージェントには何も届きません")
+        }
+        FreeReplyField(placeholder: "ほかの答えを書く（この問いへの答えとして届きます）", reply: reply, onSend: onChoose)
     }
 
     private var chosen: String? {
@@ -845,22 +873,28 @@ struct ChoiceButtons: View {
         }
     }
 
-    private func outcome(_ text: String, symbol: String, tint: Color = .secondary) -> some View {
-        Button {
-            expanded.toggle()
-            if expanded { onExpand() }
-        } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: symbol).foregroundStyle(tint).accessibilityHidden(true)
-                Text(text).lineLimit(expanded ? nil : 1).multilineTextAlignment(.leading)
-                Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.subheadline).foregroundStyle(.secondary)
+    @ViewBuilder private func outcome(_ text: String, symbol: String, tint: Color = .secondary) -> some View {
+        let line = HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: symbol).foregroundStyle(tint).accessibilityHidden(true)
+            Text(text).lineLimit(shown == .folded ? 1 : nil).multilineTextAlignment(.leading)
+            if !writing {
+                Image(systemName: shown == .folded ? "chevron.right" : "chevron.down").font(.subheadline).foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityValue(expanded ? "選択肢を表示中" : "選択肢は畳んである")
-        .help(expanded ? "押すと選択肢を畳みます" : "押すと元の選択肢を開きます")
+        if writing {
+            line
+        } else {
+            Button {
+                expanded.toggle()
+                if expanded { onExpand() }
+            } label: {
+                line.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(shown != .folded ? "選択肢を表示中" : state.takesAnswer ? "選択肢は畳んである。まだ答えられる" : "選択肢は畳んである")
+            .help(shown != .folded ? "押すと選択肢を畳みます" : state.takesAnswer ? "押すと選択肢を開きます。まだ答えられます" : "押すと元の選択肢を開きます")
+        }
     }
 }
 

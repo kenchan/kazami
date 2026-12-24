@@ -28,6 +28,9 @@ public struct Conversation: Sendable {
     /// suggestion not shown before. The record of a message that waits in
     /// the chat is not one: it takes that message's place.
     public private(set) var arrived = 0
+    var questions: [AskedQuestion] = []
+    /// Questions the agent asked again or took back.
+    var settledByAgent: [String: QuestionState] = [:]
     private var heartbeatTurn: [ChatMessage]?
     private var heartbeatPrompt: ChatMessage?
 
@@ -139,6 +142,7 @@ public struct Conversation: Sendable {
                 if let shown { pending.remove(at: shown) }
                 if !contains(message.id) {
                     if shown == nil { add(message) } else { messages.append(message) }
+                    if message.speaker == .agent { settleQuestions(with: message) }
                 }
             }
         }

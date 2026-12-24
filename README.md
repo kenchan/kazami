@@ -83,11 +83,19 @@ them again. 「もういい」 closes a question without sending anything; answe
 questions are kept in `~/kazami/.kazami/questions.json`. A question left
 unanswered for a day closes by itself.
 
+Some questions fold before that, and still take an answer when opened:
+
+- Options under `【次の一手】` instead are a suggestion that can go unanswered. They fold
+  once you say something else.
+- `【選択肢】前の問いの続き` asks the question before it again, and folds that one.
+- A line `【取り下げ】「問いの文」` takes back the question it quotes.
+
 The section 「次の一手」 of the home's `CLAUDE.md` asks the agent to end every
 reply with one next step for you, as options when a press or a word is enough.
 Kazami adds the section at launch to a home that does not have it, and does not
 change a `soul.md` that is already there, but the section wins over it on how a
-reply ends. To turn it off, keep the heading and write your own rule under it; a
+reply ends. The section also says when to use which marker; in a home that has the older
+line about `【選択肢】` as Kazami wrote it, that line is replaced. To turn it off, keep the heading and write your own rule under it; a
 section that is deleted comes back at the next launch.
 
 ## Links in messages
