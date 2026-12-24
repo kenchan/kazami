@@ -15,7 +15,7 @@ stops watches by talking to the agent.
 > **カザミ**: Slack は、今つながっているコネクタで見られる。こう入れるつもり。
 > - 見る: 自分へのメンション、DM、発言したスレッドへの返事、社外の人がいるチャンネルの全員あて
 > - 見ない: お知らせだけのもの、もう返したもの
-> - いつ: 平日の 9:00〜19:00 に15分ごと。見るたびにトークンを使う（1日およそ40回）
+> - いつ: 平日の 9:00〜19:00 に15分ごと。見るたびにトークンを使う（1日およそ40回）。始まりは7分ほど遅れることがある
 > - 読むだけ。返信・既読・リアクションはしない
 >
 > これで入れていい？
@@ -25,7 +25,7 @@ stops watches by talking to the agent.
 >
 > **カザミ**: 入れて、1回目を試している。
 >
-> **Slack の見張り** (a bubble): 返事が要るものが2件。…
+> **見張り・Slack** (a bubble): 返事が要るものが2件。…
 >
 > **User**: 朝会の連絡は知らせないで
 >
@@ -46,6 +46,10 @@ stops watches by talking to the agent.
   keeps it and the script up to date. A short section 「見張り」 in the home's `CLAUDE.md` points to it.
 
 ## Decisions
+
+**The agent gives a time as a range.** Claude Code starts a recurring task up to half its interval
+late, 30 minutes at most. These are its defaults, and the README and `WATCHES.md` name them. The
+script takes a run that late as in time.
 
 **One child, not one for each watch.** The patrols already run this way. The SessionStart hook brings
 the child back when the agent starts, and `hc run --keep` brings it back after a crash or a

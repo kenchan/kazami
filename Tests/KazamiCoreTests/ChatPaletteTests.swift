@@ -23,7 +23,7 @@ import Testing
         }
     }
 
-    @Test(arguments: [ChatPalette.faint, ChatPalette.warning, ChatPalette.link, ChatPalette.actions, ChatPalette.improve, ChatPalette.routine])
+    @Test(arguments: [ChatPalette.faint, ChatPalette.warning, ChatPalette.link, ChatPalette.actions, ChatPalette.improve, ChatPalette.routine, ChatPalette.watch])
     func textIsReadableOnTheGroundAndOnEveryBubble(shade: ChatPalette.Shade) {
         for back in [ChatPalette.ground.dark, ChatPalette.bubble.dark, ChatPalette.quiet.dark, ChatPalette.header.dark, picked(dark: true)] { #expect(contrast(shade.dark, back) >= 4.5) }
         for back in [ChatPalette.ground.light, ChatPalette.bubble.light, ChatPalette.quiet.light, ChatPalette.header.light, picked(dark: false)] { #expect(contrast(shade.light, back) >= 4.5) }
@@ -75,5 +75,7 @@ import Testing
         #expect(ChatPalette.kind(of: finding(.actions)) == ChatPalette.actions && ChatPalette.kind(of: nil) == ChatPalette.actions)
         #expect(ChatPalette.kind(of: finding(.improve)) == ChatPalette.improve)
         #expect(ChatPalette.kind(of: finding(.actions, title: "朝のブリーフィング")) == ChatPalette.routine)
+        let watch = PatrolFinding(id: "x", at: Date(), reasons: [], text: "t", title: "Slack の見張り", logPath: "patrol-log/watches.md")
+        #expect(ChatPalette.kind(of: watch) == ChatPalette.watch)
     }
 }

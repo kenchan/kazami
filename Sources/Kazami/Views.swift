@@ -1250,7 +1250,7 @@ struct FindingBubble: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
-                Label(finding.map { ($0.title == nil ? "見回り・" : "ルーチン・") + $0.displayTitle } ?? "見回り", systemImage: icon)
+                Label(finding?.heading ?? "見回り", systemImage: icon)
                     .font(.subheadline.bold()).foregroundStyle(kindColor)
                 MessageText(text: message.text)
                 if let action = finding?.action { ActionLine(action: action).padding(.top, 6) }
@@ -1325,6 +1325,7 @@ extension FindingBubble {
 
     var icon: String {
         guard let finding else { return "binoculars" }
+        if finding.isWatch { return "eye" }
         if finding.title != nil { return "clock" }
         return finding.kind == .improve ? "wand.and.stars" : "binoculars"
     }
