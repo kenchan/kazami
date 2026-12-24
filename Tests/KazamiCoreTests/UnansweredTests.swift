@@ -30,6 +30,18 @@ import Testing
         #expect(u.suggestions.first?.line == "PR が止まっています。")
     }
 
+    @Test func aSuggestionIsListedWithWhatItDoesAndANoticeIsNot() {
+        let at = Date()
+        let suggestion = PatrolFinding(id: "s", at: at, reasons: [], text: "提案", action: "消す")
+        let notice = PatrolFinding(id: "n", at: at, reasons: [], text: "知らせ", notice: true)
+        let old = PatrolFinding(id: "o", at: at.addingTimeInterval(-1), reasons: [], text: "前の形")
+        let known = Dictionary(uniqueKeysWithValues: [suggestion, notice, old].map { ($0.message.id, $0) })
+        var c = Conversation()
+        known.values.forEach { c.addFinding($0.message) }
+        let found = c.unanswered(finding: { known[$0.id] }) { _ in false }.suggestions
+        #expect(found.map(\.line) == ["提案", "前の形"] && found.map(\.action) == ["消す", nil])
+    }
+
     @Test func whatIsSettledIsNotListed() {
         var c = sample()
         #expect(ids(c, records: QuestionRecords(closed: ["b"]), answered: ["patrol-1"]) == [["c", "a"], []])

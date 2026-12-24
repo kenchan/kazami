@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: scripts/install-app [--dry-run] [<pr>@<reviewed sha>...]
+# Usage: scripts/install-app [--dry-run] [<pr>@<sha>...]
 #        scripts/install-app [--dry-run] --rollback
 #
 # Merges the pull requests in the order given, updates main, tests, builds, and
@@ -77,7 +77,7 @@ look_at() {
 
 check_pr() {
     look_at "$1"
-    [ "$head" = "$2" ] || die "the head of #$1 is $head, not the reviewed $2"
+    [ "$head" = "$2" ] || die "the head of #$1 is $head, not the given $2"
     case $state in
     MERGED) ;;
     OPEN)

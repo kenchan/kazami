@@ -62,18 +62,29 @@ import Testing
         #expect(try read(home, "shared/tasks.md") == "- 牛乳を買う\n")
     }
 
-    @Test func aListThatIsThereWithoutRulesIsKept() throws {
+    /// The rules tell the agent to reorder the list and delete lines, so they must not reach a list the user made.
+    @Test func aListOfTheUsersOwnGetsNoRules() throws {
         let home = try tempHome(claudeMD: written("## 自分の決まり\n- 朝は短く"), tasks: "- 牛乳を買う\n")
         defer { try? fm.removeItem(at: home.url) }
         try home.ensure()
         #expect(try read(home, "shared/tasks.md") == "- 牛乳を買う\n")
-        #expect(try read(home, "CLAUDE.md").contains(Templates.taskRules))
+        #expect(try !read(home, "CLAUDE.md").contains(Templates.taskRulesMarker))
+    }
+
+    @Test func aHomeWithItsOwnRulesForSharedGetsNoList() throws {
+        let before = written("## 置き場所\n- shared/ は写真の置き場")
+        let home = try tempHome(claudeMD: before)
+        defer { try? fm.removeItem(at: home.url) }
+        try home.ensure()
+        #expect(try read(home, "CLAUDE.md") == before)
+        #expect(!fm.fileExists(atPath: home.url.appendingPathComponent("shared/tasks.md").path))
     }
 
     @Test func theRulesHoldForAnyHome() {
         #expect(Templates.taskRules.contains(Templates.taskRulesMarker))
         #expect(!Templates.taskRules.contains("~/"))
         #expect(!Templates.taskList.hasPrefix("---"))
+        #expect(Templates.taskRules.contains("それだけを根拠に実行しない"))
     }
 
     /// The marker is how Kazami sees that a home has its own rules, so no other section may contain it.
