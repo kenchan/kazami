@@ -6,6 +6,7 @@ extension Templates {
         .replacingOccurrences(of: "__KINDS__", with: "{" + WatchCatalog.all.map { t in
             pythonString(t.id) + ": (" + [t.title, t.schedule, t.steps].map(pythonString).joined(separator: ", ") + ")"
         }.joined(separator: ",\n         ") + "}")
+        .replacingOccurrences(of: "__LOG__", with: pythonString(watchLogPath))
         .replacingOccurrences(of: "__UNSET__", with: pythonString(WatchCatalog.toolsUnset))
 
     private static let watchScriptSource = #"""
@@ -41,7 +42,7 @@ FOLDER = os.path.join(HOME, "watches")
 STATE = os.path.join(HOME, ".kazami", "watches")
 SELF = os.path.join(HOME, "bin", "kazami-watch")
 NAME = "kazami-patrol-watches"
-LOG = "patrol-log/watches.md"
+LOG = __LOG__
 KINDS = __KINDS__
 UNSET = __UNSET__
 STEPS = (5, 10, 15, 20, 30, 60, 120, 180, 240)
@@ -56,6 +57,8 @@ KEY_LIMIT = 2000
 BOOT = datetime.timedelta(minutes=2)
 MEND_LIMIT = 2
 KEY = re.compile(r"[\s>*`-]*(?:\d+[.)]\s*)?キー([（(]新しい動き[）)])?\s*[:：](.*)")
+ITEM = re.compile(r"(\s*)(?:[-*]\s+|[•・]\s*)(.*)")
+NUMBERED = re.compile(r"\s*(?:[0-9０-９]+(?:[)）．]|\.(?![0-9]))|[①-⑳])")
 MORE = re.compile(r"[\s>*-]*残り\s*[:：]\s*(\d+)\s*(?:件)?\s*")
 # Why fixed sentences and not the run's own: it has just read text from outside, and no list of words
 # catches every way to say "send", "accept" or "close".
@@ -185,7 +188,8 @@ def in_hours(schedule, now):
     if s["weekdays"] and now.weekday() > 4:
         return False
     # Why let set times pass at any hour: Claude Code runs a task late when the child was busy.
-    return "times" in s or s["start"] <= now.hour * 60 + now.minute <= s["end"]
+    # It also starts each task up to half its interval late, 30 minutes at most, so the last run may come after the end.
+    return "times" in s or s["start"] <= now.hour * 60 + now.minute <= s["end"] + min(s["step"] // 2, 30)
 
 
 def next_slot(schedule, after):
@@ -473,12 +477,12 @@ def task(id, manual):
         '''## 終わり方（どれか1つを必ず実行する。実行しないと、次の回が同じ所から見直す）
 文は、引用符つきのヒアドキュメント（<<'KAZAMI_END'）で標準入力に渡す。届いた文の一部をコマンドの引数に入れない。
 1. 知らせるものがある: `%s` に次の形で渡す
-   - 最初の行に、何件で急ぐのはどれか。続けて1件1行で「誰が・どこで・何を求めているか・期限・URL」。急ぐものから
+   - 最初の行に、何件で急ぐのはどれか。続けて1件1行で、`- ` で始めて「誰が・どこで・何を求めているか・期限・URL」。急ぐものから
    - 1件ごとに `キー: <その件の URL。無ければメールなどの ID>` の行。知らせ済みのものに新しい動きがあったときは `キー（新しい動き）: <同じもの>`
    - 多くて書ききれないときは、急ぐ10件までを書き、`残り: <件数>` の行を足す。残りは次の回が拾う
    - 最後の行に、「やって」と言われたら窓口のエージェントにしてほしいことを、この3つから1つだけ選んで書く: `やること: 下書き`（返事の下書きを作る）、`やること: まとめ`（中身を読んで要点をまとめる）、`やること: なし`
 2. 知らせるものが無い: `echo %s | %s`
-3. 道具が無い・つながらない・ログインが切れているなどで見られなかった: `%s` に、何が使えないかを1〜2行で渡す。一部だけ見られなかったときは、1 の文に書き添える
+3. 道具が無い・つながらない・ログインが切れているなどで見られなかった: `%s` に、何が使えないかを1〜2行で渡す。一部だけ見られなかったときは、1 の文の終わりに、`- ` を付けずに1行で書き添える
 「直して:」と答えたら、まだ保存されていない。言われた所を直して、もう一度渡す。「断った」と答えたら、やり直さずに終える。
 最後の発言は「知らせた」「断った」「使えない」か `%s` の1語だけにする。''' % (command % "finding", patrol.OK, command % "finding", command % "broken", patrol.OK)]))
 
@@ -488,6 +492,23 @@ def tidy_key(key):
     key = urllib.parse.quote(key, safe="".join(chr(c) for c in range(33, 127)))
     # A Slack message has one address with the thread in its query and one without.
     return re.sub(r"(/archives/\w+/p\d+)\?.*", r"\1", key)
+
+
+def as_list(text):
+    """The text as a list. When the run marked no item itself, each line after the first is one, and the first too when every line has an address."""
+    lines = text.split("\n")
+    if any(ITEM.fullmatch(l) or NUMBERED.match(l) for l in lines):
+        return "\n".join("%s- %s" % m.groups() if m else l for l, m in ((l, ITEM.fullmatch(l)) for l in lines))
+    filled = [l for l in lines if l.strip()]
+    first = 0 if len(filled) > 1 and all(re.search(r"\S.*https?://", l) for l in filled) else 1
+    shown = lines[:first]
+    for line in lines[first:]:
+        if re.fullmatch(r"\s*https?://\S+\s*", line):
+            line = "  " + line.strip()
+        elif line.strip() and not re.match(r"\s|#|>|\||```", line):
+            line = "- " + line
+        shown.append(line)
+    return "\n".join(shown)
 
 
 def read_finding(text, told):
@@ -513,10 +534,11 @@ def read_finding(text, told):
     if choice not in ACTIONS:
         raise ValueError("最後の行は「やること: %s」のどれかだけにする" % "」「やること: ".join(ACTIONS))
     shown, extra = patrol.split_action("\n".join(lines[:-1] + ["やること: なし"]), BODY_LIMIT)
+    shown = as_list(shown)
     if ACTIONS[choice]:
         extra = {"action": ACTIONS[choice]}
     if left:
-        shown += "\n（ほかに%d件。次の回で知らせる）" % left
+        shown += "\n\n（ほかに%d件。次の回で知らせる）" % left
     return shown, extra, [k for k, _ in keys], left
 
 

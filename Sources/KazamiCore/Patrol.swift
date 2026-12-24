@@ -154,6 +154,15 @@ public struct PatrolFinding: Codable, Equatable, Identifiable, Sendable {
         return logPath
     }
     public var isBriefing: Bool { routines != nil }
+    /// Found by a watch. Told by its log, which bubbles saved by an earlier version have too.
+    public var isWatch: Bool { title != nil && log == Templates.watchLogPath }
+    /// The line above the text: what found it, and its title.
+    public var heading: String {
+        guard isWatch else { return (title == nil ? "見回り・" : "ルーチン・") + displayTitle }
+        let kind = "見張り", ending = "の\(kind)"
+        let name = displayTitle.hasSuffix(ending) ? displayTitle.dropLast(ending.count).trimmingCharacters(in: .whitespaces) : displayTitle
+        return name.isEmpty || name == kind ? kind : "\(kind)・\(name)"
+    }
     public var isNotice: Bool { notice == true }
     var noun: String { isNotice ? "知らせ" : "提案" }
 

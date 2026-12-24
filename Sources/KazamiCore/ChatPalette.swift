@@ -49,6 +49,7 @@ public enum ChatPalette {
     public static let actions = Shade(light: 0x006C7A, dark: 0x6FD6E4)
     public static let improve = Shade(light: 0x7A35A8, dark: 0xDFB3F7)
     public static let routine = Shade(light: 0x1E6E34, dark: 0x7FDC95)
+    public static let watch = Shade(light: 0xA3245E, dark: 0xFFB0CF)
 
     /// The bar of a question that waits. Redder than the frame of a picked bubble and lighter than `warning`.
     public static let waiting = Shade(light: 0xE05A00, dark: 0xFF8A2B)
@@ -65,6 +66,7 @@ public enum ChatPalette {
     /// The color of a suggestion's kind. One without a finding is from the waiting patrol.
     public static func kind(of finding: PatrolFinding?) -> Shade {
         guard let finding else { return actions }
+        if finding.isWatch { return watch }
         if finding.title != nil { return routine }
         return finding.kind == .improve ? improve : actions
     }
