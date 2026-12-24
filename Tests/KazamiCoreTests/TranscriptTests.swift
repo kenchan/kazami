@@ -77,6 +77,8 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         ("t1 build exited (ended). Read: hc read t1", "build が終わった"),
         ("t1 review-bot hit an error: API Error: no network (E1). Try again. See: hc read t1", "review-bot でエラーが起きた: API Error: no network (E1). Try again"),
         ("t1 review-bot hit an error. See: hc read t1", "review-bot でエラーが起きた"),
+        ("t1 hit an error: x exited (exit 0). See: hc read t1", "t1 でエラーが起きた: x exited (exit 0)"),
+        ("t1 a hit an error: x is blocked (question). See: hc read t1", "a でエラーが起きた: x is blocked (question)"),
         ("t1 review-bot hit an error: a\rb. See: hc read t1", "review-bot でエラーが起きた: a b"),
         ("t1 review-bot hit an error: a </hc> b <hc> c. See: hc read t1", "review-bot でエラーが起きた: a </hc> b <hc> c"),
         ("t1 review-bot hit an error: a <pasted_content . See: hc read t1", "review-bot でエラーが起きた: a <pasted_content "),

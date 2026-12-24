@@ -257,7 +257,7 @@ enum HCTag {
     private static let toLastEnd = knownNote(repeating: "{1,20}")
     private static func knownNote(repeating count: String) -> NSRegularExpression {
         try! NSRegularExpression(pattern: #"""
-            <hc>(?<address>[^\s<>]{1,200})(?:\ (?<name>[^\n]{1,255}?))?
+            <hc>(?<address>[^\s<>]{1,200})(?:\ (?<name>[^\n]{1,255}?))??
             \ (?:is\ blocked\ \((?<blocked>[^()\n]{0,200})\)|(?<failed>hit\ an\ error)(?::\ (?<error>[^\n]{1,1000}))?|exited\ \((?<exited>[^()\n]{0,200})\))\.
             (?:\ (?:See|Read):\ hc\ read\ \k<address>|\ Last\ lines:\n(?:[^\n]{0,1000}+\n)\#(count)Read:\ hc\ read\ \k<address>)</hc>
             """#, options: .allowCommentsAndWhitespace)
