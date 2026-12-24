@@ -52,9 +52,27 @@ public enum Delivery {
     }
 }
 
+/// How long a running agent has had no transcript.
+public struct TranscriptWait: Equatable, Sendable {
+    public static let limit: TimeInterval = 15
+    private var since: Date
+
+    public init(since: Date) {
+        self.since = since
+    }
+
+    /// Whether it has been too long. Time in which Claude Code waits for an answer does not count:
+    /// it has no transcript yet while it asks whether to trust the folder.
+    public mutating func isTooLong(status: AgentStatus?, now: Date) -> Bool {
+        if status?.state == "blocked" { since = now }
+        return now.timeIntervalSince(since) > Self.limit
+    }
+}
+
 public enum RuntimeError: Error, LocalizedError, Equatable {
     case nameTaken(name: String, cwd: String?)
     case notClaude(address: String, agent: String?)
+    case commandNotFound(String)
 
     public var errorDescription: String? {
         switch self {
@@ -62,6 +80,8 @@ public enum RuntimeError: Error, LocalizedError, Equatable {
             return "hc の terminal 名 \(name) は別の場所（\(cwd ?? "不明")）で使われています。kazami.json の terminalName を変えてください"
         case .notClaude(let address, let agent):
             return "\(address) で Claude Code が動いていません（\(agent ?? "シェル")）。端末で開いて claude を起動し直すか、terminal を閉じてください"
+        case .commandNotFound(let program):
+            return "\(program) が見つからないので、エージェントを起動できませんでした。ターミナルで \(program) と打って動くか確かめ、入っていなければ https://code.claude.com/docs の手順で入れてから、Kazami を起動し直してください。動くのにここで見つからないときは、`which \(program)` が答える場所を kazami.json の agentCommand に書いてください"
         }
     }
 }
@@ -71,12 +91,15 @@ public struct HCClaudeRuntime: AgentRuntime {
     public let terminalName: String
     let hc: HCCommands
     let transcriptExists: @Sendable (String) -> Bool
+    let launchPath: @Sendable () async -> String
 
     public init(home: AgentHome, terminalName: String, hc: HCCommands,
-                transcriptExists: (@Sendable (String) -> Bool)? = nil) {
+                transcriptExists: (@Sendable (String) -> Bool)? = nil,
+                launchPath: (@Sendable () async -> String)? = nil) {
         self.home = home
         self.terminalName = terminalName
         self.hc = hc
+        self.launchPath = launchPath ?? { await LaunchPath.current(folder: home.url) }
         self.transcriptExists = transcriptExists ?? { id in
             if let hook = home.hookSessions().first(where: { $0.sessionID == id }) {
                 return FileManager.default.fileExists(atPath: hook.transcriptPath)
@@ -94,18 +117,22 @@ public struct HCClaudeRuntime: AgentRuntime {
             guard existing.cwd.map(resolved) == resolved(homePath) else {
                 throw RuntimeError.nameTaken(name: terminalName, cwd: existing.cwd)
             }
-            guard existing.agent?.hasPrefix("claude") == true else {
+            // hc names the program it started until Claude Code reports its first status: see LaunchPath.command.
+            guard let agent = existing.agent, agent.hasPrefix("claude") || agent == "env" else {
                 throw RuntimeError.notClaude(address: existing.address, agent: existing.agent)
             }
             return existing.address
         }
+        let path = await launchPath()
+        let program = home.loadConfig().agentCommand[0]
+        guard LaunchPath.finds(program, on: path) else { throw RuntimeError.commandNotFound(program) }
         let newSession = UUID().uuidString.lowercased()
         // An agent started again (renamed, or after its pane was closed) goes back where
         // "端末で開く" last showed it; one never shown stays out of the window.
         let space: HerdrSpace? = if let remembered = home.loadState().herdrSpace {
             try? await hc.herdrSpace(remembered: remembered, name: terminalName, folder: homePath)
         } else { nil }
-        let arguments = launchArguments(newSessionID: newSession, herdrSpace: space?.id)
+        let arguments = launchArguments(newSessionID: newSession, herdrSpace: space?.id, path: path)
         // Read after the await, so a heartbeat or routine time saved meanwhile is kept.
         var state = home.loadState()
         if arguments.contains("--session-id") { state.sessionID = newSession }
@@ -119,7 +146,7 @@ public struct HCClaudeRuntime: AgentRuntime {
         return address
     }
 
-    func launchArguments(newSessionID: String = "new-session", herdrSpace: String? = nil) -> [String] {
+    func launchArguments(newSessionID: String = "new-session", herdrSpace: String? = nil, path: String = "/usr/bin:/bin") -> [String] {
         let homePath = home.url.standardizedFileURL.path
         var claude = home.loadConfig().agentCommand
         // Why not `claude --continue`: it exits with "No conversation found" in a
@@ -132,7 +159,7 @@ public struct HCClaudeRuntime: AgentRuntime {
         let herdr = herdrSpace.map { ["--label", "herdr.space=\($0)"] } ?? []
         return ["run", "--bg", "--json", "--no-parent", "--keep",
                 "--name", terminalName, "--label", "kazami.home=\(homePath)"] + herdr
-            + ["--cwd", homePath, "--"] + claude
+            + ["--cwd", homePath, "--"] + LaunchPath.command(claude, path: path)
     }
 
     public func detail(_ address: String) async throws -> TerminalDetail {

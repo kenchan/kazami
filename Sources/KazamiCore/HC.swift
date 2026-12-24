@@ -150,6 +150,7 @@ public enum HCError: Error, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
+        case .notFound("hc"): return "hc（herdr-core）が見つかりません。https://github.com/herdrdev/herdr-core の手順で入れてから、Kazami を起動し直してください"
         case .notFound(let tool): return "\(tool) が見つかりません"
         case .failed(let command, let code, let stderr):
             let detail = (try? JSONSerialization.jsonObject(with: Data(stderr.utf8))) as? [String: Any]
