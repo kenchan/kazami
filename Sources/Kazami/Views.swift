@@ -1310,7 +1310,7 @@ struct SelfImproveRow: View {
                 }
             }
             if settings.enabled, let why = status.stopped {
-                Text("止まっています: \(why) オフにしてからオンにすると、また動きます").font(.caption).foregroundStyle(.red)
+                Text("止まっています: \(why)").font(.caption).foregroundStyle(.red)
             } else if settings.enabled, let last = status.lastRun {
                 Text("最後に動いた時刻: \(last.formatted(date: .numeric, time: .shortened))").font(.caption).foregroundStyle(.secondary)
             }

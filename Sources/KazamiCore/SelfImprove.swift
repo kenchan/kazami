@@ -41,7 +41,7 @@ public struct SelfImproveSettings: Codable, Equatable, Sendable {
 
 /// What bin/kazami-self left about its runs in .kazami/self/state.json.
 public struct SelfImproveStatus: Equatable, Sendable {
-    /// Why it stopped itself, until it is turned off and on again.
+    /// Why it does not run although it is on, and what starts it again.
     public let stopped: String?
     public let lastRun: Date?
 
@@ -49,10 +49,15 @@ public struct SelfImproveStatus: Equatable, Sendable {
         struct Stop: Decodable { let at: String; let why: String }
         struct Run: Decodable { let at: String }
         struct State: Decodable { let stopped: Stop?; let runs: [Run]? }
-        let file = home.url.appendingPathComponent(".kazami/self/state.json")
-        let state = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(State.self, from: $0) }
+        let folder = home.url.appendingPathComponent(".kazami/self")
+        for name in ["state.json", "ledger.json"] {
+            if let data = try? Data(contentsOf: folder.appendingPathComponent(name)), (try? JSONSerialization.jsonObject(with: data)) == nil {
+                return SelfImproveStatus(stopped: "記録（.kazami/self/\(name)）が読めない。直すか消すと、また動く。", lastRun: nil)
+            }
+        }
+        let state = (try? Data(contentsOf: folder.appendingPathComponent("state.json"))).flatMap { try? JSONDecoder().decode(State.self, from: $0) }
         // Both are local times of the same shape, so they sort as text.
-        let stop = state?.stopped.flatMap { stop in settings.since.map { $0 > stop.at } == true ? nil : stop.why }
+        let stop = state?.stopped.flatMap { stop in settings.since.map { $0 > stop.at } == true ? nil : stop.why + " オフにしてからオンにすると、また動く。" }
         return SelfImproveStatus(stopped: stop, lastRun: (state?.runs?.last?.at).flatMap(SelfImproveSettings.stamp.date))
     }
 }
