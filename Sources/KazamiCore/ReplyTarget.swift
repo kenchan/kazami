@@ -210,6 +210,15 @@ extension Conversation {
         return .open
     }
 
+    /// Whether a question gets too old to answer after `start`, and no later than `end`.
+    public func questionExpires(after start: Date, by end: Date) -> Bool {
+        let asked = Set(questions.lazy.map(\.id))
+        return messages.contains { message in
+            guard let at = message.timestamp, asked.contains(message.id) else { return false }
+            return start.timeIntervalSince(at) <= Self.questionLifetime && end.timeIntervalSince(at) > Self.questionLifetime
+        }
+    }
+
     // Only while the answer is on its way or arrived: a failed send, kept or dismissed,
     // leaves the question open so the lead can answer again.
     private func recordedAnswer(to id: String, in later: ArraySlice<ChatMessage>, records: QuestionRecords) -> String? {

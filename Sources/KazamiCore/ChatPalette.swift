@@ -1,7 +1,8 @@
 import AppKit
 
 /// The chat's colors, in light and dark mode. The tests keep each text color at a contrast of 4.5 or
-/// more on the ground, on both kinds of bubble and on a picked bubble.
+/// more on the ground, on both kinds of bubble and on a picked bubble, and each bar at 3 or more on
+/// its bubble and on the ground.
 public enum ChatPalette {
     public struct Shade: Equatable, Sendable {
         public let light: UInt32
@@ -41,9 +42,25 @@ public enum ChatPalette {
     // Why not the accent color: the user may choose any, and the default blue is too dark on a dark bubble.
     public static let link = Shade(light: 0x0058C4, dark: 0x8CCBFF)
 
+    /// The lines between the rows of a table, and what is behind its header.
+    public static let rule = Shade(light: 0xB8B8BD, dark: 0x707076)
+    public static let header = Shade(light: 0xF0F0F2, dark: 0x4A4A50)
+
     public static let actions = Shade(light: 0x006C7A, dark: 0x6FD6E4)
     public static let improve = Shade(light: 0x7A35A8, dark: 0xDFB3F7)
     public static let routine = Shade(light: 0x1E6E34, dark: 0x7FDC95)
+
+    /// The bar of a question that waits. Redder than the frame of a picked bubble and lighter than `warning`.
+    public static let waiting = Shade(light: 0xE05A00, dark: 0xFF8A2B)
+    /// The bar of a report from another agent.
+    public static let report = Shade(light: 0x77777C, dark: 0x96969C)
+
+    /// The bar on the left edge of a message that is not a suggestion of a patrol. `state` is where its
+    /// question stands.
+    public static func bar(of message: ChatMessage, state: QuestionState?) -> Shade? {
+        if case .peer = message.speaker { return report }
+        return message.waitingChoices(in: state) == nil ? nil : waiting
+    }
 
     /// The color of a suggestion's kind. One without a finding is from the waiting patrol.
     public static func kind(of finding: PatrolFinding?) -> Shade {

@@ -169,6 +169,10 @@ the header counts every question that waits and the patrols' suggestions, and li
 goes to its bubble in the chat, opens its options and marks it for some seconds; it is answered
 there. The list itself only closes a question, or says 「今はいい」 to a suggestion.
 
+A bar on the left edge of a bubble says what it is: orange for a question in that list, gray for a
+report from another agent, and the color of its kind for a patrol's suggestion. The orange one goes
+away when the question leaves the list. Options under `【次の一手】` have none.
+
 The section 「次の一手」 of the home's `CLAUDE.md` asks the agent to end every
 reply with one next step for you, as options when a press or a word is enough.
 Kazami adds the section at launch to a home that does not have it, and does not
@@ -190,6 +194,19 @@ own rules and adds neither. Documents and an `index.md` that are already there
 are not changed. Files the agent keeps for its own use go in `~/kazami/.kazami/<purpose>/`,
 not in `shared/`. Kazami makes the index only when it adds the section, and also in a
 folder that `shared` links to. To turn the rules off, keep the heading and write your own under it.
+
+## Tables in messages
+
+A Markdown table (a header, a line like `|---|:-:|`, and rows) is drawn as a table, with the
+styles and links in its cells. Long cells wrap, and a table too wide for its bubble moves
+sideways. Text can be selected across cells, and copies with a tab between them. A cell that a
+spreadsheet would run as a formula, such as `=SUM(A1)`, then copies with a `'` in front; a
+selection inside one cell copies as it is. A selection does not go from the text around a table
+into it; 「テキストをコピー」 in the context menu copies the whole message as it was written.
+
+A table ends at the first line without a `|`, or that starts a quote, a heading, a list item or a
+code block. Tables in a code block or a quote stay as text. A message shows up to 500 cells and
+20,000 characters as tables, and the rest as text.
 
 ## The list of tasks
 

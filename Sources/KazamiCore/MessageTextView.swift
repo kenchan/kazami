@@ -3,6 +3,7 @@ import AppKit
 /// A message's text in the form the text view shows, and back to plain text.
 public enum MessageBody {
     private static let iconMark = NSAttributedString.Key("KazamiLinkIcon")
+    private static let cellMark = NSAttributedString.Key("KazamiCellEnd")
 
     /// The text with its Markdown styles as fonts, and an icon before each link that says where it leads.
     public static func attributed(_ source: AttributedString, color: NSColor, icon: (LinkKind) -> NSTextAttachment?) -> NSAttributedString {
@@ -30,13 +31,44 @@ public enum MessageBody {
         return result
     }
 
-    /// The text of a range, without the link icons.
+    /// The line break that ends a table's cell in the text view.
+    static func cellEnd(isLast: Bool, color: NSColor) -> NSAttributedString {
+        var attributes: [NSAttributedString.Key: Any] = [.font: font(for: []), .foregroundColor: color]
+        attributes[cellMark] = isLast ? "\n" : "\t"
+        return NSAttributedString(string: "\n", attributes: attributes)
+    }
+
+    /// The text of a range, without the link icons, and with a tab between the cells of a table's row.
     public static func plain(_ text: NSAttributedString, in range: NSRange) -> String {
         var result = ""
-        text.enumerateAttribute(iconMark, in: range) { mark, part, _ in
-            if mark == nil { result += (text.string as NSString).substring(with: part) }
+        text.enumerateAttributes(in: range) { attributes, part, _ in
+            if let end = attributes[cellMark] as? String {
+                result += String(repeating: end, count: part.length)
+            } else if attributes[iconMark] == nil {
+                result += (text.string as NSString).substring(with: part)
+            }
         }
         return result
+    }
+
+    /// The text of a range as it is copied: `plain`, but where it takes in more than one cell of a table, a cell a
+    /// spreadsheet would run as a formula gets a `'` in front.
+    // Why: such text goes into a spreadsheet cell by cell, and a message can carry text from outside.
+    static func copied(_ text: NSAttributedString, in range: NSRange) -> String {
+        let plain = plain(text, in: range)
+        var hasCells = false
+        text.enumerateAttribute(cellMark, in: range) { mark, _, stop in
+            if mark != nil { (hasCells, stop.pointee) = (true, true) }
+        }
+        guard hasCells else { return plain }
+        return plain.split(separator: "\n", omittingEmptySubsequences: false).map { row in
+            row.split(separator: "\t", omittingEmptySubsequences: false).map { isFormula($0) ? "'" + $0 : String($0) }.joined(separator: "\t")
+        }.joined(separator: "\n")
+    }
+
+    private static func isFormula(_ cell: Substring) -> Bool {
+        guard cell.count > 1, let first = cell.first(where: { !$0.isWhitespace }), "=+-@＝＋－＠".contains(first) else { return false }
+        return cell.wholeMatch(of: #/\s*[-+][\d.,]+\s*%?\s*/#) == nil
     }
 
     /// Where a range of `old` is in `new`, when both have the same text and differ only in icons.
@@ -230,7 +262,7 @@ public final class MessageTextView: NSTextView {
 
     public override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         guard type == .string, let textStorage else { return false }
-        return pboard.setString(MessageBody.plain(textStorage, in: selectedRange()), forType: .string)
+        return pboard.setString(MessageBody.copied(textStorage, in: selectedRange()), forType: .string)
     }
 
     // Why not NSTextView's own menu: it offers editing, and its Open With skips `onOpen`.

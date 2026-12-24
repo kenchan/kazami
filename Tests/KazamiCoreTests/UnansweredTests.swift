@@ -50,6 +50,43 @@ import Testing
         #expect(ids(c, hours: 25)[0].isEmpty)
     }
 
+    /// The questions with the bar of a waiting one, newest first.
+    private func barred(_ c: Conversation, _ records: QuestionRecords, hours: Double) -> [String] {
+        let now = Self.noon.addingTimeInterval(hours * 3600)
+        return c.messages.reversed().filter { !c.findings.contains($0.id) && ChatPalette.bar(of: $0, state: c.questionState(of: $0, records: records, now: now)) == ChatPalette.waiting }.map(\.id)
+    }
+
+    @Test func theBarIsOnTheQuestionsInTheList() {
+        func same(_ c: Conversation, _ expected: [String], records: QuestionRecords = QuestionRecords(), hours: Double = 1, line: Int = #line) {
+            #expect(ids(c, records: records, hours: hours)[0] == expected, "line \(line)")
+            #expect(barred(c, records, hours: hours) == expected, "line \(line)")
+        }
+        var c = sample()
+        same(c, ["c", "b", "a"])
+        same(c, ["c", "a"], records: QuestionRecords(closed: ["b"]))
+        same(c, [], hours: 25)
+        let records = QuestionRecords(answers: ["c": .init(answer: "全員", sent: "全員")])
+        let id = c.addPending("全員")
+        same(c, ["b", "a"], records: records)
+        c.markFailed(id, reason: "blocked")
+        same(c, ["c", "b", "a"], records: records)
+        c.apply([agent("e", "【取り下げ】「どこにする？」", minutes: 5), agent("f", "誰に、いつ送る？\n【選択肢】前の問いの続き\n- 全員", minutes: 6)])
+        same(c, ["f", "b"])
+        c.apply([.message(ChatMessage(id: "u", speaker: .user, text: "[返事の宛先] 12:06 に聞いた「誰に、いつ送る？」への返事（q:f）\n全員", timestamp: Self.noon.addingTimeInterval(420)))])
+        same(c, ["b"])
+    }
+
+    @Test func aQuestionThatGetsTooOldIsNoticedOnce() {
+        let (c, day) = (sample(), Conversation.questionLifetime)
+        func expires(_ start: Double, _ end: Double) -> Bool {
+            c.questionExpires(after: Self.noon.addingTimeInterval(day + start), by: Self.noon.addingTimeInterval(day + end))
+        }
+        #expect(!expires(-10, 0) && expires(0, 1) && expires(-3600, 3600))
+        #expect(!expires(1, 60) && expires(60, 61))
+        // The last message has no options, and the one before it is the last to get too old.
+        #expect(expires(179, 181) && !expires(181, 9999))
+    }
+
     @Test func anAnswerThatFailedPutsTheQuestionBack() {
         var c = sample()
         let records = QuestionRecords(answers: ["c": .init(answer: "全員", sent: "全員")])
