@@ -24,19 +24,17 @@ struct UnansweredButton: View, Equatable {
         let unanswered = session.unanswered
         // Why not only while something waits: the list would go away with its last row, and the second
         // press of a double click would land on what is under it in the chat.
-        Group {
-            if unanswered.count > 0 || showing {
-                Button("未返信 \(unanswered.count)") { showing = true }
-                    .fixedSize()
-                    .help("答えを待っている問いと提案の一覧")
-                    .popover(isPresented: $showing, arrowEdge: .bottom) {
-                        UnansweredList(session: session, unanswered: unanswered) {
-                            // Why not stay open: the list covers the chat it goes to.
-                            showing = false
-                            onPick($0)
-                        }
+        if unanswered.count > 0 || showing {
+            Button("未返信 \(unanswered.count)") { showing = unanswered.count > 0 }
+                .fixedSize()
+                .help("答えを待っている問いと提案の一覧")
+                .popover(isPresented: $showing, arrowEdge: .bottom) {
+                    UnansweredList(session: session, unanswered: unanswered) {
+                        // Why not stay open: the list covers the chat it goes to.
+                        showing = false
+                        onPick($0)
                     }
-            }
+                }
         }
     }
 }
