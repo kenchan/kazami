@@ -3,7 +3,7 @@ extension Templates {
     static let selfScriptPath = "bin/kazami-self"
 
     static let selfScript = #"""
-#!/usr/bin/env python3
+#!/usr/bin/python3
 # Kazami writes this file and overwrites it when it changes; change kazami.json (heartbeat.self) instead.
 """kazami-self: once a day, looks back at how Kazami itself worked and proposes what to change in it.
 

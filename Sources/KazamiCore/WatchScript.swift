@@ -9,7 +9,7 @@ extension Templates {
         .replacingOccurrences(of: "__UNSET__", with: pythonString(WatchCatalog.toolsUnset))
 
     private static let watchScriptSource = #"""
-#!/usr/bin/env python3
+#!/usr/bin/python3
 # Kazami writes this file and overwrites it when it changes; change watches/<id>.md instead.
 """kazami-watch: the watches (watches/<id>.md) and the patrol child that runs them.
 

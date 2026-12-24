@@ -20,7 +20,9 @@ private struct Rig {
         let hc = bin.appendingPathComponent("hc")
         try "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$*\" >> $d/calls\ncase $1 in ls) cat $d/ls;; get) cat $d/get;; run) echo '{\"address\":\"n1\"}';; esac\n"
             .write(to: hc, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hc.path)
+        let claude = bin.appendingPathComponent("claude")
+        try "#!/bin/sh\n".write(to: claude, atomically: true, encoding: .utf8)
+        for file in [hc, claude] { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path) }
         try json(Self.own, "get")
         try terminals([])
     }
@@ -173,7 +175,8 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
         #expect(try rig.run(["on", "slack"]).status == 0)
         let calls = rig.changes()
         #expect(calls.count == 1)
-        #expect(calls[0].hasPrefix("run --bg --json --keep --name kazami-patrol-watches --label kazami.patrol=\(rig.home.url.path) --cwd \(rig.home.url.path) -- claude [kazami patrol]"))
+        #expect(calls[0].hasPrefix("run --bg --json --keep --name kazami-patrol-watches --label kazami.patrol=\(rig.home.url.path) --cwd \(rig.home.url.path) -- /usr/bin/env PATH=\(rig.bin.path):"))
+        #expect(calls[0].contains(" claude [kazami patrol]"))
         #expect(calls[0].contains("手動: slack") && calls[0].contains("窓口のエージェントは w1"))
         #expect(try rig.text("slack").contains("enabled: true"))
     }

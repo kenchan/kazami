@@ -20,7 +20,7 @@ final class AgentSession: ObservableObject {
     @Published private(set) var transcriptProblem: String?
     private(set) var usingHook = false
     private var attachedTranscriptAt: Date?
-    private var attachedAt: Date?
+    private var transcriptWait = TranscriptWait(since: Date())
     @Published private(set) var answered: [String: String] = [:]
     @Published var heartbeatNote: String?
     var onFinding: ((ChatMessage) -> Void)?
@@ -477,7 +477,7 @@ final class AgentSession: ObservableObject {
             questionRecords = questionStore.load()
             let address = try await runtime.ensureRunning()
             self.address = address
-            attachedAt = Date()
+            transcriptWait = TranscriptWait(since: Date())
             let detail = try await runtime.detail(address)
             // Picks up a space given by hand too, so the next agent started again goes there.
             var state = home.loadState()
@@ -491,6 +491,8 @@ final class AgentSession: ObservableObject {
             listen(address)
         } catch {
             lastError = error.localizedDescription
+            // The line under the name has room for the start of it only.
+            addLocalNote(error.localizedDescription)
         }
     }
 
@@ -609,7 +611,7 @@ final class AgentSession: ObservableObject {
             default:
                 next = nil
             }
-        } else if Date().timeIntervalSince(attachedAt ?? Date()) > 15 {
+        } else if transcriptWait.isTooLong(status: status, now: Date()) {
             next = "会話ログの場所が分かりません。SessionStart hook（\(home.url.path)/.claude/settings.json）が動いていないかもしれません。「人格と記憶を読み直す」（/clear）で hook が走ります"
         } else {
             next = nil

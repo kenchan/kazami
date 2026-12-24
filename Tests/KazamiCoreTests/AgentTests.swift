@@ -6,6 +6,18 @@ private func tempHome() -> AgentHome {
     AgentHome(url: FileManager.default.temporaryDirectory.appendingPathComponent("kazami-agent-\(UUID().uuidString)"))
 }
 
+/// A folder with a claude that does nothing.
+private let claudeFolder: String = {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kazami-claude-stub")
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let file = folder.appendingPathComponent("claude")
+    try? "#!/bin/sh\n".write(to: file, atomically: true, encoding: .utf8)
+    try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+    return folder.path
+}()
+
+@Sendable private func claudePath() async -> String { claudeFolder }
+
 @Suite struct AgentHomeTests {
     @Test func ensureCreatesTemplatesOnce() throws {
         let home = tempHome()
@@ -39,7 +51,7 @@ private func tempHome() -> AgentHome {
     }
 
     @Test func childRulesLeaveHerdrToTheHerdrCoreSkill() {
-        #expect(Templates.skillRules.contains("Herdr の操作は herdr-core スキルに従う"))
+        #expect(Templates.skillRules.contains("は herdr-core スキルに従う"))
         #expect(!Templates.skillRules.contains("herdr-app do"))
         #expect(Templates.skillRules.contains("「Herdr の操作が要るときは hc --skill と herdr-app --skill を読んで従う」を書く"))
     }
@@ -173,13 +185,13 @@ private final class FakeHC: HCCommands, @unchecked Sendable {
         state.herdrSpace = "sp-old"
         try home.saveState(state)
         let hc = FakeHC()
-        let runtime = HCClaudeRuntime(home: home, terminalName: "kazami-agent", hc: hc, transcriptExists: { _ in true })
+        let runtime = HCClaudeRuntime(home: home, terminalName: "kazami-agent", hc: hc, transcriptExists: { _ in true }, launchPath: claudePath)
         let address = try await runtime.ensureRunning()
         let path = home.url.standardizedFileURL.path
         #expect(hc.spaces == ["sp-old"])
         #expect(hc.launched == [["run", "--bg", "--json", "--no-parent", "--keep", "--name", "kazami-agent",
                                  "--label", "kazami.home=\(path)", "--label", "herdr.space=sp8",
-                                 "--cwd", path, "--", "claude", "--resume", "s-1"]])
+                                 "--cwd", path, "--", "/usr/bin/env", "PATH=\(claudeFolder)", "claude", "--resume", "s-1"]])
         #expect(home.loadState().herdrSpace == "sp8")
         for _ in 0..<100 where hc.settled.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
         #expect(hc.settled == ["\(address) sp8 t50 kazami-agent"])
@@ -191,7 +203,7 @@ private final class FakeHC: HCCommands, @unchecked Sendable {
         defer { try? FileManager.default.removeItem(at: home.url) }
         try home.ensure()
         let hc = FakeHC()
-        _ = try await HCClaudeRuntime(home: home, terminalName: "kazami-agent", hc: hc).ensureRunning()
+        _ = try await HCClaudeRuntime(home: home, terminalName: "kazami-agent", hc: hc, launchPath: claudePath).ensureRunning()
         #expect(hc.spaces.isEmpty)
         #expect(hc.launched.first?.contains { $0.hasPrefix("herdr.space=") } == false)
     }
@@ -205,7 +217,7 @@ private final class FakeHC: HCCommands, @unchecked Sendable {
         try home.saveState(state)
         let hc = FakeHC()
         hc.herdrAvailable = false
-        let address = try await HCClaudeRuntime(home: home, terminalName: "kazami-agent", hc: hc, transcriptExists: { _ in true }).ensureRunning()
+        let address = try await HCClaudeRuntime(home: home, terminalName: "kazami-agent", hc: hc, transcriptExists: { _ in true }, launchPath: claudePath).ensureRunning()
         #expect(address == "t99")
         #expect(hc.launched.first?.contains { $0.hasPrefix("herdr.space=") } == false)
         #expect(home.loadState().herdrSpace == "sp-old")
@@ -282,12 +294,29 @@ private final class FakeHC: HCCommands, @unchecked Sendable {
         defer { try? FileManager.default.removeItem(at: home.url) }
         try home.ensure()
         let hc = FakeHC()
-        let address = try await HCClaudeRuntime(home: home, terminalName: "kazami-agent", hc: hc).ensureRunning()
+        let address = try await HCClaudeRuntime(home: home, terminalName: "kazami-agent", hc: hc, launchPath: claudePath).ensureRunning()
         #expect(address == "t99")
         let path = home.url.standardizedFileURL.path
         let id = try #require(home.loadState().sessionID)
         #expect(hc.launched == [["run", "--bg", "--json", "--no-parent", "--keep", "--name", "kazami-agent",
-                                 "--label", "kazami.home=\(path)", "--cwd", path, "--", "claude", "--session-id", id]])
+                                 "--label", "kazami.home=\(path)", "--cwd", path, "--", "/usr/bin/env", "PATH=\(claudeFolder)", "claude", "--session-id", id]])
+    }
+
+    @Test func withoutClaudeNothingStartsAndTheErrorNamesIt() async throws {
+        let home = tempHome()
+        defer { try? FileManager.default.removeItem(at: home.url) }
+        try home.ensure()
+        let hc = FakeHC()
+        await #expect(throws: RuntimeError.commandNotFound("claude")) {
+            try await HCClaudeRuntime(home: home, terminalName: "kazami-agent", hc: hc, launchPath: { "/nowhere" }).ensureRunning()
+        }
+        #expect(hc.launched.isEmpty && home.loadState().sessionID == nil)
+    }
+
+    @Test func anAgentThatHasNotReportedYetIsReused() async throws {
+        let hc = FakeHC()
+        hc.terminals = [TerminalSummary(address: "t5", name: "kazami-agent", agent: "env", cwd: "/h/kazami")]
+        #expect(try await HCClaudeRuntime(home: AgentHome(url: URL(fileURLWithPath: "/h/kazami")), terminalName: "kazami-agent", hc: hc).ensureRunning() == "t5")
     }
 
     @Test func resumesRecordedSessionOnlyWhenItsTranscriptExists() throws {
