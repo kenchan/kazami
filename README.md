@@ -70,7 +70,7 @@ hc wait install-app
 
 1. Kazami creates the agent's home at `~/kazami` (or `$KAZAMI_HOME`) with `kazami.json`,
    `soul.md`, `CLAUDE.md`, `HEARTBEAT.md`, `memory/`, `journal/`,
-   `.claude/settings.json` and `.claude/skills/herdr-core/SKILL.md` (a pointer to
+   `shared/`, `.claude/settings.json` and `.claude/skills/herdr-core/SKILL.md` (a pointer to
    `hc --skill` and `herdr-app --skill`, so the agent can drive hc and Herdr even
    without the skill installed globally), then starts `claude` there in a detached hc terminal
    named `kazami-agent`.
@@ -136,6 +136,18 @@ change a `soul.md` that is already there, but the section wins over it on how a
 reply ends. The section also says when to use which marker; in a home that has the older
 line about `【選択肢】` as Kazami wrote it, that line is replaced. To turn it off, keep the heading and write your own rule under it; a
 section that is deleted comes back at the next launch.
+
+## Documents the agent writes
+
+The agent puts documents for you in `~/kazami/shared/`, as an
+[Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format)
+v0.3 bundle. The section 「文書（shared/）」 of the home's `CLAUDE.md` has the rules.
+Kazami adds the section and `shared/index.md` at launch to a home whose
+`CLAUDE.md` does not mention `shared/`. If yours does, Kazami takes that as your
+own rules and adds neither. Documents and an `index.md` that are already there
+are not changed. Files the agent keeps for its own use go in `~/kazami/.kazami/<purpose>/`,
+not in `shared/`. Kazami makes the index only when it adds the section, and also in a
+folder that `shared` links to. To turn the rules off, keep the heading and write your own under it.
 
 ## Links in messages
 

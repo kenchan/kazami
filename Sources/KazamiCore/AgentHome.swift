@@ -155,14 +155,25 @@ public struct AgentHome: Sendable {
         let missing = [(Templates.skillRulesHeading, Templates.skillRules), (Templates.heartbeatRulesHeading, Templates.heartbeatRules),
                        (Templates.replyTargetRulesHeading, Templates.replyTargetRules),
                        (Templates.nextActionRulesHeading, Templates.nextActionRules),
-                       (Templates.restartRulesHeading, Templates.restartRules)]
+                       (Templates.restartRulesHeading, Templates.restartRules),
+                       (Templates.sharedRulesMarker, Templates.sharedRules)]
             .filter { !current.contains($0.0) }
-        for (_, section) in missing {
+        for (marker, section) in missing {
+            if marker == Templates.sharedRulesMarker { installSharedIndex() }
             current += (current.hasSuffix("\n") ? "\n" : "\n\n") + section + "\n"
             changed = true
         }
         guard changed else { return }
         try current.write(to: claudeMD, atomically: true, encoding: .utf8)
+    }
+
+    /// Makes shared/ and its index.md where they are missing. What is already there stays as it is.
+    // Why not throw: the agent works without the index, and a shared/ that cannot be written,
+    // such as a link to a vault that is not mounted, would keep it from starting.
+    func installSharedIndex() {
+        let shared = url.appendingPathComponent("shared")
+        try? FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        try? Data(Templates.sharedIndex.utf8).write(to: shared.appendingPathComponent("index.md"), options: .withoutOverwriting)
     }
 
     /// Renames wing.json and .wing/ from before the app was renamed. A symlink left in
