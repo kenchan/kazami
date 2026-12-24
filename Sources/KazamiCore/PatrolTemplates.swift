@@ -114,8 +114,11 @@ BRIEFING_LIMIT = 4000
 MEND_LIMIT = 2
 NOTE = r"[（(](取り消せない(?:・外に出る)?|外に出る(?:・取り消せない)?)[）)][。.]?$"
 # Why only these forms: 「送信の下書きを作る」 or 「マージできるか見る」 does neither.
-RISKY = (r"(マージ|削除|破棄|上書き|送信|返信|投稿|公開|コメント|デプロイ|リリース|(?<![a-z])(push|merge))\s*(する|して|し、|します|[。.]?$)"
-         r"|(?<!解)消(す(?!る)|して|し、|します)|(?<!見)送(る|って|り、|ります)|`[^`]*(?<![a-z])(push|merge)(?![a-z])[^`]*`")
+DOES = r"\s*(する|して|し、|します|[。.]?$)"
+NEEDS = [
+    ("取り消せない", r"(マージ|削除|破棄|上書き|(?<![a-z])merge)" + DOES + r"|(?<!解)消(す(?!る)|して|し、|します)|`[^`]*(?<![a-z])merge(?![a-z])[^`]*`"),
+    ("外に出る", r"(送信|返信|投稿|公開|コメント|デプロイ|リリース|(?<![a-z])push)" + DOES + r"|(?<!見)送(る|って|り、|ります)|`[^`]*(?<![a-z])push(?![a-z])[^`]*`"),
+]
 RUN_LIMIT = datetime.timedelta(minutes=10)
 CATALOG = __CATALOG__
 
@@ -608,8 +611,9 @@ def split_action(text, limit):
         raise ValueError("「%s」に、することが書いていない" % ACTION)
     if len(sentence) > ACTION_LIMIT:
         raise ValueError("「%s」が、終わりの（取り消せない）などを除いて%d字ある。%d字までの1文にする。取り消せないことと外に出ることは削らない" % (ACTION, len(sentence), ACTION_LIMIT))
-    if not note and re.search(RISKY, sentence, re.I):
-        raise ValueError("取り消せないことや外に出ることをするように読める。するなら文の終わりに（取り消せない）か（外に出る）か（取り消せない・外に出る）を付ける。しないなら、しないと分かる言葉に変える")
+    missing = [word for word, does in NEEDS if re.search(does, sentence, re.I) and not (note and word in note.group(1))]
+    if missing:
+        raise ValueError("%sことをするように読めるのに、その印が無い。するなら文の終わりの（ ）に「%s」を入れる（両方なら「取り消せない・外に出る」）。しないなら、しないと分かる言葉に変える" % ("・".join(missing), "・".join(missing)))
     if note:
         action = "%s（%s）" % (sentence, note.group(1))
     return body, {"action": action}
