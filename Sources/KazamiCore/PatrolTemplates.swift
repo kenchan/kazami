@@ -467,7 +467,21 @@ def due(now=None):
             jobs.append(("improve " + latest[1]).strip())
     for j in jobs:
         print(j)
+    print(kazami_self("due", *jobs), end="")
     return 0
+
+
+def kazami_self(*args):
+    """What bin/kazami-self prints, or nothing when it fails: the other jobs must run without it."""
+    try:
+        out = subprocess.run([sys.executable, os.path.join(HOME, "bin", "kazami-self"), *args], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        print("kazami-self: %s" % e, file=sys.stderr)
+        return ""
+    if out.returncode != 0:
+        print(out.stderr.strip(), file=sys.stderr)
+        return ""
+    return out.stdout
 
 
 # --- task -------------------------------------------------------------------
@@ -513,6 +527,10 @@ def task(args, now=None):
     runs = load("runs.json", {})
     day = now.strftime("%Y-%m-%d")
     kind = args[0] if args else ""
+    if kind == "self":
+        text = kazami_self("task", *args[1:]).strip()
+        print(text or "自己改善を始められなかった。最後の発言を `%s` の1語だけにする" % OK)
+        return 0
     if kind == "actions":
         run = start_run(now)
         if run is None:
@@ -544,6 +562,8 @@ def task(args, now=None):
                 "journal/%s.md に「## HH:MM %s」の見出しで見たことを数行書いてから答える。%s手順に使える道具が無い項目は、そう一言書いて飛ばす。"
                 "提案は最大1つ。"
                 % (r["title"], stamp(now), r["title"], r["id"], day, r["title"], RULES)) + deliver("routine " + r["id"])
+        if r["id"] == "morning-briefing":
+            text += "\n\n" + kazami_self("briefing", os.path.join(HOME, "routines", r["id"] + ".md"))
     elif kind == "briefing":
         runs["briefing"] = now.isoformat(timespec="seconds")
         listing = "\n".join("- %s: %s — %s" % t for t in CATALOG)
@@ -557,7 +577,7 @@ def task(args, now=None):
                 "最後の行は必ず `ROUTINES: <id>, <id>, ...`（選んだ id をカンマ区切り）にする。%s"
                 % (stamp(now), user, user, user, listing, day, RULES)) + deliver("briefing")
     else:
-        print("usage: kazami-patrol task actions|improve <scope>|routine <id>|briefing", file=sys.stderr)
+        print("usage: kazami-patrol task actions|improve <scope>|routine <id>|briefing|self", file=sys.stderr)
         return 2
     save("runs.json", runs)
     print(text)
