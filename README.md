@@ -138,12 +138,18 @@ the header counts every question that waits and the patrols' suggestions, and li
 goes to its bubble in the chat, opens its options and marks it for some seconds; it is answered
 there. The list itself only closes a question, or says 「今はいい」 to a suggestion.
 
+A bar on the left edge of a bubble says what it is: orange for a question in that list, gray for a
+report from another agent, and the color of its kind for a patrol's suggestion. The orange one goes
+away when the question leaves the list. Options under `【次の一手】` have none.
+
 The section 「次の一手」 of the home's `CLAUDE.md` asks the agent to end every
 reply with one next step for you, as options when a press or a word is enough.
 Kazami adds the section at launch to a home that does not have it, and does not
 change a `soul.md` that is already there, but the section wins over it on how a
 reply ends. The section also says when to use which marker; in a home that has the older
-line about `【選択肢】` as Kazami wrote it, that line is replaced. To turn it off, keep the heading and write your own rule under it; a
+line about `【選択肢】`, or about asking for two things, as Kazami wrote it, that line is replaced.
+The section also tells the agent to ask you for one thing in each reply, to say what a new name
+means and why you decide, and to check that it is still your turn before it asks. To turn it off, keep the heading and write your own rule under it; a
 section that is deleted comes back at the next launch.
 
 ## Documents the agent writes
@@ -170,6 +176,16 @@ into it; 「テキストをコピー」 in the context menu copies the whole mes
 A table ends at the first line without a `|`, or that starts a quote, a heading, a list item or a
 code block. Tables in a code block or a quote stay as text. A message shows up to 500 cells and
 20,000 characters as tables, and the rest as text.
+
+## The list of tasks
+
+The agent keeps what you have to do, and what you are waiting for, in
+`~/kazami/shared/tasks.md`, and answers "what is left today?" from it. The section
+「用事の一覧（shared/tasks.md）」 of the home's `CLAUDE.md` has the rules. Kazami adds the
+section and an empty list at launch, but not to a home that has a `shared/tasks.md`, whose
+`CLAUDE.md` mentions `tasks.md`, or that has its own rules for `shared/`. The list has no
+frontmatter, so apps that show Open Knowledge Format documents skip it. To turn the
+rules off, keep the heading and write your own under it.
 
 ## Links in messages
 

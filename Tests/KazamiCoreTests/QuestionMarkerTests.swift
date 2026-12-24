@@ -267,18 +267,19 @@ import Testing
         }
     }
 
-    @Test func aHomeWithTheOldLineGetsTheNewOnesAndKeepsTheRest() throws {
+    @Test(arguments: [(Templates.legacyChoiceRule, Templates.choiceRules), (Templates.legacyAskRule, Templates.askRules)])
+    func aHomeWithTheOldLineGetsTheNewOnesAndKeepsTheRest(oldRule: String, newRules: String) throws {
         let home = AgentHome(url: FileManager.default.temporaryDirectory.appendingPathComponent("kazami-marks-\(UUID().uuidString)"))
         defer { try? FileManager.default.removeItem(at: home.url) }
         try home.ensure()
         let file = home.url.appendingPathComponent("CLAUDE.md")
         let new = try String(contentsOf: file, encoding: .utf8)
-        let old = new.replacingOccurrences(of: Templates.choiceRules, with: Templates.legacyChoiceRule)
+        let old = new.replacingOccurrences(of: newRules, with: oldRule)
         #expect(old != new)
         try (old + "\n## 自分の決まり\n- 朝は短く\n").write(to: file, atomically: true, encoding: .utf8)
         try home.ensure()
         #expect(try String(contentsOf: file, encoding: .utf8) == new + "\n## 自分の決まり\n- 朝は短く\n")
-        let edited = old.replacingOccurrences(of: Templates.legacyChoiceRule, with: Templates.legacyChoiceRule + "。急ぐものだけ")
+        let edited = old.replacingOccurrences(of: oldRule, with: oldRule + "。急ぐものだけ")
         try edited.write(to: file, atomically: true, encoding: .utf8)
         try home.ensure()
         #expect(try String(contentsOf: file, encoding: .utf8) == edited)

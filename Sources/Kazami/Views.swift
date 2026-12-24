@@ -498,7 +498,7 @@ struct Bubble: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .modifier(BubbleGround(fill: fill))
+        .modifier(BubbleGround(fill: fill, bar: ChatPalette.bar(of: message, state: question).map { Color($0) }))
     }
 
     static func inline(_ text: String) -> AttributedString {
@@ -539,7 +539,7 @@ private struct AnswerMarker: ViewModifier {
 
 struct BubbleGround: ViewModifier {
     let fill: Color
-    /// The color of a suggestion's kind, drawn along the left edge.
+    /// Drawn along the left edge: the color of a suggestion's kind, or what `ChatPalette.bar` gives.
     var bar: Color? = nil
     @Environment(\.pickedIn) private var pickedIn
     @Environment(\.colorScheme) private var scheme
@@ -1136,6 +1136,9 @@ struct ChoiceButtons: View {
         }
         .padding(.top, state == .open && isLatest ? 10 : 4)
         .padding(.bottom, 2)
+        // Why not leave it to the line above the options: the newest question has none.
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(state == .open && !isSuggestion ? "未返信の問い" : "選択肢")
     }
 
     private var writing: Bool { state.takesAnswer && (reply.focused || !reply.text.isEmpty) }

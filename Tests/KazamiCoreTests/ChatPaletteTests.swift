@@ -43,6 +43,33 @@ import Testing
         #expect(luminance(ChatPalette.bubble.dark) > luminance(ChatPalette.ground.dark) && luminance(ChatPalette.bubble.light) > luminance(ChatPalette.ground.light))
     }
 
+    @Test func theBarsStandOutFromTheBubbleAndTheGround() {
+        for (bar, bubble) in [(ChatPalette.waiting, ChatPalette.bubble), (ChatPalette.report, ChatPalette.quiet)] {
+            for back in [bubble, ChatPalette.ground] {
+                #expect(contrast(bar.light, back.light) >= 3)
+                #expect(contrast(bar.dark, back.dark) >= 3)
+            }
+        }
+    }
+
+    @Test func theWaitingBarIsNotTheColorOfAWarning() {
+        #expect(contrast(ChatPalette.waiting.light, ChatPalette.warning.light) >= 1.5)
+        #expect(contrast(ChatPalette.waiting.dark, ChatPalette.warning.dark) >= 1.3)
+    }
+
+    @Test func onlyReportsAndWaitingQuestionsHaveABar() {
+        func bar(_ speaker: Speaker, _ text: String, _ state: QuestionState? = nil) -> ChatPalette.Shade? {
+            ChatPalette.bar(of: ChatMessage(id: "m", speaker: speaker, text: text, timestamp: nil), state: state)
+        }
+        let question = "どこ？\n【選択肢】\n- A"
+        #expect(bar(.peer("t1 child"), "終わった") == ChatPalette.report)
+        #expect(bar(.peer("t1 child"), question) == ChatPalette.report)
+        #expect(bar(.agent, question, .open) == ChatPalette.waiting)
+        for state in [.answered("A"), .closed, .expired, .replaced, .withdrawn, .passed] as [QuestionState] { #expect(bar(.agent, question, state) == nil) }
+        #expect(bar(.agent, "次は？\n【次の一手】\n- A", .open) == nil)
+        for speaker in [.agent, .user, .app, .note] as [Speaker] { #expect(bar(speaker, "ふつうの文") == nil) }
+    }
+
     @Test func eachKindOfSuggestionHasItsColor() {
         func finding(_ kind: PatrolKind, title: String? = nil) -> PatrolFinding { PatrolFinding(id: "x", kind: kind, at: Date(), reasons: [], text: "t", title: title) }
         #expect(ChatPalette.kind(of: finding(.actions)) == ChatPalette.actions && ChatPalette.kind(of: nil) == ChatPalette.actions)

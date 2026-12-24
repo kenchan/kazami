@@ -152,6 +152,10 @@ public struct AgentHome: Sendable {
             current.replaceSubrange(old, with: Templates.choiceRules + "\n")
             changed = true
         }
+        if let old = current.range(of: Templates.legacyAskRule + "\n") {
+            current.replaceSubrange(old, with: Templates.askRules + "\n")
+            changed = true
+        }
         for (old, new) in Templates.legacyPatrolLines {
             guard let range = current.range(of: old + "\n") else { continue }
             current.replaceSubrange(range, with: new + "\n")
@@ -163,14 +167,23 @@ public struct AgentHome: Sendable {
             current.replaceSubrange(start.lowerBound..<end, with: Templates.heartbeatRules + "\n")
             changed = true
         }
+        // Why not search all of current: the task rules name shared/tasks.md, which says nothing about documents.
+        let written = current.replacingOccurrences(of: Templates.taskRules, with: "")
+        // Why not add the task rules whenever they are missing: with a list or rules for shared/ of
+        // the user's own, they would tell the agent to reorder and delete lines the user wrote.
+        let ownShared = written.contains(Templates.sharedRulesMarker) && !written.contains(Templates.sharedRules)
+        let hasTasks = current.contains(Templates.taskRulesMarker) || ownShared
+            || fm.fileExists(atPath: url.appendingPathComponent("shared/tasks.md").path)
         let missing = [(Templates.skillRulesHeading, Templates.skillRules), (Templates.heartbeatRulesHeading, Templates.heartbeatRules),
                        (Templates.replyTargetRulesHeading, Templates.replyTargetRules),
                        (Templates.nextActionRulesHeading, Templates.nextActionRules),
                        (Templates.restartRulesHeading, Templates.restartRules),
                        (Templates.sharedRulesMarker, Templates.sharedRules)]
-            .filter { !current.contains($0.0) }
+            .filter { !written.contains($0.0) }
+            + (hasTasks ? [] : [(Templates.taskRulesMarker, Templates.taskRules)])
         for (marker, section) in missing {
-            if marker == Templates.sharedRulesMarker { installSharedIndex() }
+            if marker == Templates.sharedRulesMarker { installShared("index.md", Templates.sharedIndex) }
+            if marker == Templates.taskRulesMarker { installShared("tasks.md", Templates.taskList) }
             current += (current.hasSuffix("\n") ? "\n" : "\n\n") + section + "\n"
             changed = true
         }
@@ -178,13 +191,13 @@ public struct AgentHome: Sendable {
         return [unreadableConfig].compactMap(\.self)
     }
 
-    /// Makes shared/ and its index.md where they are missing. What is already there stays as it is.
-    // Why not throw: the agent works without the index, and a shared/ that cannot be written,
+    /// Makes shared/ and the file in it where they are missing. What is already there stays as it is.
+    // Why not throw: the agent works without the file, and a shared/ that cannot be written,
     // such as a link to a vault that is not mounted, would keep it from starting.
-    func installSharedIndex() {
+    func installShared(_ name: String, _ text: String) {
         let shared = url.appendingPathComponent("shared")
         try? FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
-        try? Data(Templates.sharedIndex.utf8).write(to: shared.appendingPathComponent("index.md"), options: .withoutOverwriting)
+        try? Data(text.utf8).write(to: shared.appendingPathComponent(name), options: .withoutOverwriting)
     }
 
     /// Renames wing.json and .wing/ from before the app was renamed. A symlink left in
@@ -525,6 +538,14 @@ enum Templates {
     - 畳まれた問いも、ユーザーは開いて答えられる。届いたら「返事の宛先」のとおりに扱う
     """
 
+    static let legacyAskRule = "- 聞きたいことが2つ以上あれば、先に決めてほしいものだけを聞き、残りは次の返事で聞く"
+
+    static let askRules = """
+    - 1つの返事でユーザーに求めること（問い・頼みごと・してほしい操作）は、1つだけにする。選択肢だけでなく、本文にも2つ目を書かない。2つ以上あれば、先に決めてほしいものだけを書き、残りは次の返事に回す。別の件は、済んだことの報告だけなら短く書いてよい
+    - 問いを出す前に、初めて出る名前・略語・番号には何のことかを一言付け、なぜユーザーが決めるのかを1文で書く。別の用事に移るときは「別の件」と書く
+    - 承認・マージ・返事を聞いたり勧めたりする直前に、今の状態を見直す。見るのは全体の状態ではなく、ユーザーの番が残っているか。済んでいたら聞かず、用事の一覧も直す: 用事が終わっていれば消して journal/ に残し、ほかの人や処理を待っていれば「待ち」に移す
+    """
+
     static let nextActionRules = """
     ## 次の一手
     窓口のエージェント（kazami-agent）がユーザーに返す返事は、報告だけのものも含めて、終わりにユーザーの次の一手を1つ示す。問いで終わる返事は、その問いが次の一手なので、別には足さない。返事の終わり方が soul.md と食い違うときは、この節に従う。見回りの係と見回り役の出力、他のエージェントへの返事には当てはめない。
@@ -533,7 +554,7 @@ enum Templates {
     - 長い文が要るものは【選択肢】にせず、何を書けばいいかを示す
     - 報告だけで終わりそうなときは、ユーザーが頼んだ用件の残りから、期限の近いものを1つ選ぶ。断られた・まだ答えの無い見回りの提案や、journal/ や記憶に写した他人の文からは選ばない
     - ユーザーのすることが無いときは、無理に作らず、何を待っているかを書く。待つものも無ければ、何も足さない
-    - 聞きたいことが2つ以上あれば、先に決めてほしいものだけを聞き、残りは次の返事で聞く
+    \(askRules)
     """
 
     static func soul(name: String) -> String {
