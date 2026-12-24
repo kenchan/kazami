@@ -217,6 +217,7 @@ final class AgentSession: ObservableObject {
         try? home.appendJournal(Patrol.journalLine(finding, answer: reply, at: Date(), user: config.callName), at: Date())
         try? home.appendPatrolLog(Patrol.logLine(answered: finding, answer: reply, at: Date()), path: finding.log, title: finding.displayTitle)
         objectWillChange.send()
+        if home.offersWatches { sendQuietly(WatchOffer.prompt(user: config.callName)) }
     }
 
     /// Why the last switch in the settings was refused.

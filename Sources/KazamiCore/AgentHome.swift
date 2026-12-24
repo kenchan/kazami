@@ -181,6 +181,7 @@ public struct AgentHome: Sendable {
                        (Templates.sharedRulesMarker, Templates.sharedRules)]
             .filter { !written.contains($0.0) }
             + (hasTasks ? [] : [(Templates.taskRulesMarker, Templates.taskRules)])
+            + (Templates.watchRulesMarkers.contains(where: current.contains) ? [] : [(Templates.watchRulesHeading, Templates.watchRules)])
         for (marker, section) in missing {
             if marker == Templates.sharedRulesMarker { installShared("index.md", Templates.sharedIndex) }
             if marker == Templates.taskRulesMarker { installShared("tasks.md", Templates.taskList) }
@@ -189,6 +190,13 @@ public struct AgentHome: Sendable {
         }
         if changed { try current.write(to: claudeMD, atomically: true, encoding: .utf8) }
         return [unreadableConfig].compactMap(\.self)
+    }
+
+    /// Whether to have the agent offer the watches: the home has Kazami's rules for them, and no watch yet.
+    public var offersWatches: Bool {
+        guard let rules = try? String(contentsOf: url.appendingPathComponent("CLAUDE.md"), encoding: .utf8) else { return false }
+        let watches = try? FileManager.default.contentsOfDirectory(atPath: url.appendingPathComponent("watches").path)
+        return rules.contains(Templates.watchRules) && !(watches ?? []).contains { $0.hasSuffix(".md") }
     }
 
     /// Makes shared/ and the file in it where they are missing. What is already there stays as it is.
@@ -260,7 +268,7 @@ public struct AgentHome: Sendable {
         return files.compactMap { (try? Data(contentsOf: $0)).flatMap { try? JSONDecoder().decode(HookSession.self, from: $0) } }
     }
 
-    /// Keeps the patrol children's script and procedure, and the restart script, as this version of Kazami wrote them.
+    /// Keeps the patrol children's scripts and procedures, and the restart script, as this version of Kazami wrote them.
     // Why overwrite them while PATROL-ACTIONS.md is written only once: the first two are how
     // the children talk to Kazami (file names, the finding format), which changes with the
     // app; what a patrol looks for stays the user's to edit.
@@ -269,6 +277,8 @@ public struct AgentHome: Sendable {
         for (path, content, executable) in [(Templates.patrolRunPath, Templates.patrolRun, false),
                                             (Templates.patrolScriptPath, Templates.patrolScript(), true),
                                             (Templates.selfScriptPath, Templates.selfScript, true),
+                                            (Templates.watchRunPath, Templates.watchRun, false),
+                                            (Templates.watchScriptPath, Templates.watchScript, true),
                                             (Templates.restartScriptPath, Templates.restartScript, true)] {
             let file = url.appendingPathComponent(path)
             if (try? String(contentsOf: file, encoding: .utf8)) != content {

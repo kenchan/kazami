@@ -23,7 +23,7 @@ import Testing
     /// A CLAUDE.md that already has every other section, so only the document rules can be added.
     private func written(_ own: String) -> String {
         "# Kazami\n\n@soul.md\n\(Templates.userImport)\n\n\(own)\n\n"
-            + [Templates.skillRules, Templates.heartbeatRules, Templates.replyTargetRules, Templates.nextActionRules, Templates.restartRules]
+            + [Templates.skillRules, Templates.heartbeatRules, Templates.replyTargetRules, Templates.nextActionRules, Templates.restartRules, Templates.watchRules]
                 .joined(separator: "\n\n") + "\n"
     }
 
