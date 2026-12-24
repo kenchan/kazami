@@ -4,6 +4,7 @@
 #
 # Merges the pull requests in the order given, updates main, tests, builds, and
 # replaces the installed Kazami. Without a pull request it installs main as it is on origin.
+# It merges none when they do not all fit onto main in that order.
 # --rollback puts the newest kept version back.
 #
 # KAZAMI_APP_DIR  where Kazami.app is installed (default: ~/Applications)
@@ -14,7 +15,8 @@ set -u
 dry_run= rollback= was_running= backup=
 progress="nothing"
 app_state="The app was not touched."
-prs=()
+prs=() waiting=() refused=
+renew="merge main into its branch, push, and give the new head"
 
 usage() { sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; }
 
@@ -83,7 +85,6 @@ check_pr() {
     OPEN)
         [ "$failed" = 0 ] || die "failed checks of #$1: $failed"
         [ "$unfinished" = 0 ] || die "unfinished checks of #$1: $unfinished"
-        [ "$mergeable" != CONFLICTING ] || die "#$1 conflicts with $base"
         ;;
     *) die "#$1 is $state" ;;
     esac
@@ -99,7 +100,43 @@ check_prs() {
         *) die "#$number goes into $base, not main or a pull request given before it" ;;
         esac
         earlier="$earlier$branch "
+        [ "$state" = OPEN ] || continue
+        waiting+=("$pr")
+        [ "$mergeable" != CONFLICTING ] || refused=${refused:-"GitHub says that #$number conflicts with $base"}
     done
+}
+
+# Makes the merges as loose objects, each onto the one before. Changes no ref and no file.
+stack_prs() {
+    local pr number sha tip bases merged files before= fix="M${renew#m}"
+    [ ${#waiting[@]} != 0 ] || return 0
+    tip=$(with_token git ls-remote origin refs/heads/main) || die "cannot read main from origin"
+    tip=${tip%%[[:space:]]*}
+    [ -n "$tip" ] || die "origin has no main"
+    with_token git fetch -q --no-tags --no-write-fetch-head origin "$tip" "${waiting[@]#*@}" ||
+        die "cannot fetch the pull requests"
+    for pr in "${waiting[@]}"; do
+        number=${pr%@*} sha=${pr#*@}
+        bases=$(git merge-base --all "$tip" "$sha") || die "cannot find a merge base of #$number and main"
+        merged=$(git -c core.quotePath=false merge-tree --write-tree --name-only --no-messages "$tip" "$sha")
+        case $? in
+        0) ;;
+        1)
+            files=$(tail -n +2 <<<"$merged" | paste -s -d , - | sed 's/,/, /g')
+            die "#$number conflicts with main${before:+ after$before}: $files. $fix"
+            ;;
+        *) die "cannot try the merge of #$number" ;;
+        esac
+        # Why not trust the merge above: git joins several merge bases into one first, and
+        # GitHub has refused such a merge that was clean here.
+        [ "$(wc -l <<<"$bases")" -eq 1 ] ||
+            die "#$number has $(($(wc -l <<<"$bases"))) merge bases with main${before:+ after$before}, and GitHub may refuse to merge it. $fix"
+        tip=$(git -c user.name=install-app -c user.email=install-app@localhost \
+            commit-tree "$merged" -p "$tip" -p "$sha" -m "Try #$number") || die "cannot try the merge of #$number"
+        before="$before #$number"
+        fix="Install the ones before it first. Then $renew"
+    done
+    [ -z "$refused" ] || die "$refused. M${renew#m}"
 }
 
 merge_prs() {
@@ -111,6 +148,7 @@ merge_prs() {
             echo "#$number is already merged"
             continue
         fi
+        [ "$mergeable" != CONFLICTING ] || die "#$number conflicts with $base; $renew"
         if [ -n "$dry_run" ]; then
             [ "$base" = main ] || echo "Would point #$number at main instead of $base"
             [ "$draft" = false ] || echo "Would mark #$number ready"
@@ -129,7 +167,7 @@ merge_prs() {
         # Why not once: GitHub refuses a merge for a moment after main has changed.
         for try in 1 2 3 4; do
             with_token gh pr merge "$number" --merge --match-head-commit "$sha" && break
-            [ "$try" != 4 ] || die "cannot merge #$number"
+            [ "$try" != 4 ] || die "cannot merge #$number; if it conflicts, $renew"
             sleep 5
         done
         did "merged #$number"
@@ -298,6 +336,7 @@ main() {
 
     check_checkout
     check_prs
+    stack_prs
     merge_prs
     if [ -n "$dry_run" ]; then
         echo "Would update main, then run make test and make app"

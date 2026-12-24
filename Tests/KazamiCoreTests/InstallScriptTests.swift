@@ -16,6 +16,7 @@ private final class Rig {
         let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../scripts/install-app").standardizedFileURL.path
         try stub("gh", """
             [ "$GH_TOKEN" = secret ] || exit 4
+            echo "hint: use this instead of polling:" >&2
             case "$1 $2" in
             "pr view") for filter; do :; done; /usr/bin/jq -r "$filter" $d/pr-$3;;
             "pr ready") sed -i '' 's/"isDraft":true/"isDraft":false/' $d/pr-$3;;
@@ -70,11 +71,11 @@ private final class Rig {
         return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Opens a pull request that sets the version, and gives its head.
-    func pullRequest(_ number: Int, version: String, from: String = "main", base: String = "main", draft: Bool = true,
+    /// Opens a pull request that writes the version to the file, and gives its head.
+    func pullRequest(_ number: Int, version: String, file: String = "version", from: String = "main", base: String = "main", draft: Bool = true,
                      state: String = "OPEN", breaking: Bool = false, mergeable: String = "MERGEABLE", checks: [[String: String]] = []) throws -> String {
         let sha = try sh("""
-            cd github && git checkout -q -b pr-\(number) \(from) && echo \(version) > version
+            cd github && git checkout -q -b pr-\(number) \(from) && echo \(version) > \(file)
             \(breaking ? "touch broken" : "")
             git add -A && git commit -q -m \(version) && git push -q origin pr-\(number) && git rev-parse HEAD && git checkout -q main
             """)
@@ -84,12 +85,40 @@ private final class Rig {
         return sha
     }
 
+    /// Merges a branch into another on GitHub, and gives the new head.
+    func merge(_ branch: String, into target: String) throws -> String {
+        try sh("""
+            cd github && git checkout -q \(target) && { git merge -q --no-edit \(branch) >/dev/null || { git checkout -q --ours . && git add -A && git commit -q --no-edit; }; }
+            git push -q origin \(target) && git rev-parse HEAD && git checkout -q main
+            """)
+    }
+
+    var refs: String { get throws { try sh("git -C repo for-each-ref; git -C repo status --porcelain; git -C origin.git rev-parse main") } }
+
+    /// Runs it dry and for real, and expects both to stop with nothing changed here or on GitHub.
+    func expectNothingMerged(_ arguments: String..., reason: String, version: String = "old", sourceLocation: SourceLocation = #_sourceLocation) throws {
+        let before = try refs
+        try? FileManager.default.removeItem(at: root.appendingPathComponent("bin/calls"))
+        for dry in [["--dry-run"], []] {
+            #expect(try install(dry + arguments) == 1, "\(output)", sourceLocation: sourceLocation)
+            try expectUntouched(reason, version: version, sourceLocation: sourceLocation)
+            #expect(output.contains("Done so far: nothing."), "\(output)", sourceLocation: sourceLocation)
+        }
+        #expect(try refs == before, sourceLocation: sourceLocation)
+        for change in ["pr ready", "pr merge", "gh api"] {
+            #expect(!calls.contains(change), sourceLocation: sourceLocation)
+        }
+    }
+
     func app(_ name: String, _ version: String) throws {
         try sh("mkdir -p apps/\(name)/Contents/MacOS && echo \(version) > apps/\(name)/Contents/MacOS/Kazami")
     }
 
     @discardableResult
-    func install(_ arguments: String...) throws -> Int32 {
+    func install(_ arguments: String...) throws -> Int32 { try install(arguments) }
+
+    @discardableResult
+    func install(_ arguments: [String]) throws -> Int32 {
         let result = try run(root.appendingPathComponent("repo/scripts/install-app").path, arguments, in: root)
         output = result.output
         return result.status
@@ -124,10 +153,10 @@ private final class Rig {
     var isRunning: Bool { FileManager.default.fileExists(atPath: root.appendingPathComponent("bin/running").path) }
     var calls: String { (try? String(contentsOf: root.appendingPathComponent("bin/calls"), encoding: .utf8)) ?? "" }
 
-    func expectUntouched(_ reason: String, sourceLocation: SourceLocation = #_sourceLocation) throws {
+    func expectUntouched(_ reason: String, version: String = "old", sourceLocation: SourceLocation = #_sourceLocation) throws {
         #expect(output.contains("Stopped: ") && output.contains(reason), "\(output)", sourceLocation: sourceLocation)
         #expect(output.contains("The app was not touched."), "\(output)", sourceLocation: sourceLocation)
-        #expect(try apps.first == "Kazami.app=old", sourceLocation: sourceLocation)
+        #expect(try apps.first == "Kazami.app=\(version)", sourceLocation: sourceLocation)
         #expect(!calls.contains("osascript") && isRunning, sourceLocation: sourceLocation)
     }
 }
@@ -156,6 +185,54 @@ private final class Rig {
         #expect(!rig.calls.contains("pr merge"))
         #expect(try rig.install("17@\(first)", "18@\(second)") == 0, "\(rig.output)")
         #expect(try rig.apps.first == "Kazami.app=two")
+    }
+
+    @Test func nothingIsMergedWhenTwoPullRequestsConflictWithEachOther() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let first = try rig.pullRequest(1, version: "one")
+        let second = try rig.pullRequest(2, version: "two")
+        try rig.expectNothingMerged("1@\(first)", "2@\(second)", reason: "#2 conflicts with main after #1: version. Install the ones before it first. Then merge main into its branch, push")
+        #expect(try rig.install("1@\(first)") == 0, "\(rig.output)")
+        try rig.expectNothingMerged("1@\(first)", "2@\(second)", reason: "#2 conflicts with main: version. Merge main into its branch, push", version: "one")
+        let updated = try rig.merge("main", into: "pr-2")
+        try rig.sh("sed -i '' 's/\(second)/\(updated)/' bin/pr-2")
+        #expect(try rig.install("1@\(first)", "2@\(updated)") == 0, "\(rig.output)")
+        #expect(try rig.apps.first == "Kazami.app=two")
+    }
+
+    @Test func pullRequestsThatFitTogetherAreMerged() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let first = try rig.pullRequest(1, version: "one")
+        let second = try rig.pullRequest(2, version: "two", file: "notes")
+        #expect(try rig.install("--dry-run", "1@\(first)", "2@\(second)") == 0, "\(rig.output)")
+        #expect(try rig.install("1@\(first)", "2@\(second)") == 0, "\(rig.output)")
+        #expect(try rig.apps.first == "Kazami.app=one" && rig.sh("cat repo/notes") == "two")
+    }
+
+    @Test func aPullRequestWithTwoMergeBasesIsNotMerged() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let first = try rig.pullRequest(1, version: "one")
+        try rig.sh("cd github && echo later > later && git add -A && git commit -q -m later && git push -q origin main && git branch both pr-1")
+        _ = try rig.merge("main", into: "both")
+        let second = try rig.pullRequest(2, version: "two", file: "notes", from: "both")
+        try rig.expectNothingMerged("1@\(first)", "2@\(second)", reason: "#2 has 2 merge bases with main after #1")
+        #expect(try rig.install("1@\(first)") == 0, "\(rig.output)")
+        try rig.expectNothingMerged("2@\(second)", reason: "#2 has 2 merge bases with main, ", version: "one")
+        let updated = try rig.merge("main", into: "pr-2")
+        try rig.sh("sed -i '' 's/\(second)/\(updated)/' bin/pr-2")
+        #expect(try rig.install("2@\(updated)") == 0, "\(rig.output)")
+    }
+
+    @Test func theFilesAreNamedWhenGitHubSeesTheConflictToo() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let sha = try rig.pullRequest(1, version: "one", mergeable: "CONFLICTING")
+        try rig.expectNothingMerged("1@\(sha)", reason: "GitHub says that #1 conflicts with main. Merge main into its branch, push")
+        try rig.sh("cd github && echo other > version && git add -A && git commit -q -m other && git push -q origin main")
+        try rig.expectNothingMerged("1@\(sha)", reason: "#1 conflicts with main: version.")
     }
 
     @Test func withoutAPullRequestMainIsInstalled() throws {
