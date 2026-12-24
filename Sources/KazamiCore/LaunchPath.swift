@@ -43,22 +43,48 @@ public enum LaunchPath {
             try? output.close()
             try? FileManager.default.removeItem(at: answer)
         }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: shell)
-        process.arguments = ["-l", "-i", "-c", "/bin/sh -c 'echo; echo \"\(mark)$PATH\"'"]
-        process.environment = environment
-        process.currentDirectoryURL = folder
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        let ended = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in ended.signal() }
-        guard (try? process.run()) != nil else { return nil }
-        if ended.wait(timeout: .now() + timeout) == .timedOut {
-            // Why SIGKILL: an interactive shell ignores SIGTERM. What it waits for would live on without it.
-            for pid in SessionLocator.descendants(of: Int(process.processIdentifier), in: SessionLocator.processTable()) { kill(pid_t(pid), SIGKILL) }
+        guard let pid = startWithoutTerminal([shell, "-l", "-i", "-c", "/bin/sh -c 'echo; echo \"\(mark)$PATH\"'"],
+                                             in: folder, environment: environment, output: output.fileDescriptor) else { return nil }
+        let end = DispatchTime.now() + timeout
+        while waitpid(pid, nil, WNOHANG) == 0 {
+            if DispatchTime.now() >= end {
+                // Why SIGKILL: an interactive shell ignores SIGTERM. What it waits for would live on without it.
+                for pid in SessionLocator.descendants(of: Int(pid), in: SessionLocator.processTable()) { kill(pid_t(pid), SIGKILL) }
+                DispatchQueue.global().async { waitpid(pid, nil, 0) }
+                break
+            }
+            usleep(20_000)
         }
         return parse((try? Data(contentsOf: answer)).map { String(decoding: $0, as: UTF8.self) } ?? "")
+    }
+
+    /// Starts a program in a session of its own, so that it has no terminal even when Kazami has one.
+    // Why not Process: it only makes a process group. An interactive zsh then asks for the terminal of
+    // its parent, and is stopped because it is in the background there.
+    private static func startWithoutTerminal(_ command: [String], in folder: URL, environment: [String: String], output: Int32) -> pid_t? {
+        var actions: posix_spawn_file_actions_t?
+        var attributes: posix_spawnattr_t?
+        posix_spawn_file_actions_init(&actions)
+        posix_spawnattr_init(&attributes)
+        defer {
+            posix_spawn_file_actions_destroy(&actions)
+            posix_spawnattr_destroy(&attributes)
+        }
+        posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_adddup2(&actions, output, STDOUT_FILENO)
+        posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
+        posix_spawn_file_actions_addchdir_np(&actions, folder.path)
+        var blocked = sigset_t(), defaults = sigset_t()
+        sigemptyset(&blocked)
+        sigfillset(&defaults)
+        posix_spawnattr_setsigmask(&attributes, &blocked)
+        posix_spawnattr_setsigdefault(&attributes, &defaults)
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
+
+        let argv = command.map { strdup($0) } + [nil], env = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer { (argv + env).forEach { free($0) } }
+        var pid: pid_t = 0
+        return posix_spawn(&pid, command[0], &actions, &attributes, argv, env) == 0 ? pid : nil
     }
 
     static func parse(_ output: String) -> String? {

@@ -80,6 +80,16 @@ private struct Rig {
         #expect(path.split(separator: ":").contains("/from-profile"))
     }
 
+    @Test func theShellIsNotInTheSessionOfKazamiWhichMayHaveATerminal() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let shell = try rig.program("shell", "/usr/bin/python3 -c 'import os; print(os.getsid(0), os.getppid())' > '\(rig.root.path)/session'\npwd > '\(rig.root.path)/folder'\neval \"$4\"")
+        #expect(await LaunchPath.ofShell(shell.path, in: rig.user, timeout: 60) != nil)
+        let ids = try String(contentsOf: rig.root.appendingPathComponent("session"), encoding: .utf8).split(whereSeparator: \.isWhitespace)
+        #expect(ids.count == 2 && ids[0] == ids[1])
+        #expect(try String(contentsOf: rig.root.appendingPathComponent("folder"), encoding: .utf8).hasSuffix("/user\n"))
+    }
+
     @Test func aShellThatHangsGivesNothingAndLeavesNothing() async throws {
         let rig = try Rig()
         defer { rig.close() }
