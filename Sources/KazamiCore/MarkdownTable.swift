@@ -77,7 +77,7 @@ public enum MessageBlock: Equatable, Sendable {
         guard message.contains("|") else { return [.text(message)] }
         let lines = message.components(separatedBy: "\n")
         var blocks: [MessageBlock] = []
-        var fence: Substring?
+        var fence: CodeFence?
         var textStart = 0
         var room = Room()
         var inList = false
@@ -90,15 +90,17 @@ public enum MessageBlock: Equatable, Sendable {
         }
         var at = 0
         while at < lines.count {
-            if let mark = fenceMark(lines[at], closing: fence) {
-                fence = fence == nil ? mark : nil
-            } else if fence == nil, inList || !isIndented(lines[at]), let (table, end) = table(in: lines, at: at, room: &room) {
+            if let open = fence {
+                if open.isClosed(by: lines[at]) { fence = nil }
+            } else if let open = CodeFence(opening: lines[at]) {
+                fence = open
+            } else if inList || !isIndented(lines[at]), let (table, end) = table(in: lines, at: at, room: &room) {
                 addText(to: at)
                 blocks.append(.table(table))
                 at = end
                 textStart = end
                 continue
-            } else if fence == nil, !isBlank(lines[at]), !isIndented(lines[at]) {
+            } else if !isBlank(lines[at]), !isIndented(lines[at]) {
                 inList = isListItem(lines[at]) || inList && lines[at].first?.isWhitespace == true
             }
             at += 1
@@ -134,15 +136,6 @@ public enum MessageBlock: Equatable, Sendable {
             text -= length
             return true
         }
-    }
-
-    /// The ``` or ~~~ that opens a code block, or closes the one that `open` opened.
-    private static func fenceMark(_ line: String, closing open: Substring?) -> Substring? {
-        guard line.contains("```") || line.contains("~~~"),
-              let match = line.prefixMatch(of: #/\s*(?:(?:[-*+]|\d{1,9}[.)])\s+|>\s?)*(?<mark>`{3,}|~{3,})(?<rest>.*)/#) else { return nil }
-        let (mark, rest) = (match.output.mark, match.output.rest)
-        if let open { return mark.first == open.first && mark.count >= open.count && rest.allSatisfy(\.isWhitespace) ? mark : nil }
-        return mark.first == "`" && rest.contains("`") ? nil : mark
     }
 
     private static func table(in lines: [String], at start: Int, room: inout Room) -> (MarkdownTable, end: Int)? {

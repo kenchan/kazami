@@ -506,7 +506,7 @@ struct Bubble: View {
     }
 
     static func render(_ text: String, terminals: [String: String] = [:]) -> AttributedString {
-        var attributed = inline(text)
+        var attributed = CodeFence.rendered(text, parse: inline)
         Linkify.apply(to: &attributed, terminals: terminals)
         return attributed
     }
