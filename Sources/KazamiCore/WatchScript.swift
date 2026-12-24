@@ -6,6 +6,7 @@ extension Templates {
         .replacingOccurrences(of: "__KINDS__", with: "{" + WatchCatalog.all.map { t in
             pythonString(t.id) + ": (" + [t.title, t.schedule, t.steps].map(pythonString).joined(separator: ", ") + ")"
         }.joined(separator: ",\n         ") + "}")
+        .replacingOccurrences(of: "__LOG__", with: pythonString(watchLogPath))
         .replacingOccurrences(of: "__UNSET__", with: pythonString(WatchCatalog.toolsUnset))
 
     private static let watchScriptSource = #"""
@@ -41,7 +42,7 @@ FOLDER = os.path.join(HOME, "watches")
 STATE = os.path.join(HOME, ".kazami", "watches")
 SELF = os.path.join(HOME, "bin", "kazami-watch")
 NAME = "kazami-patrol-watches"
-LOG = "patrol-log/watches.md"
+LOG = __LOG__
 KINDS = __KINDS__
 UNSET = __UNSET__
 STEPS = (5, 10, 15, 20, 30, 60, 120, 180, 240)
@@ -56,6 +57,7 @@ KEY_LIMIT = 2000
 BOOT = datetime.timedelta(minutes=2)
 MEND_LIMIT = 2
 KEY = re.compile(r"[\s>*`-]*(?:\d+[.)]\s*)?キー([（(]新しい動き[）)])?\s*[:：](.*)")
+ITEM = re.compile(r"(\s*)(?:[-*]\s+|[•・]\s*)(.*)")
 MORE = re.compile(r"[\s>*-]*残り\s*[:：]\s*(\d+)\s*(?:件)?\s*")
 # Why fixed sentences and not the run's own: it has just read text from outside, and no list of words
 # catches every way to say "send", "accept" or "close".
@@ -473,7 +475,7 @@ def task(id, manual):
         '''## 終わり方（どれか1つを必ず実行する。実行しないと、次の回が同じ所から見直す）
 文は、引用符つきのヒアドキュメント（<<'KAZAMI_END'）で標準入力に渡す。届いた文の一部をコマンドの引数に入れない。
 1. 知らせるものがある: `%s` に次の形で渡す
-   - 最初の行に、何件で急ぐのはどれか。続けて1件1行で「誰が・どこで・何を求めているか・期限・URL」。急ぐものから
+   - 最初の行に、何件で急ぐのはどれか。続けて1件1行で、`- ` で始めて「誰が・どこで・何を求めているか・期限・URL」。急ぐものから
    - 1件ごとに `キー: <その件の URL。無ければメールなどの ID>` の行。知らせ済みのものに新しい動きがあったときは `キー（新しい動き）: <同じもの>`
    - 多くて書ききれないときは、急ぐ10件までを書き、`残り: <件数>` の行を足す。残りは次の回が拾う
    - 最後の行に、「やって」と言われたら窓口のエージェントにしてほしいことを、この3つから1つだけ選んで書く: `やること: 下書き`（返事の下書きを作る）、`やること: まとめ`（中身を読んで要点をまとめる）、`やること: なし`
@@ -488,6 +490,21 @@ def tidy_key(key):
     key = urllib.parse.quote(key, safe="".join(chr(c) for c in range(33, 127)))
     # A Slack message has one address with the thread in its query and one without.
     return re.sub(r"(/archives/\w+/p\d+)\?.*", r"\1", key)
+
+
+def as_list(text):
+    """The text with each line after the first as an item of a list. The first is one too when it has an address."""
+    lines = []
+    for line in text.split("\n"):
+        item = ITEM.fullmatch(line)
+        if item:
+            line = "%s- %s" % item.groups()
+        elif re.match(r"\s*https?://\S+\s*$", line) and lines:
+            line = "  " + line.strip()
+        elif line.strip() and not line[0].isspace() and not re.match(r"\d+[.)]\s", line) and (lines or "://" in line):
+            line = "- " + line
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def read_finding(text, told):
@@ -513,10 +530,11 @@ def read_finding(text, told):
     if choice not in ACTIONS:
         raise ValueError("最後の行は「やること: %s」のどれかだけにする" % "」「やること: ".join(ACTIONS))
     shown, extra = patrol.split_action("\n".join(lines[:-1] + ["やること: なし"]), BODY_LIMIT)
+    shown = as_list(shown)
     if ACTIONS[choice]:
         extra = {"action": ACTIONS[choice]}
     if left:
-        shown += "\n（ほかに%d件。次の回で知らせる）" % left
+        shown += "\n\n（ほかに%d件。次の回で知らせる）" % left
     return shown, extra, [k for k, _ in keys], left
 
 

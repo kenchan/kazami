@@ -364,6 +364,7 @@ answer the first briefing with its buttons the agent offers the ones it can use,
 looks at what is connected, tells you how to connect what is not, shows what it would look at and how
 often, and starts after your OK with one run at once. Then say 「30分ごとにして」, 「これは知らせないで」 or
 「止めて」 to change it. Each run uses tokens, also when it finds nothing.
+Claude Code may start a run late: up to 30 minutes for a set time like 10:00, up to half the interval for a short one.
 
 A watch is `~/kazami/watches/<id>.md`: `schedule` and `enabled`, then what to look at, which tools to use
 and what not to tell you. Schedules are `daily` or `weekdays`, then `every <N>m HH:MM-HH:MM` or

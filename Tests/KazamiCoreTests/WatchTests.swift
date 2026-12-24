@@ -439,6 +439,31 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
         #expect(!bubble.text.contains("キー") && bubble.text.hasSuffix("https://example.com/1") && bubble.fresh == true)
     }
 
+    @Test(arguments: [("Slack の見張り", "patrol-log/watches.md", "見張り・Slack"), ("見張り", "patrol-log/watches.md", "見張り"), ("リポジトリ", "patrol-log/watches.md", "見張り・リポジトリ"),
+                      ("朝のまとめ", "patrol-log/routines.md", "ルーチン・朝のまとめ"), (nil, nil, "見回り・待ちの巡回")] as [(String?, String?, String)])
+    func theHeadingSaysWhatFoundIt(title: String?, log: String?, heading: String) {
+        let finding = PatrolFinding(id: "x", at: Date(), reasons: [], text: "t", title: title, logPath: log)
+        #expect(finding.heading == heading)
+    }
+
+    @Test(arguments: [("2件。\nA さんの質問\nB さんの依頼", "2件。\n- A さんの質問\n- B さんの依頼"),
+                      ("2件。\n\n- A\n・B\n* C\n  - 補足", "2件。\n\n- A\n- B\n- C\n  - 補足"),
+                      ("2件。\n1. A\n2. B", "2件。\n1. A\n2. B"),
+                      ("1件。\nA の質問\nhttps://example.com/1", "1件。\n- A の質問\n  https://example.com/1"),
+                      ("1件。\n**急ぎ** A\n  期限は明日", "1件。\n- **急ぎ** A\n  期限は明日"),
+                      ("A https://example.com/1\nB https://example.com/2", "- A https://example.com/1\n- B https://example.com/2")])
+    func eachItemStartsALineOfAList(written: String, shown: String) throws {
+        let rig = try Rig()
+        defer { rig.done() }
+        try rig.turnedOn()
+        #expect(try rig.run(["finding", "slack", "--run", rig.start().run], stdin: "\(written)\nキー: a\nやること: なし").status == 0)
+        #expect(rig.bubbles().first?.text == shown)
+    }
+
+    @Test func theAgentIsToldThatARunMayStartLate() {
+        #expect(Templates.watchRun.contains("最大30分ほど"))
+    }
+
     @Test func aRunReadsFromTheOneThatEndedBeforeIt() throws {
         let rig = try Rig()
         defer { rig.done() }
