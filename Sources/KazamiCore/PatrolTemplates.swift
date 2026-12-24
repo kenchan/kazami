@@ -110,6 +110,7 @@ ACTION = "やること"
 ACTION_LIMIT = 60
 BODY_LIMIT = 600
 ROUTINE_BODY_LIMIT = 2000
+BRIEFING_LIMIT = 4000
 MEND_LIMIT = 2
 NOTE = r"[（(]((?:取り消せない|外に出る)(?:・(?:取り消せない|外に出る))?)[）)][。.]?$"
 # Why only these forms: 「送信の下書きを作る」 or 「マージできるか見る」 does neither.
@@ -565,10 +566,12 @@ def is_ok(text):
 def action_line(line, before=r"[\s>`*・-]*"):
     """What the line says 「やって」 does, or None when it is another line. `before` is what may stand before the label."""
     line = "".join(c for c in line if c == "\t" or unicodedata.category(c) not in ("Cc", "Cf"))
-    m = re.match(before + r"%s[`*]*\s*[:：]\s*(?:\*\*)?(.*)" % ACTION, line)
+    m = re.match(r"(%s)%s([`*]*)\s*[:：]\s*(.*)" % (before, ACTION), line)
     if not m:
         return None
-    action = m.group(1).strip()
+    action = m.group(3).strip()
+    if "**" in m.group(1) and "**" not in m.group(2) and action.startswith("**"):
+        action = action[2:].strip()
     for mark in ("**", "`"):
         # Why not strip the marks at both ends: a sentence may start or end with a command in backticks.
         if action.count(mark) == 1 and action.endswith(mark):
@@ -633,6 +636,8 @@ def finding(args, text=None, now=None):
             text, extra = split_action(text, ROUTINE_BODY_LIMIT if args[0] == "routine" else BODY_LIMIT)
         except ValueError as e:
             return mend(e)
+    elif len(text) > BRIEFING_LIMIT:
+        return mend("本文が%d字ある。%d字までにする" % (len(text), BRIEFING_LIMIT))
     return save_finding(args[0], args[1:], text, now or clock(), extra)
 
 
