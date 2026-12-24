@@ -1150,7 +1150,7 @@ struct ChoiceChrome: ViewModifier {
     private var fill: Color {
         switch emphasis {
         case .pressed: Color.primary.opacity(0.14)
-        case .chosen: Color.accentColor.opacity(0.12)
+        case .chosen: Color(ChatPalette.link).opacity(0.12)
         default: Color.primary.opacity(0.05)
         }
     }
