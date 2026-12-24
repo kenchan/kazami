@@ -33,6 +33,39 @@ make app    # build/Kazami.app
 open build/Kazami.app
 ```
 
+## Merge and install
+
+`scripts/install-app` merges reviewed pull requests, updates `main`, runs `make test` and
+`make app`, and replaces the Kazami in `~/Applications` (or `$KAZAMI_APP_DIR`). Run it in
+the checkout that has `main`. Give each pull request with the full commit its reviews
+covered, a stack from the bottom up:
+
+```sh
+scripts/install-app --dry-run 17@<sha> 18@<sha>   # only say what it would do
+scripts/install-app 17@<sha> 18@<sha>
+scripts/install-app                               # install main, merge nothing
+scripts/install-app --rollback                    # put the version before back
+```
+
+It stops with the app untouched when a head is not the given commit, a check or test fails
+or has not finished, `main` has local changes, or the new app's signature is not valid.
+Then it says why and how far it got; the same command goes on from there. When Kazami does
+not quit or the swap itself fails, the old version stays or is put back, and is opened again if
+it had quit.
+
+The replaced version stays as `Kazami.app.<date>`, with a letter from the second one of a
+day on. Nothing removes these. `--rollback` keeps the version it replaces too, so a second
+`--rollback` undoes the first.
+
+`GH_TOKEN` chooses the GitHub account, and `SDKROOT` the SDK, as for `make`. An agent in hc can
+run it: hc's terminals do not end with Kazami. It takes minutes, so give it a terminal of
+its own. Set the variables inside the quotes, since hc does not pass on the caller's:
+
+```sh
+hc run --bg --name install-app 'GH_TOKEN=$(gh auth token -u <account>) scripts/install-app 17@<sha>'
+hc wait install-app
+```
+
 ## First run
 
 1. Kazami creates the agent's home at `~/kazami` (or `$KAZAMI_HOME`) with `kazami.json`,
@@ -43,7 +76,7 @@ open build/Kazami.app
    named `kazami-agent`.
 2. **Trust the folder.** Claude Code asks whether to trust a new folder, so the
    agent shows as waiting ("trust this folder") until you answer. Click
-   **端末で開く** in Kazami (or run `hc attach kazami-agent`), choose
+   **端末で答える** in Kazami (or run `hc attach kazami-agent`), choose
    "Yes, proceed", and close the viewer. Kazami does not answer this for you.
    Hooks in `~/kazami/.claude/settings.json` only run once the folder is trusted.
 3. Allow notifications when asked (heartbeat findings are posted there).
@@ -65,6 +98,9 @@ For an agent started before the hook was installed, Kazami falls back to
 or `/clear`s. If the transcript cannot be found or read, Kazami says so in a red
 banner above the conversation.
 
+New messages move the chat to its end, except while you write in a bubble or read
+further up. A button at the bottom then says there are new ones and goes there.
+
 ## Answering the agent's options
 
 When a reply ends with a line that is only `【選択肢】` followed by `- ` lines,
@@ -72,18 +108,33 @@ Kazami shows the options as buttons with a field for a free answer. They stay
 pressable until answered from that bubble, even after newer messages (what is
 typed in the input below answers no question): an answer to the latest
 question is sent as it is, or in 「」 when it starts with `/`, `!` or `#` so that
-Claude Code does not run it, and an answer to an earlier one gets a first line
+Claude Code does not run it, or when Kazami would read it as something other than the user's
+own words, and an answer to an earlier one gets a first line
 saying which question it is for (`[返事の宛先] 12:03 に聞いた「…」への返事（q:…）`),
 which the home's `CLAUDE.md` (section 「返事の宛先」) tells the agent how to read.
-「もういい」 closes a question without sending anything; answers and closed
+Once a question is answered or closed, its options fold into one line that opens
+them again. 「答えずに閉じる」 closes a question without sending anything; answers and closed
 questions are kept in `~/kazami/.kazami/questions.json`. A question left
 unanswered for a day closes by itself.
+
+Some questions fold before that, and still take an answer when opened:
+
+- Options under `【次の一手】` instead are a suggestion that can go unanswered. They fold
+  once you say something else.
+- `【選択肢】前の問いの続き` asks the question before it again, and folds that one.
+- A line `【取り下げ】「問いの文」` takes back the question it quotes.
+
+A question that still waits folds to one line once a newer message has options. 「未返信 N」 in
+the header counts every question that waits and the patrols' suggestions, and lists them. Picking one
+goes to its bubble in the chat, opens its options and marks it for some seconds; it is answered
+there. The list itself only closes a question, or says 「今はいい」 to a suggestion.
 
 The section 「次の一手」 of the home's `CLAUDE.md` asks the agent to end every
 reply with one next step for you, as options when a press or a word is enough.
 Kazami adds the section at launch to a home that does not have it, and does not
 change a `soul.md` that is already there, but the section wins over it on how a
-reply ends. To turn it off, keep the heading and write your own rule under it; a
+reply ends. The section also says when to use which marker; in a home that has the older
+line about `【選択肢】` as Kazami wrote it, that line is replaced. To turn it off, keep the heading and write your own rule under it; a
 section that is deleted comes back at the next launch.
 
 ## Documents the agent writes

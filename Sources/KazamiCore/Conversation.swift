@@ -22,6 +22,18 @@ public struct Conversation: Sendable {
     public private(set) var pending: [PendingSend] = []
     public private(set) var findings: Set<String> = []
     public private(set) var lastUserMessageAt: Date?
+    /// How many messages the user sent from Kazami.
+    public private(set) var sent = 0
+    /// Goes up when something comes in that the chat should show: an entry at its end, a
+    /// suggestion not shown before, or what Kazami sends in its own time. The record of a message that waits in
+    /// the chat is not one: it takes that message's place.
+    public private(set) var arrived = 0
+    var questions: [AskedQuestion] = []
+    /// The questions a line that takes one back may mean, by `Withdrawal.keys`.
+    // Why not look through `questions`: it would do so again for each such line at every launch.
+    var questionIDs: [String: [String]] = [:]
+    /// Questions the agent asked again or took back.
+    var settledByAgent: [String: QuestionState] = [:]
     private var heartbeatTurn: [ChatMessage]?
     private var heartbeatPrompt: ChatMessage?
 
@@ -30,9 +42,10 @@ public struct Conversation: Sendable {
     public init() {}
 
     @discardableResult
-    public mutating func addPending(_ text: String) -> UUID {
+    public mutating func addPending(_ text: String, byUser: Bool = true) -> UUID {
         let item = PendingSend(id: UUID(), text: text, state: .sending)
         pending.append(item)
+        if byUser { sent += 1 } else { arrived += 1 }
         return item.id
     }
 
@@ -41,21 +54,28 @@ public struct Conversation: Sendable {
         pending[i].state = .failed(reason)
     }
 
-    /// Places a patrol finding among the transcript messages by time.
-    public mutating func addFinding(_ message: ChatMessage) {
+    /// Places a patrol finding among the transcript messages by time. A `fresh` one, which the
+    /// user has not been shown, counts as an arrival wherever it goes.
+    public mutating func addFinding(_ message: ChatMessage, fresh: Bool = false) {
         guard !contains(message.id) else { return }
         let at = message.timestamp ?? Date()
         let index = messages.lastIndex { ($0.timestamp ?? .distantPast) <= at }.map { $0 + 1 } ?? 0
+        if fresh || index == messages.count { arrived += 1 }
         messages.insert(message, at: index)
         findings.insert(message.id)
     }
 
     public mutating func addLocalNote(_ text: String, at date: Date = Date()) {
-        messages.append(ChatMessage(id: "local-\(UUID().uuidString)", speaker: .note, text: text, timestamp: date))
+        add(ChatMessage(id: ChatMessage.localNotePrefix + UUID().uuidString, speaker: .note, text: text, timestamp: date))
     }
 
     public mutating func dismiss(_ id: UUID) {
         pending.removeAll { $0.id == id }
+    }
+
+    private mutating func add(_ message: ChatMessage) {
+        messages.append(message)
+        arrived += 1
     }
 
     @discardableResult
@@ -69,6 +89,7 @@ public struct Conversation: Sendable {
                     pending[i].state = .queued
                 } else {
                     pending.append(PendingSend(id: UUID(), text: text, state: .queued))
+                    arrived += 1
                 }
             case .scheduled(let message):
                 heartbeatTurn = nil
@@ -76,20 +97,20 @@ public struct Conversation: Sendable {
                     pending.remove(at: i)
                 }
                 if !contains(message.id) {
-                    messages.append(ChatMessage(id: message.id, speaker: .note, text: TranscriptDecoder.scheduledNote(for: message), timestamp: message.timestamp))
+                    add(ChatMessage(id: message.id, speaker: .note, text: TranscriptDecoder.scheduledNote(for: message), timestamp: message.timestamp))
                 }
             case .turnEnded:
                 guard let turn = heartbeatTurn, let prompt = heartbeatPrompt else { continue }
                 if let last = turn.last, !HeartbeatPrompt.isOK(last.text) {
                     if !contains(last.id) {
-                        messages.append(last)
+                        add(last)
                         findings.insert(last.id)
                         newFindings.append(last)
                     }
                 } else if HeartbeatPrompt.isManual(prompt.text) {
                     let id = prompt.id + "#done"
                     if !contains(id) {
-                        messages.append(ChatMessage(id: id, speaker: .note, text: "見回り完了・特になし", timestamp: prompt.timestamp))
+                        add(ChatMessage(id: id, speaker: .note, text: "見回り完了・特になし", timestamp: prompt.timestamp))
                     }
                 }
                 heartbeatTurn = nil
@@ -108,7 +129,7 @@ public struct Conversation: Sendable {
                 if message.speaker == .user, ReloadPrompt.isPrompt(message.text) {
                     heartbeatTurn = nil
                     if !contains(message.id) {
-                        messages.append(ChatMessage(id: message.id, speaker: .note, text: ReloadPrompt.note(for: message.text), timestamp: message.timestamp))
+                        add(ChatMessage(id: message.id, speaker: .note, text: ReloadPrompt.note(for: message.text), timestamp: message.timestamp))
                     }
                     continue
                 }
@@ -120,20 +141,15 @@ public struct Conversation: Sendable {
                 if message.speaker == .user, let t = message.timestamp, t > (lastUserMessageAt ?? .distantPast) {
                     lastUserMessageAt = t
                 }
-                if message.speaker != .agent, let i = matchingPending(message.text) {
-                    pending.remove(at: i)
-                }
+                let shown = message.speaker != .agent ? matchingPending(message.text) : nil
+                if let shown { pending.remove(at: shown) }
                 if !contains(message.id) {
-                    messages.append(message)
+                    if shown == nil { add(message) } else { messages.append(message) }
+                    if message.speaker == .agent { settleQuestions(with: message) }
                 }
             }
         }
         return newFindings
-    }
-
-    public func replyAfter(_ id: String) -> String? {
-        guard let i = messages.firstIndex(where: { $0.id == id }) else { return nil }
-        return messages[(i + 1)...].first { $0.speaker == .user }?.text
     }
 
     private func contains(_ id: String) -> Bool {

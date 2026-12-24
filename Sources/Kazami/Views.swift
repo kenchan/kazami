@@ -22,18 +22,30 @@ struct RootView: View {
 struct ChatView: View {
     @ObservedObject var session: AgentSession
     @State private var draft = ""
+    // Why not a @State in each reply field: the LazyVStack drops it once the bubble scrolls away.
+    @State private var replyDrafts: [String: String] = [:]
     @State private var showingSettings = false
     @State private var showingJournal = false
-    @FocusState private var inputFocused: Bool
+    @FocusState private var focus: ComposerID?
+    @State private var place = ScrollPlace()
+    @State private var hasUnseen = false
+    /// The message picked in the list of unanswered ones, for the chat to go to.
+    @State private var wanted: String?
+    @State private var highlighted: String?
+    // Why not always: the list closes on a press, and the second one of a double click would land
+    // on an option in the chat and send it.
+    @State private var takesPress = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var agentName: String { session.config.name }
+    private var blocked: Bool { session.condition.state == "blocked" }
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider()
-            if session.status?.state == "blocked" {
-                BlockedBanner(status: session.status) { session.openInTerminal() }
+            if blocked {
+                BlockedBanner(status: session.status) { session.openInTerminal() }.allowsHitTesting(takesPress)
             }
             if let problem = session.transcriptProblem {
                 HStack(alignment: .top) {
@@ -46,15 +58,15 @@ struct ChatView: View {
             }
             transcript
             Divider()
-            input
+            input.allowsHitTesting(takesPress)
         }
         .environment(\.terminalWords, session.terminalWords)
         .environment(\.openURL, OpenURLAction { session.open($0) })
-        .onAppear { inputFocused = true }
+        .onAppear { focus = .chat }
         .sheet(isPresented: $showingSettings) { SettingsSheet(session: session) }
         .sheet(isPresented: $showingJournal) { JournalSheet(home: session.home) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            inputFocused = true
+            if focus == nil { focus = .chat }
         }
     }
 
@@ -64,27 +76,24 @@ struct ChatView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(agentName).font(.headline)
                 HStack(spacing: 4) {
-                    StatusDot(state: session.exited ? "exited" : session.status?.state)
-                    Text(statusLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    StatusDot(state: session.condition.state).accessibilityHidden(true)
+                    Text(session.condition.line).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).help(session.condition.line)
                 }
             }
             Spacer()
-            Button("端末で開く") { session.openInTerminal() }
-                .disabled(session.address == nil)
+            if !blocked {
+                Button("端末で開く") { session.openInTerminal() }
+                    .disabled(session.address == nil)
+            }
+            UnansweredButton(session: session) { wanted = $0 }.equatable()
             Button { showingJournal = true } label: { Image(systemName: "book") }
+                .accessibilityLabel("見回りの記録")
                 .help("見回りの記録（journal）")
             Button { showingSettings = true } label: { Image(systemName: "gearshape") }
+                .accessibilityLabel("設定")
                 .help("設定")
         }
         .padding(10)
-    }
-
-    private var statusLine: String {
-        if session.exited { return "終了しました" }
-        if let error = session.lastError { return error }
-        if session.address == nil { return "起こしています…" }
-        guard let status = session.status else { return session.transcriptPath == nil ? "会話ログを探しています" : "" }
-        return [status.state, status.msg].compactMap { $0 }.joined(separator: " · ")
     }
 
     private var transcript: some View {
@@ -92,42 +101,193 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(session.conversation.messages) { m in
-                        if let finding = session.finding(of: m), finding.isBriefing {
-                            BriefingBubble(message: m, recommended: finding.routines ?? [], answer: session.answer(for: m),
-                                           onEnable: { ids in session.enableRoutines(ids, from: m) },
-                                           onReply: { session.reply(to: m, text: $0) })
-                        } else if session.conversation.findings.contains(m.id) {
-                            FindingBubble(message: m, finding: session.finding(of: m), answer: session.answer(for: m),
-                                          onAnswer: { session.respond(to: m, accept: $0) },
-                                          onReply: { session.reply(to: m, text: $0) })
-                        } else {
-                            Bubble(message: m, agentName: agentName, userName: session.config.userName,
-                                   question: session.questionState(of: m),
-                                   onChoose: { session.choose($0, for: m) },
-                                   onClose: { session.closeQuestion(m) })
+                        Group {
+                            if let finding = session.finding(of: m), finding.isBriefing {
+                                BriefingBubble(message: m, recommended: finding.routines ?? [], answer: session.answer(for: m),
+                                               reply: replyDraft(for: m),
+                                               onEnable: { ids in session.enableRoutines(ids, from: m) },
+                                               onReply: { session.reply(to: m, text: $0) })
+                            } else if session.conversation.findings.contains(m.id) {
+                                FindingBubble(message: m, finding: session.finding(of: m), answer: session.answer(for: m),
+                                              reply: replyDraft(for: m),
+                                              onAnswer: { session.respond(to: m, accept: $0) },
+                                              onReply: { session.reply(to: m, text: $0) })
+                            } else {
+                                Bubble(message: m,
+                                       question: session.questionState(of: m),
+                                       reply: replyDraft(for: m),
+                                       onChoose: { session.choose($0, for: m) },
+                                       isLatest: m.id == session.conversation.latestQuestionID,
+                                       onClose: { session.closeQuestions([m.id]) },
+                                       onExpand: { reveal(Bubble.optionsID(m.id), proxy) })
+                            }
                         }
+                        .environment(\.pickedIn, m.id == highlighted ? place : nil)
+                        .onAppear { place.drawn.insert(m.id) }
+                        .onDisappear { place.drawn.remove(m.id) }
                     }
                     ForEach(session.conversation.pending) { p in
                         PendingBubble(item: p) { session.dismiss(p.id) }
                     }
-                    if session.status?.state == "working" {
-                        TypingIndicator(text: session.status?.msg)
+                    if session.condition.state == "working" {
+                        TypingIndicator(text: session.status?.message)
                     }
-                    Color.clear.frame(height: 1).id("bottom")
+                    PlaceMarker { marker in
+                        place.end = marker
+                        // Why not at once: it is in the window before it has its place.
+                        DispatchQueue.main.async { moved() }
+                    }
+                    .frame(height: 1).id("bottom").accessibilityHidden(true)
                 }
                 .padding(12)
+                .allowsHitTesting(takesPress)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { _ in moved() }
             }
-            .onChange(of: session.conversation.messages.count) { scrollToBottom(proxy) }
-            .onChange(of: session.conversation.pending.count) { scrollToBottom(proxy) }
-            .onChange(of: session.status?.state) { scrollToBottom(proxy) }
+            .onReceive(NotificationCenter.default.publisher(for: NSScrollView.willStartLiveScrollNotification)) { note in
+                guard let view = note.object as? NSScrollView, view === place.scrollView else { return }
+                place.follow.scrollBegan(top: view.contentView.bounds.minY)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSScrollView.didLiveScrollNotification)) { note in
+                guard let view = note.object as? NSScrollView, view === place.scrollView else { return }
+                place.follow.scrolled(top: view.contentView.bounds.minY, toEnd: place.toEnd)
+                updateUnseen()
+            }
+            .overlay(alignment: .bottom) {
+                if hasUnseen {
+                    Button { jumpToBottom(proxy) } label: { Label("新しい発言", systemImage: "arrow.down") }
+                        .buttonStyle(NewMessagesButtonStyle())
+                        .help("一番下に移ります")
+                        .allowsHitTesting(takesPress)
+                        // Why not over the chat alone: it would cover the last line of the field the
+                        // user writes in, which sits right above the chat's end.
+                        .offset(y: 10)
+                }
+            }
+            .zIndex(1)
+            .onChange(of: session.conversation.arrived) {
+                if place.follow.arrived(writing: replying) { scrollToBottom(proxy) }
+                updateUnseen()
+            }
+            .onChange(of: wanted) {
+                guard let id = wanted else { return }
+                wanted = nil
+                show(id, proxy)
+            }
+            .onChange(of: session.conversation.sent) { jumpToBottom(proxy) }
+            .onChange(of: session.conversation.pending.count) { stayAtBottom(proxy) }
+            .onChange(of: session.status?.state) { stayAtBottom(proxy) }
             .onAppear { scrollToBottom(proxy, animated: false) }
         }
+    }
+
+    private func moved() {
+        place.follow.settled(top: place.scrollView?.contentView.bounds.minY ?? 0, toEnd: place.toEnd)
+        updateUnseen()
+    }
+
+    private func updateUnseen() {
+        guard hasUnseen != place.follow.unseen else { return }
+        hasUnseen = place.follow.unseen
+        if hasUnseen { AccessibilityNotification.Announcement("新しい発言があります").post() }
+    }
+
+    private func stayAtBottom(_ proxy: ScrollViewProxy) {
+        if place.follow.following, !replying { scrollToBottom(proxy) }
+    }
+
+    private func jumpToBottom(_ proxy: ScrollViewProxy) {
+        // Why not leave the cursor in a bubble, also after an answer to another one: the chat moves
+        // away from it, and it would hold the chat again at the next message.
+        if replying { focus = .chat }
+        place.follow.jump()
+        updateUnseen()
+        scrollToBottom(proxy)
+    }
+
+    /// Moves only as far as it takes to show all of the view with this id.
+    private func reveal(_ id: String, _ proxy: ScrollViewProxy) {
+        // Why not once: the options may not be laid out yet, and the chat would stay where it is.
+        for delay in [0, 0.2] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
+            }
+        }
+    }
+
+    /// Goes to a message picked in the list, stops with its question and options in view, and marks
+    /// it for some seconds.
+    private func show(_ id: String, _ proxy: ScrollViewProxy) {
+        let pick = place.follow.leave()
+        highlighted = id
+        takesPress = false
+        // Why not all of a long interval: the chat would seem not to work.
+        DispatchQueue.main.asyncAfter(deadline: .now() + min(NSEvent.doubleClickInterval, 1)) {
+            if place.follow.isLatest(pick: pick) { takesPress = true }
+        }
+        approach(id, pick, proxy)
+    }
+
+    /// Goes nearer to a message until it is drawn, then stops at it.
+    private func approach(_ id: String, _ pick: Int, _ proxy: ScrollViewProxy, by approach: ScrollApproach = ScrollApproach()) {
+        guard place.follow.holds(pick: pick) else { return unmark(pick) }
+        var approach = approach
+        let ids = session.conversation.messages.map(\.id)
+        let step = ids.firstIndex(of: id).map { goal in approach.next(to: goal, drawn: ids.indices.filter { place.drawn.contains(ids[$0]) }) }
+        switch step ?? .end {
+        case .move(let index): proxy.scrollTo(ids[index], anchor: .center)
+        case .wait: break
+        case .end: return stop(at: pick)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { self.approach(id, pick, proxy, by: approach) }
+    }
+
+    private func stop(at pick: Int) {
+        // Why not once: the options open only now, and move what is around them.
+        let steps: [(TimeInterval, () -> Void)] = [
+            (0.02, { place.settleOnPicked() }),
+            (0.1, { place.settleOnPicked() }),
+            (0.3, { place.settleOnPicked() }),
+            (0.4, {
+                place.follow.reached(pick: pick, toEnd: place.toEnd)
+                updateUnseen()
+            }),
+        ]
+        for (delay, step) in steps {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                if place.follow.holds(pick: pick) { step() }
+            }
+        }
+        unmark(pick)
+    }
+
+    private func unmark(_ pick: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            guard place.follow.isLatest(pick: pick) else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 1.5)) { highlighted = nil }
+        }
+    }
+
+    private func replyDraft(for message: ChatMessage) -> ReplyDraft {
+        let id = ComposerID.reply(message.id)
+        return ReplyDraft(id: id, text: Binding(get: { replyDrafts[message.id] ?? "" }, set: { replyDrafts[message.id] = $0.isEmpty ? nil : $0 }),
+                          focus: $focus, focused: focus == id)
+    }
+
+    private var replying: Bool {
+        if case .reply = focus { return true }
+        return false
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool = true) {
         DispatchQueue.main.async {
             if animated {
                 withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                // Why not trust the animated move alone: the heights of messages not drawn yet are
+                // guesses, so with several arriving in a row it stops short of the end.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    guard place.follow.following, !replying, place.toEnd > 1 else { return }
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
             } else {
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
@@ -135,48 +295,123 @@ struct ChatView: View {
     }
 
     private var input: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("\(agentName) に話しかける（⌥↩ で改行）", text: $draft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .lineLimit(1...8)
-                .focused($inputFocused)
-                .onSubmit(submit)
-                .padding(8)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
-            Button(action: submit) { Image(systemName: "paperplane.fill") }
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || session.exited)
-        }
-        .padding(10)
+        MessageComposer(placeholder: "\(agentName) に話しかける（⌥↩ で改行）", sendLabel: "\(agentName) に送る", text: $draft, lines: 1...8,
+                        enabled: session.address != nil && !session.exited, id: .chat, focus: $focus,
+                        hasShortcut: !replying, onSend: submit)
+            .padding(10)
     }
 
     private func submit() {
-        let text = draft
-        draft = ""
-        session.send(text)
-        inputFocused = true
+        if session.send(draft) { draft = "" }
+        focus = .chat
+    }
+}
+
+/// Where the chat is scrolled to.
+// Why not values in @State: the place changes on every frame of a scroll, and each
+// change would draw the whole chat again.
+@MainActor
+final class ScrollPlace {
+    var follow = ScrollFollow()
+    /// The messages SwiftUI has laid out and not taken away since: those in view or just out of it.
+    var drawn: Set<String> = []
+    weak var end: NSView? {
+        didSet { if let found = end?.enclosingScrollView { scrollView = found } }
+    }
+    private(set) weak var scrollView: NSScrollView?
+    /// The bubble of the picked message, and what in it asks and answers.
+    weak var bubble: NSView?
+    weak var answer: NSView?
+
+    /// Puts the picked bubble in the middle, or what asks and answers in view when it is taller than the window.
+    // Why not scrollTo: one that finds the chat there already is kept by SwiftUI, and takes the chat
+    // back once anything in it is drawn again.
+    func settleOnPicked() {
+        let answer = answer?.window == nil ? bubble : answer
+        guard let bubble, let answer, bubble.window != nil, let scrollView, let content = scrollView.documentView else { return }
+        let shown = scrollView.contentView.bounds
+        func span(_ view: NSView) -> ClosedRange<CGFloat> {
+            let frame = view.convert(view.bounds, to: content)
+            return frame.minY...frame.maxY
+        }
+        let top = ScrollFollow.top(showing: span(bubble), answer: span(answer), from: shown.minY, height: shown.height, of: content.frame.height)
+        guard abs(top - shown.minY) >= 1 else { return }
+        scrollView.contentView.scroll(to: NSPoint(x: shown.minX, y: top))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
+    /// How far the end of the chat is below what is in view.
+    // Why not the content's height: the heights of messages not drawn yet are guesses, and
+    // with the last message in view it can still be a hundred points too tall. The marker is
+    // laid out where the end is, and out of the window while the end is far away.
+    var toEnd: CGFloat {
+        guard let end, end.window != nil, let shown = scrollView?.contentView else { return .infinity }
+        return end.convert(end.bounds, to: shown).maxY - shown.bounds.maxY
+    }
+}
+
+/// An empty view that marks a place in the chat, such as its end. Its AppKit view gives the place, and the
+/// scroll view whose notifications tell the user's scrolling from the app's.
+// Why not take any move up as the user's: the animated move to the end also goes up for
+// a moment, and SwiftUI's own scroll phases need macOS 15.
+private struct PlaceMarker: NSViewRepresentable {
+    let placed: (NSView) -> Void
+
+    final class Marker: NSView {
+        var placed: ((NSView) -> Void)?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { placed?(self) }
+        }
+    }
+
+    func makeNSView(context: Context) -> Marker {
+        let view = Marker()
+        view.placed = placed
+        return view
+    }
+
+    func updateNSView(_ view: Marker, context: Context) {}
+}
+
+/// The button over the chat that goes to its end.
+struct NewMessagesButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.callout)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(Color(nsColor: .controlBackgroundColor)))
+            .overlay(Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.1 : 0)))
+            .overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor)))
+            .shadow(color: .black.opacity(0.2), radius: 4, y: 1)
+            .contentShape(Capsule())
     }
 }
 
 struct Bubble: View {
     let message: ChatMessage
-    let agentName: String
-    let userName: String?
     var question: QuestionState? = nil
-    var onChoose: ((String) -> Void)? = nil
+    var reply: ReplyDraft? = nil
+    var onChoose: ((String) -> Bool)? = nil
+    var isLatest = true
     var onClose: () -> Void = {}
+    var onExpand: () -> Void = {}
     @Environment(\.openURL) private var openURL
     @Environment(\.terminalWords) private var terminals
+    @Environment(\.pickedIn) private var pickedIn
     @State private var expanded = false
+    /// How much of the text above the options the question takes, measured while the message is picked.
+    @State private var questionHeight: CGFloat = 0
 
     var body: some View {
         switch message.speaker {
         case .note:
-            Text(message.text).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+            Text(message.text).font(.subheadline).foregroundStyle(message.isLocalNote ? .primary : .secondary).frame(maxWidth: .infinity)
         case .user:
             HStack {
                 Spacer(minLength: 40)
-                bubble(fill: Color.accentColor, foreground: .white, label: userName)
+                bubble(fill: Color.accentColor, foreground: .white, label: nil)
             }
         case .agent:
             HStack {
@@ -190,12 +425,15 @@ struct Bubble: View {
             }
         case .peer(let from):
             HStack {
-                bubble(fill: Color.orange.opacity(0.15), foreground: .primary, label: from,
+                bubble(fill: Color.secondary.opacity(0.12), foreground: .primary, label: from,
                        link: from.split(separator: " ").first.map(String.init).flatMap { terminals[$0] }.map { Linkify.focusURL(terminal: $0) })
                 Spacer(minLength: 40)
             }
         }
     }
+
+    /// To scroll to the options alone: a long message can be taller than the window.
+    static func optionsID(_ message: String) -> String { "options-" + message }
 
     private var textColor: NSColor { message.speaker == .user ? .white : .labelColor }
 
@@ -209,12 +447,13 @@ struct Bubble: View {
     private func bubble(fill: Color, foreground: Color, label: String?, link: URL? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             if let label {
-                if let link {
-                    (Text("\(label)  ") + LinkIcons.text(for: .terminal) + Text(" Herdr で開く")).font(.caption2).foregroundStyle(Color.orange)
-                        .onTapGesture { openURL(link) }
-                        .help("Herdr でこの端末を前に出す")
-                } else {
-                    Text(label).font(.caption2).foregroundStyle(foreground.opacity(0.7))
+                HStack(spacing: 8) {
+                    Text(label).font(.subheadline)
+                    if let link {
+                        Button { openURL(link) } label: { LinkIcons.text(for: .terminal) + Text(" Herdr で開く") }
+                            .controlSize(.small)
+                            .help("Herdr でこの端末を前に出す")
+                    }
                 }
             }
             if folds, !expanded, let preview = message.foldedPreview() {
@@ -223,25 +462,34 @@ struct Bubble: View {
                 Button { expanded = true } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(preview).lineLimit(1).foregroundStyle(foreground)
-                        Text("全文 \(Image(systemName: "chevron.down"))").font(.caption2).foregroundStyle(.secondary)
+                        Text("全文 \(Image(systemName: "chevron.down"))").font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
                 .buttonStyle(.plain)
                 .help("押すと全文を開きます")
-            } else if message.speaker == .agent, let onChoose, let question, let choices = Choices.parse(message.text) {
+            } else if message.speaker == .agent, let onChoose, let reply, let question, let choices = Choices.parse(message.text) {
                 if !choices.body.isEmpty {
                     MessageText(text: choices.body, color: textColor)
+                        .overlay(alignment: .bottomLeading) {
+                            // Why not split the text there: it could not be selected across the split.
+                            if pickedIn != nil {
+                                MessageText(text: choices.question).hidden().allowsHitTesting(false).accessibilityHidden(true)
+                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { questionHeight = $0 }
+                            }
+                        }
                 }
-                ChoiceButtons(options: choices.options, state: question, onChoose: onChoose, onClose: onClose)
+                ChoiceButtons(options: choices.options, state: question, isLatest: isLatest, isSuggestion: choices.isSuggestion, reply: reply, onChoose: onChoose, onClose: onClose, onExpand: onExpand)
+                    .id(Self.optionsID(message.id))
+                    .marksAnswer(above: questionHeight)
             } else if message.speaker == .user, let target = ReplyTarget.parse(message.text) {
                 Text("\(Image(systemName: "arrowshape.turn.up.left")) \(target.label)")
-                    .font(.caption2).foregroundStyle(foreground.opacity(0.8))
+                    .font(.subheadline).foregroundStyle(foreground)
                 MessageText(text: target.body, color: textColor)
             } else {
                 MessageText(text: message.text, color: textColor)
                 if folds, message.foldedPreview() != nil {
                     Button { expanded = false } label: {
-                        Text("畳む \(Image(systemName: "chevron.up"))").font(.caption2).foregroundStyle(.secondary)
+                        Text("畳む \(Image(systemName: "chevron.up"))").font(.subheadline).foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
                 }
@@ -249,7 +497,7 @@ struct Bubble: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 14).fill(fill))
+        .modifier(BubbleGround(fill: fill))
     }
 
     static func render(_ text: String, terminals: [String: String] = [:]) -> AttributedString {
@@ -257,6 +505,54 @@ struct Bubble: View {
             ?? AttributedString(text)
         Linkify.apply(to: &attributed, terminals: terminals)
         return attributed
+    }
+}
+
+private struct PickedKey: EnvironmentKey {
+    static let defaultValue: ScrollPlace? = nil
+}
+
+extension EnvironmentValues {
+    /// The chat's place, in the bubble just picked in the list of unanswered ones only.
+    var pickedIn: ScrollPlace? {
+        get { self[PickedKey.self] }
+        set { self[PickedKey.self] = newValue }
+    }
+}
+
+private struct AnswerMarker: ViewModifier {
+    let above: CGFloat
+    @Environment(\.pickedIn) private var pickedIn
+
+    func body(content: Content) -> some View {
+        content.background {
+            if let pickedIn {
+                PlaceMarker { pickedIn.answer = $0 }.padding(.top, -(above + 16)).padding(.bottom, -16).accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+struct BubbleGround: ViewModifier {
+    let fill: Color
+    @Environment(\.pickedIn) private var pickedIn
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                RoundedRectangle(cornerRadius: 14).fill(fill)
+                if let pickedIn { PlaceMarker { pickedIn.bubble = $0 }.accessibilityHidden(true) }
+                RoundedRectangle(cornerRadius: 14).fill(Color.yellow.opacity(pickedIn != nil ? 0.25 : 0))
+            }
+            // Why not the accent color: it marks what waits for an answer, and the user's own bubbles.
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.orange, lineWidth: 4).opacity(pickedIn != nil ? 1 : 0))
+    }
+}
+
+extension View {
+    /// These controls answer the message, with the question in the last `above` points over them.
+    func marksAnswer(above: CGFloat = 0) -> some View {
+        modifier(AnswerMarker(above: above))
     }
 }
 
@@ -328,8 +624,6 @@ extension LinkKind {
         case .web: "globe"
         }
     }
-
-    var color: Color { self == .terminal ? .orange : .accentColor }
 }
 
 /// Icons drawn before links, looked up once per kind.
@@ -347,7 +641,7 @@ enum LinkIcons {
         } else if let symbol = NSImage(systemSymbolName: kind.symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(textStyle: .body)) {
             let size = CGSize(width: symbol.size.width + 0.5, height: symbol.size.height)
-            attachment.image = drawn(symbol, in: size, tint: NSColor(kind.color))
+            attachment.image = drawn(symbol, in: size, tint: color == .white ? color : .controlAccentColor)
             // Why not -2.5 for all: the tallest symbols would make their lines taller.
             attachment.bounds = CGRect(origin: CGPoint(x: 0, y: min(-2.5, NSFont.preferredFont(forTextStyle: .body).pointSize - size.height)), size: size)
         } else {
@@ -372,7 +666,7 @@ enum LinkIcons {
 
     static func text(for kind: LinkKind) -> Text {
         if let image = image(for: kind) { return Text(Image(nsImage: image)).baselineOffset(-2) }
-        return Text(Image(systemName: kind.symbol)).foregroundColor(kind.color)
+        return Text(Image(systemName: kind.symbol)).foregroundColor(.accentColor)
     }
 
     private static func image(for kind: LinkKind) -> NSImage? {
@@ -413,14 +707,18 @@ struct PendingBubble: View {
                     .textSelection(.enabled)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .foregroundStyle(.white)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Color.accentColor.opacity(item.isFailed ? 0.3 : 0.55)))
-                HStack(spacing: 4) {
-                    Text(caption).font(.caption2).foregroundStyle(item.isFailed ? .red : .secondary)
+                    .foregroundStyle(item.isFailed ? Color.primary : .white)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(item.isFailed ? Color.secondary.opacity(0.12) : Color.accentColor))
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     if item.isFailed {
-                        Button("消す", action: onDismiss).buttonStyle(.link).font(.caption2)
+                        Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).accessibilityHidden(true)
+                        Text(caption)
+                        Button("消す", action: onDismiss).buttonStyle(.link)
+                    } else {
+                        Text(caption).foregroundStyle(.secondary)
                     }
                 }
+                .font(.subheadline)
             }
         }
     }
@@ -440,7 +738,7 @@ struct TypingIndicator: View {
     var body: some View {
         HStack(spacing: 6) {
             ProgressView().controlSize(.small)
-            Text(text ?? "考え中…").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            Text(text ?? "考え中…").font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
         }
         .padding(.vertical, 4)
     }
@@ -453,9 +751,9 @@ struct BlockedBanner: View {
     var body: some View {
         HStack {
             Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
-            Text(status?.msg ?? "確認を待っています（\(status?.kind ?? "blocked")）").lineLimit(2)
+            Text(status?.message ?? "確認を待っています").lineLimit(2)
             Spacer()
-            Button("端末で開く", action: onOpen).buttonStyle(.borderedProminent)
+            Button("端末で答える", action: onOpen).buttonStyle(.borderedProminent)
         }
         .padding(10)
         .background(Color.orange.opacity(0.12))
@@ -474,8 +772,8 @@ struct StatusDot: View {
         case "working": return .blue
         case "blocked": return .orange
         case "error", "exited": return .red
-        case "done", "idle": return .green
-        default: return .gray
+        case nil: return .gray
+        default: return .green
         }
     }
 }
@@ -582,80 +880,180 @@ struct VoiceSettingsRow: View {
     }
 }
 
-/// A reply the user writes when none of the offered answers fits.
-struct FreeReplyField: View {
-    var placeholder = "ほかの答えを書く"
+/// Which composer the user is writing in.
+enum ComposerID: Hashable {
+    case chat
+    case reply(String)
+}
+
+/// The text and the focus of the answer field in one message's bubble.
+struct ReplyDraft {
+    let id: ComposerID
+    @Binding var text: String
+    let focus: FocusState<ComposerID?>.Binding
+    let focused: Bool
+}
+
+/// A field for writing to the agent, with its send button. It grows with the text up to
+/// `lines`, then scrolls. Return sends, ⌥↩ starts a new line.
+struct MessageComposer: View {
+    let placeholder: String
+    let sendLabel: String
+    @Binding var text: String
+    let lines: ClosedRange<Int>
     var enabled = true
-    let onSend: (String) -> Void
-    @State private var draft = ""
+    let id: ComposerID
+    let focus: FocusState<ComposerID?>.Binding
+    /// Whether ⌘↩ sends this composer's text; one composer in the window has it at a time.
+    let hasShortcut: Bool
+    let onSend: () -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
-            TextField(placeholder, text: $draft)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit(send)
-            Button("送る", action: send)
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField(placeholder, text: $text, axis: .vertical)
+                .textFieldStyle(.plain)
+                .lineLimit(lines)
+                .focused(focus, equals: id)
+                .onSubmit(onSend)
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: .separatorColor)))
+                .help("↩ で送る、⌥↩ で改行")
+            Button(action: onSend) { Image(systemName: "paperplane.fill") }
+                .keyboardShortcut(hasShortcut ? KeyboardShortcut(.return, modifiers: .command) : nil)
+                .disabled(!enabled || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityLabel(sendLabel)
+                .help("送る")
         }
-        .controlSize(.small)
-        .disabled(!enabled)
-    }
-
-    private func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        draft = ""
-        onSend(text)
     }
 }
 
-/// The options under an agent's reply, sent as the user's answer when pressed. They stay
-/// pressable until answered from this bubble, closed or a day old; after that the options
-/// stay in view, the chosen one marked, with a line that says what happened.
+/// A reply the user writes when none of the offered answers fits. The text stays when
+/// `onSend` returns false; a send that fails later leaves it in the chat instead.
+struct FreeReplyField: View {
+    let placeholder: String
+    let reply: ReplyDraft
+    let onSend: (String) -> Bool
+
+    var body: some View {
+        MessageComposer(placeholder: placeholder, sendLabel: "この吹き出しへの返事を送る", text: reply.$text, lines: 3...8,
+                        id: reply.id, focus: reply.focus, hasShortcut: reply.focused, onSend: send)
+    }
+
+    private func send() {
+        guard onSend(reply.text) else { return }
+        reply.text = ""
+        reply.focus.wrappedValue = .chat
+    }
+}
+
+/// A reply field that shows as one line until it is wanted, for a suggestion that mostly gets a press.
+struct FoldedReplyField: View {
+    let reply: ReplyDraft
+    let onSend: (String) -> Bool
+    @State private var opened = false
+
+    var body: some View {
+        if opened || reply.focused || !reply.text.isEmpty {
+            FreeReplyField(placeholder: "ほかの返事を書く（窓口に届きます）", reply: reply, onSend: onSend)
+        } else {
+            Button {
+                opened = true
+                // Why not at once: the field is not there to take the cursor yet.
+                DispatchQueue.main.async { reply.focus.wrappedValue = reply.id }
+            } label: {
+                Label("ほかの返事を書く…", systemImage: "square.and.pencil").contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+        }
+    }
+}
+
+struct CloseQuestionButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button("答えずに閉じる", action: action)
+            .buttonStyle(.borderless)
+            .help("エージェントには何も届きません")
+    }
+}
+
+/// The options under an agent's reply, sent as the user's answer when pressed. Once
+/// answered, closed, a day old or passed by, one line says what happened. One that still waits
+/// folds to a line too when a newer message has options. The line opens to the options: to
+/// press while the question still takes an answer, else with the chosen one marked.
 struct ChoiceButtons: View {
     let options: [String]
     let state: QuestionState
-    let onChoose: (String) -> Void
+    let isLatest: Bool
+    let isSuggestion: Bool
+    let reply: ReplyDraft
+    let onChoose: (String) -> Bool
     var onClose: () -> Void = {}
+    /// The options came into view again under the line, and may be below the end of the window.
+    var onExpand: () -> Void = {}
+    @Environment(\.pickedIn) private var pickedIn
+    @State private var expanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                    if state == .open {
-                        Button { onChoose(option) } label: { label(option) }
-                            .buttonStyle(ChoiceButtonStyle())
-                    } else {
+            switch state {
+            case .open:
+                if !isLatest, isSuggestion {
+                    outcome("提案・選択肢 \(options.count)つ", symbol: "lightbulb")
+                } else if !isLatest {
+                    outcome("未返信・選択肢 \(options.count)つ", symbol: "questionmark.circle.fill", tint: .accentColor)
+                }
+            case .answered(let answer):
+                outcome(answer, symbol: "checkmark.circle.fill", tint: .accentColor).accessibilityLabel("答えた: \(answer)")
+            case .closed:
+                outcome("答えずに閉じた", symbol: "xmark.circle")
+            case .expired:
+                outcome("答えないまま1日たったので閉じた", symbol: "clock")
+            case .replaced:
+                outcome("別の問いに置き換わった", symbol: "arrow.turn.down.right")
+            case .withdrawn:
+                outcome("エージェントが取り下げた", symbol: "minus.circle")
+            case .passed:
+                outcome("選ばずに先へ進んだ", symbol: "arrow.right.circle")
+            }
+            switch shown {
+            case .answerable:
+                answering
+            case .readOnly:
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                         label(option, mark: chosen == option ? "checkmark.circle.fill" : nil)
                             .modifier(ChoiceChrome(emphasis: chosen == option ? .chosen : .faded))
                     }
                 }
-                if state == .open {
-                    Button(action: onClose) {
-                        Label("もういい（何も送らずに閉じる）", systemImage: "xmark")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(ChoiceButtonStyle())
-                    .help("この問いには答えずに閉じます。エージェントには何も届きません")
-                }
-            }
-            switch state {
-            case .open:
-                FreeReplyField(placeholder: "ほかの答えを書く（この問いへの答えとして届きます）", onSend: onChoose)
-            case .answered(let answer):
-                if options.contains(answer) {
-                    status("checkmark.circle", "答えた")
-                } else {
-                    status("pencil", "書いて答えた: \(answer)")
-                }
-            case .closed:
-                status("xmark.circle", "答えずに閉じた（何も送っていない）")
-            case .expired:
-                status("clock", "答えないまま1日たったので閉じた")
+            case .folded:
+                EmptyView()
             }
         }
-        .padding(.top, 10)
+        .onChange(of: pickedIn != nil, initial: true) { if pickedIn != nil { expanded = true } }
+        .onChange(of: state) { _, new in
+            // Why not at every change: a question opened to answer would close under the pointer
+            // when the agent takes it back.
+            if !new.takesAnswer || new == .open { expanded = false }
+        }
+        .padding(.top, state == .open && isLatest ? 10 : 4)
         .padding(.bottom, 2)
+    }
+
+    private var writing: Bool { state.takesAnswer && (reply.focused || !reply.text.isEmpty) }
+    private var shown: QuestionState.Options { state.options(latest: isLatest, expanded: expanded, writing: writing) }
+
+    @ViewBuilder private var answering: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                Button { _ = onChoose(option) } label: { label(option) }
+                    .buttonStyle(ChoiceButtonStyle())
+            }
+        }
+        FreeReplyField(placeholder: "ほかの答えを書く（この問いへの答えとして届きます）", reply: reply, onSend: onChoose)
+        CloseQuestionButton(action: onClose)
     }
 
     private var chosen: String? {
@@ -665,13 +1063,46 @@ struct ChoiceButtons: View {
 
     private func label(_ text: String, mark: String? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if let mark { Image(systemName: mark).foregroundStyle(Color.accentColor) }
+            if let mark { Image(systemName: mark).foregroundStyle(Color.accentColor).accessibilityLabel("選んだ答え") }
             Text(text).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func status(_ symbol: String, _ text: String) -> some View {
-        Label(text, systemImage: symbol).font(.caption).foregroundStyle(.secondary)
+    @ViewBuilder private func outcome(_ text: String, symbol: String, tint: Color = .secondary) -> some View {
+        let line = HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: symbol).foregroundStyle(tint).accessibilityHidden(true)
+            Text(text).lineLimit(shown == .folded ? 1 : nil).multilineTextAlignment(.leading)
+            if !writing {
+                Image(systemName: shown == .folded ? "chevron.right" : "chevron.down").font(.subheadline).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+        }
+        if writing {
+            line
+        } else {
+            Button {
+                expanded.toggle()
+                if expanded { onExpand() }
+            } label: {
+                line.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(shown != .folded ? "選択肢を表示中" : state.takesAnswer ? "選択肢は畳んである。まだ答えられる" : "選択肢は畳んである")
+            .help(shown != .folded ? "押すと選択肢を畳みます" : state.takesAnswer ? "押すと選択肢を開きます。まだ答えられます" : "押すと元の選択肢を開きます")
+        }
+    }
+}
+
+/// What the user answered to a suggestion.
+struct AnsweredLine: View {
+    let answer: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor).accessibilityLabel("答えた")
+            Text(answer).textSelection(.enabled)
+        }
+        .padding(.top, 4)
     }
 }
 
@@ -687,7 +1118,7 @@ struct ChoiceChrome: ViewModifier {
             .background(RoundedRectangle(cornerRadius: 7).fill(fill))
             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(stroke, lineWidth: emphasis == .chosen ? 1 : 0.5))
             .contentShape(RoundedRectangle(cornerRadius: 7))
-            .opacity(emphasis == .faded ? 0.4 : 1)
+            .opacity(emphasis == .faded ? 0.6 : 1)
     }
 
     private var fill: Color {
@@ -713,30 +1144,32 @@ struct FindingBubble: View {
     let message: ChatMessage
     var finding: PatrolFinding? = nil
     let answer: String?
+    let reply: ReplyDraft
     let onAnswer: (Bool) -> Void
-    var onReply: (String) -> Void = { _ in }
+    let onReply: (String) -> Bool
 
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
                 Label(finding.map { ($0.title == nil ? "見回り・" : "ルーチン・") + $0.displayTitle } ?? "見回り", systemImage: icon)
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.subheadline)
                 MessageText(text: message.text)
                 if let answer {
-                    Text("→ \(answer)").font(.caption).foregroundStyle(.secondary)
+                    AnsweredLine(answer: answer)
                 } else {
-                    HStack {
-                        Button("やって") { onAnswer(true) }.buttonStyle(.borderedProminent)
-                        Button("今はいい") { onAnswer(false) }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Button("やって") { onAnswer(true) }.buttonStyle(.borderedProminent)
+                            Button("今はいい") { onAnswer(false) }
+                        }
+                        FoldedReplyField(reply: reply, onSend: onReply)
                     }
-                    .controlSize(.small)
-                    FreeReplyField(placeholder: "ほかの返事を書く（窓口に届きます）", onSend: onReply)
+                    .marksAnswer()
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Color.accentColor.opacity(0.12)))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.accentColor.opacity(0.35)))
+            .modifier(BubbleGround(fill: Color(nsColor: .controlBackgroundColor)))
             Spacer(minLength: 40)
         }
     }
@@ -754,18 +1187,19 @@ struct BriefingBubble: View {
     let message: ChatMessage
     let recommended: [String]
     let answer: String?
+    let reply: ReplyDraft
     let onEnable: ([String]) -> Void
-    var onReply: (String) -> Void = { _ in }
+    let onReply: (String) -> Bool
     @State private var chosen: Set<String> = []
     @State private var touched = false
 
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
-                Label("はじめまして", systemImage: "hand.wave").font(.caption2).foregroundStyle(.secondary)
+                Label("はじめまして", systemImage: "hand.wave").font(.subheadline)
                 MessageText(text: message.text)
                 if let answer {
-                    Text("→ \(answer)").font(.caption).foregroundStyle(.secondary)
+                    AnsweredLine(answer: answer)
                 } else {
                     ForEach(RoutineCatalog.all) { r in
                         Toggle(isOn: Binding(get: { selection.contains(r.id) }, set: { on in
@@ -784,15 +1218,14 @@ struct BriefingBubble: View {
                             .disabled(selection.isEmpty)
                         Button("今はいい") { onEnable([]) }
                     }
-                    .controlSize(.small)
-                    FreeReplyField(placeholder: "ほかの返事を書く（窓口に届きます）", onSend: onReply)
-                    Text("あとで設定画面からも入れ切りできます").font(.caption2).foregroundStyle(.secondary)
+                    .marksAnswer()
+                    FoldedReplyField(reply: reply, onSend: onReply)
+                    Text("あとで設定画面からも入れ切りできます").font(.subheadline).foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Color.accentColor.opacity(0.12)))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.accentColor.opacity(0.35)))
+            .modifier(BubbleGround(fill: Color(nsColor: .controlBackgroundColor)))
             Spacer(minLength: 40)
         }
     }
