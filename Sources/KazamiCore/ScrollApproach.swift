@@ -7,7 +7,7 @@ public struct ScrollApproach: Sendable {
         case move(Int)
         /// The last move may not be drawn yet. Ask again.
         case wait
-        /// The goal is drawn, or there is no way to it: nothing is drawn, or it was asked too often.
+        /// The goal is drawn, or there is no way to it: it was asked too often.
         case end
     }
 
@@ -22,10 +22,18 @@ public struct ScrollApproach: Sendable {
 
     public init() {}
 
+    /// With nothing drawn, as in a chat just opened, it goes to the goal itself.
     /// A step that came nearer makes the next one longer. After one that did not, all stay shorter than it.
     public mutating func next(to goal: Int, drawn: [Int]) -> Step {
         asked += 1
-        guard asked <= Self.askLimit, let nearest = drawn.min(by: { abs($0 - goal) < abs($1 - goal) }), nearest != goal else { return .end }
+        guard asked <= Self.askLimit else { return .end }
+        guard let nearest = drawn.min(by: { abs($0 - goal) < abs($1 - goal) }) else {
+            waits += 1
+            guard waits > Self.waitLimit else { return .wait }
+            waits = 0
+            return .move(goal)
+        }
+        guard nearest != goal else { return .end }
         let distance = abs(nearest - goal)
         if let last {
             if last.drawn == drawn, waits < Self.waitLimit {

@@ -52,8 +52,17 @@ import Testing
         #expect(approach.next(to: 0, drawn: [100]) == .wait)
     }
 
-    @Test func nothingDrawnEndsIt() {
+    @Test func withNothingDrawnItWaitsAndThenGoesToTheMessageItself() {
         var approach = ScrollApproach()
+        for _ in 0..<ScrollApproach.waitLimit { #expect(approach.next(to: 3, drawn: []) == .wait) }
+        #expect(approach.next(to: 3, drawn: []) == .move(3))
+        #expect(approach.next(to: 3, drawn: []) == .wait)
+        #expect(approach.next(to: 3, drawn: [2, 3, 4]) == .end)
+    }
+
+    @Test func aMessageThatNeverComesEndsItAlsoWithNothingDrawn() {
+        var approach = ScrollApproach()
+        for _ in 0..<ScrollApproach.askLimit { #expect(approach.next(to: 3, drawn: []) != .end) }
         #expect(approach.next(to: 3, drawn: []) == .end)
     }
 }

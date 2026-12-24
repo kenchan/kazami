@@ -45,7 +45,7 @@ struct ChatView: View {
             header
             Divider()
             if blocked {
-                BlockedBanner(status: session.status) { session.openInTerminal() }
+                BlockedBanner(status: session.status) { session.openInTerminal() }.allowsHitTesting(takesPress)
             }
             if let problem = session.transcriptProblem {
                 HStack(alignment: .top) {
@@ -327,13 +327,14 @@ final class ScrollPlace {
     // Why not scrollTo: one that finds the chat there already is kept by SwiftUI, and takes the chat
     // back once anything in it is drawn again.
     func settleOnPicked() {
-        guard let bubble, bubble.window != nil, let scrollView, let content = scrollView.documentView else { return }
+        let answer = answer?.window == nil ? bubble : answer
+        guard let bubble, let answer, bubble.window != nil, let scrollView, let content = scrollView.documentView else { return }
         let shown = scrollView.contentView.bounds
         func span(_ view: NSView) -> ClosedRange<CGFloat> {
             let frame = view.convert(view.bounds, to: content)
             return frame.minY...frame.maxY
         }
-        let top = ScrollFollow.top(showing: span(bubble), answer: span(answer?.window == nil ? bubble : answer!), from: shown.minY, height: shown.height, of: content.frame.height)
+        let top = ScrollFollow.top(showing: span(bubble), answer: span(answer), from: shown.minY, height: shown.height, of: content.frame.height)
         guard abs(top - shown.minY) >= 1 else { return }
         scrollView.contentView.scroll(to: NSPoint(x: shown.minX, y: top))
         scrollView.reflectScrolledClipView(scrollView.contentView)
