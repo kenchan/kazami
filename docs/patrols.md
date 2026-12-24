@@ -1,18 +1,19 @@
 # Patrols and routines
 
-## Heartbeat (見回り)
+## Patrols (見回り)
 
-Kazami itself starts no agent for patrols. kazami-agent keeps two patrol children
+The settings and some files call the patrols the heartbeat. Kazami itself starts no agent for patrols. kazami-agent keeps two patrol children
 (hc terminals under it), and each runs its patrols with Claude Code's own
 scheduled tasks (CronCreate) inside itself:
 
 - `kazami-patrol-actions` runs 待ちの巡回 (follows `PATROL-ACTIONS.md`): every
-  `intervalMinutes` outside `quietHours` when that divides an hour evenly (10, 15, 20, 30), else
-  every 15 minutes, which is so for the default 45 too; and right away on events from other agents
+  `intervalMinutes` outside `quietHours`, and right away on events from other agents
   (blocked, error, exited, a turn longer than `longTaskMinutes`). It watches
   `hc events` with Claude Code's Monitor tool, for every terminal except Kazami's own;
   a blocked direct child of kazami-agent is left out, since hc already tells
   kazami-agent. Names listed in `~/kazami/.kazami/patrol/ignore.txt` are left out too.
+  `intervalMinutes` has to be a whole number under 60 that divides 60, such as 5, 10, 20 or 30. With any
+  other value, the default 45 and 60 or more included, the patrol runs every 15 minutes.
 - `kazami-patrol-routines` runs the routines, 効率化の巡回 (follows
   `PATROL-IMPROVE.md`, at each of `heartbeat.improve.times`; an entry may name how
   far back to read, e.g. `"11:30 yesterday"`, `"18:30 today"` or `week`) and the
@@ -25,14 +26,15 @@ Command Line Tools); without it the hook fails silently and no patrol runs. A Se
 kazami-agent starts; kazami-agent also starts a missing child itself, and
 `~/kazami/.kazami/patrol-off` keeps them stopped. Each child hands every run to a
 subagent and keeps one line per run, and recreates its scheduled tasks every morning,
-since Claude Code ends a recurring task after 30 days. A new `intervalMinutes` counts from then.
+since Claude Code ends a recurring task after 30 days. A changed `intervalMinutes` counts
+from the next morning (08:07), or when the child is started again.
 
 Only one 待ちの巡回 runs at a time, and one subagent runs it. A trigger that comes while
 one runs waits for the next run. A run that has not ended after 10 minutes (the Mac slept,
 or the subagent never came back) no longer holds up the next one, and its suggestion is
 refused. 「今すぐ」 replaces the run going on, whose suggestion is then refused too. The
-routines are not affected. No 待ちの巡回 starts by itself within `userQuietMinutes` of something new in
-your talk with kazami-agent.
+routines are not affected. No 待ちの巡回 starts by itself within `userQuietMinutes` (10; 0 turns this off)
+of the last thing that you or kazami-agent did in your talk, and a trigger that comes then is not kept.
 
 A suggestion is saved to `~/kazami/.kazami/patrol/<time>-<kind>.json`. Kazami
 watches that folder, logs a new one in `~/kazami/patrol-log/` and shows it

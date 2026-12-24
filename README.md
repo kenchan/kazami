@@ -33,7 +33,7 @@ Kazami's screens are in Japanese, and so is the way the agent talks, as its `sou
   calendar and GitHub work too. None runs until you add it. [Using watches](docs/using-watches.md)
 - A list of your tasks, and documents. The agent keeps what you have to do and what you wait for, and
   answers "what is left today?" from it. [Documents and tasks](docs/documents.md)
-- Self-improvement (自己改善), off at first. Once a day it looks back at where Kazami itself
+- Self-improvement (自己改善), off at first. Once a day on weekdays it looks back at where Kazami itself
   worked badly and proposes what to change. [Self-improvement](docs/self-improvement.md)
 - Voice. Press ⌃⌥W and talk; each utterance is sent when you pause. [Settings](docs/settings.md)
 - A small character on the desktop and in the menu bar, which shows whether the agent works, rests or waits for you.
@@ -63,11 +63,12 @@ open ~/Applications/Kazami.app
 
 ## First steps
 
-1. Kazami makes `~/kazami` and starts the agent there. Claude Code asks whether to trust the new folder:
-   click 「端末で答える」, choose "Yes, I trust this folder" and press Enter.
-2. Say something in the chat. Set what the agent calls you in Settings (「あなたの呼び名」).
-3. Allow notifications when asked. Suggestions are posted there too.
-4. Wait for the first briefing, a bubble that recommends routines to turn on. It comes within about 15
+1. macOS asks whether Kazami may send notifications. Allow them: suggestions are posted there too.
+2. Kazami makes `~/kazami` and starts the agent there. Claude Code asks whether to trust the new folder:
+   click 「端末で答える」, move to "Yes, I trust this folder" and press Enter. Then close the Terminal window;
+   in Herdr leave the tab open, since closing it ends the agent.
+3. Say something in the chat. Set what the agent calls you in Settings (「あなたの呼び名」).
+4. Wait for the first briefing, a bubble that recommends routines to turn on. It comes within about 25
    minutes, outside the quiet hours (22:00–08:00). If it does not, an agent may be waiting for a
    permission: see `hc ls --table`, and answer with `hc attach <name>`.
 5. Then say what to watch, such as 「GitHub を見張って」.

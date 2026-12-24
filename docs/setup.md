@@ -18,11 +18,11 @@
    After "No, exit" the agent has ended: 「起こし直す」 in Settings starts it again.
 3. Say something in the chat. Set what the agent calls you in Settings (「あなたの呼び名」).
 4. The patrols start by themselves as two more agents. The first briefing comes from one of
-   them as a bubble, within about 15 minutes, and only outside the quiet hours (22:00–08:00).
+   them as a bubble, within about 25 minutes, and only outside the quiet hours (22:00–08:00).
    Claude Code asks before it runs a command or a tool that its permission settings do not
    allow, for these agents too. Kazami adds no permissions. If the briefing does not come, see
    what waits with `hc ls --table`, and answer it with `hc attach <name>`.
-5. Allow notifications when asked (heartbeat findings are posted there).
+5. Allow notifications. macOS asks at the first launch, before the steps above (what the patrols find is posted there).
 6. The first time you press the voice shortcut (⌃⌥W by default), macOS asks for
    microphone access, and possibly speech recognition access.
 
