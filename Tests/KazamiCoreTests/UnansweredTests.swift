@@ -56,7 +56,7 @@ import Testing
         #expect(c.unanswered(now: Self.noon) { _ in false }.questions.isEmpty)
     }
 
-    @Test(arguments: [("説明\n**どこ**にする？", "**どこ**にする？"), ("行く？\n\n補足: 急がない", "行く？\n\n補足: 急がない"), ("一つ？\n二つ？", "二つ？"), ("進め方を選んで", "進め方を選んで")])
+    @Test(arguments: [("説明\n**どこ**にする？", "**どこ**にする？"), ("行く？\n\n補足: 急がない", "行く？\n\n補足: 急がない"), ("一つ？\n二つ？", "二つ？"), ("進め方を選んで", "進め方を選んで"), ("行く？\n待つ\n行く？", "行く？"), ("行く？\n【取り下げ】「前の問い？」", "行く？\n【取り下げ】「前の問い？」"), ("", "")])
     func theQuestionIsTheTextFromTheLineThatAsksOn(body: String, question: String) {
         #expect(Choices.parse(body + "\n【選択肢】\n- はい")?.question == question)
     }

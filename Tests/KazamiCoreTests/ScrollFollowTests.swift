@@ -147,4 +147,17 @@ import Testing
         let moves8 = f.arrived(writing: false)
         #expect(moves8)
     }
+
+    @Test func aPickedBubbleIsInTheMiddleOrShowsItsAnswer() {
+        func top(_ bubble: ClosedRange<CGFloat>, answer: ClosedRange<CGFloat>, from: CGFloat = 0) -> CGFloat {
+            ScrollFollow.top(showing: bubble, answer: answer, from: from, height: 600, of: 10000)
+        }
+        #expect(top(5000...5200, answer: 5100...5200) == 4800)
+        #expect(top(100...200, answer: 100...200) == 0)
+        #expect(top(9900...9990, answer: 9900...9990) == 9400)
+        #expect(top(5000...6000, answer: 5700...6000, from: 5200) == 5400)
+        #expect(top(5000...6000, answer: 5700...6000, from: 5900) == 5700)
+        #expect(top(5000...6000, answer: 5500...5800, from: 5300) == 5300)
+        #expect(top(5000...6500, answer: 5300...6500, from: 5400) == 5300)
+    }
 }

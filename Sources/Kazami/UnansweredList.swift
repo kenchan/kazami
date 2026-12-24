@@ -48,7 +48,7 @@ struct UnansweredList: View {
     /// What still waits.
     let waiting: Set<String>
     let onPick: (String) -> Void
-    /// The rows as they were when the list opened.
+    /// The rows as they were when the list opened. What came in since shows when it opens again.
     // Why not only those that wait: one that comes or goes would move the others under the
     // pointer, and a press would close another question than the user meant.
     @State private var shown: Unanswered

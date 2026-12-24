@@ -2,22 +2,41 @@
 // Why not one move to the message: the heights of messages not drawn yet are guesses. In a long
 // chat such a move can end hundreds of messages away, and the same move again does nothing.
 public struct ScrollApproach: Sendable {
-    private var stride = 8
+    public enum Step: Equatable, Sendable {
+        /// Go to the message at this index, and ask again.
+        case move(Int)
+        /// The last move may not be drawn yet. Ask again.
+        case wait
+        /// The goal is drawn, or there is no way to it: nothing is drawn, or it was asked too often.
+        case end
+    }
+
+    private var stride = 16
     private var longest = Int.max
-    private var left = Int.max
-    private var tries = 200
+    private var last: (drawn: [Int], distance: Int)?
+    private var waits = 0
+    private var asked = 0
+
+    static let askLimit = 200
+    static let waitLimit = 5
 
     public init() {}
 
-    /// The index of the message to move to next, or nil once the goal is drawn or cannot be reached.
     /// A step that came nearer makes the next one longer. After one that did not, all stay shorter than it.
-    public mutating func step(to goal: Int, drawn: [Int]) -> Int? {
-        guard tries > 0, let nearest = drawn.min(by: { abs($0 - goal) < abs($1 - goal) }), nearest != goal else { return nil }
+    public mutating func next(to goal: Int, drawn: [Int]) -> Step {
+        asked += 1
+        guard asked <= Self.askLimit, let nearest = drawn.min(by: { abs($0 - goal) < abs($1 - goal) }), nearest != goal else { return .end }
         let distance = abs(nearest - goal)
-        if distance >= left { longest = max(1, stride / 2) }
-        stride = min(distance < left ? stride * 2 : 8, longest)
-        left = distance
-        tries -= 1
-        return nearest + (goal - nearest).signum() * min(stride, distance)
+        if let last {
+            if last.drawn == drawn, waits < Self.waitLimit {
+                waits += 1
+                return .wait
+            }
+            if distance >= last.distance { longest = max(1, stride / 2) }
+            stride = min(distance < last.distance ? stride * 2 : 8, longest)
+        }
+        last = (drawn, distance)
+        waits = 0
+        return .move(nearest + (goal - nearest).signum() * min(stride, distance))
     }
 }

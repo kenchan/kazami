@@ -2,39 +2,50 @@ import Testing
 @testable import KazamiCore
 
 @Suite struct ScrollApproachTests {
-    /// Goes from one message to another in a chat that draws three messages around where a move ends.
-    private func steps(from start: Int, to goal: Int, count: Int = 700, move: (_ from: Int, _ to: Int) -> Int) -> (steps: Int, reached: Bool) {
-        var approach = ScrollApproach(), at = start, steps = 0
-        func drawn() -> [Int] { Array(max(0, at - 1)...min(count - 1, at + 1)) }
-        while let next = approach.step(to: goal, drawn: drawn()) {
-            at = move(at, next)
-            steps += 1
+    /// Goes from one message to another in a chat that draws three messages around where a move
+    /// ends, `lag` questions later.
+    private func go(from start: Int, to goal: Int, lag: Int = 0, move: (_ from: Int, _ to: Int) -> Int) -> (moves: Int, asked: Int, reached: Bool) {
+        var approach = ScrollApproach(), places = Array(repeating: start, count: lag + 1), moves = 0, asked = 0
+        func drawn(_ at: Int) -> [Int] { Array(max(0, at - 1)...min(699, at + 1)) }
+        while true {
+            asked += 1
+            switch approach.next(to: goal, drawn: drawn(places[places.count - 1 - lag])) {
+            case .move(let next):
+                moves += 1
+                places.append(move(places.last!, next))
+            case .wait: places.append(places.last!)
+            case .end: return (moves, asked, drawn(places.last!).contains(goal))
+            }
         }
-        return (steps, drawn().contains(goal))
     }
 
-    @Test func aMessageThatIsDrawnNeedsNoStep() {
-        #expect(steps(from: 5, to: 6) { $1 } == (0, true))
+    @Test func aMessageThatIsDrawnNeedsNoMove() {
+        #expect(go(from: 5, to: 6) { $1 } == (0, 1, true))
     }
 
-    @Test(arguments: [(699, 0), (0, 699), (350, 340)])
-    func itComesThereInFewStepsWhenMovesEndWhereTheyShould(start: Int, goal: Int) {
-        let went = steps(from: start, to: goal) { $1 }
-        #expect(went.reached && went.steps <= 7)
+    @Test(arguments: [(699, 0), (0, 699), (350, 340)], [0, 1, 3])
+    func itComesThereInFewMovesAlsoWhenTheyAreDrawnLate(way: (Int, Int), lag: Int) {
+        let went = go(from: way.0, to: way.1, lag: lag) { $1 }
+        #expect(went.reached && went.moves <= 7)
     }
 
     @Test func itComesThereWhenLongMovesEndAtTheWrongEnd() {
-        let went = steps(from: 699, to: 3) { abs($0 - $1) > 40 ? 699 : $1 }
-        #expect(went.reached)
+        let went = go(from: 699, to: 3) { abs($0 - $1) > 40 ? 699 : $1 }
+        #expect(went.reached && went.moves <= 35)
+    }
+
+    @Test func itComesBackToAMessageItWentPast() {
+        let went = go(from: 699, to: 300) { $1 < $0 ? max(0, $1 - 30) : $1 }
+        #expect(went.reached && went.moves <= 20)
     }
 
     @Test func itGivesUpWhenNothingMoves() {
-        let went = steps(from: 699, to: 3) { from, _ in from }
-        #expect(!went.reached && went.steps == 200)
+        let went = go(from: 699, to: 3) { from, _ in from }
+        #expect(!went.reached && went.asked == ScrollApproach.askLimit + 1)
     }
 
-    @Test func nothingDrawnGivesNoStep() {
+    @Test func nothingDrawnEndsIt() {
         var approach = ScrollApproach()
-        #expect(approach.step(to: 3, drawn: []) == nil)
+        #expect(approach.next(to: 3, drawn: []) == .end)
     }
 }
