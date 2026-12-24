@@ -29,9 +29,11 @@ A macOS app in Swift. See README.md for what it does and how to build it.
 - Body: short. What changed, why, and how you checked it. Say what you did not check.
 - Put long explanations and designs in docs/, not in the PR.
 - Before a PR leaves draft or is merged, it needs two reviews, however small the change: one for correctness, design and missing tests, and one for security. Run each in its own agent, not the one that wrote the change. The maintainer's personal `fable-daybreak-review` skill does both; it is not in this repository.
-- Say in the PR which commit the reviews covered. If the PR's diff changes after that, run both again on what changed since, read together with the whole diff.
+- Run both once, at the same time, at the end: when the work is done and the tests and the build pass.
+- Check each finding yourself. Fix the high and medium ones that are right, and check the fixes with tests. In the PR, list the ones you did not fix, low ones included, with the reason.
+- Do not run the reviews again when you only fixed findings. If a fix changed the design, or the PR changed for another reason, run both again or ask the user.
+- Say in the PR which commit the reviews covered, and what you fixed after it.
 - If either review cannot run, do not take the PR out of draft or merge it. Ask the user.
-- Check each finding yourself. Fix the ones that are right. In the PR, list the ones you did not fix, with the reason.
 
 ## Checking
 
