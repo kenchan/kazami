@@ -122,6 +122,14 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         #expect(try due("2026-12-18T20:00:00").allSatisfy { !$0.contains("off") })
     }
 
+    @Test func aRoutineThatCannotBeReadDoesNotStopTheOthers() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        try writeRoutine(h, "morning", schedule: "weekdays 09:00")
+        try Data([0x8C, 0x88]).write(to: h.url.appendingPathComponent("routines/broken.md"))
+        #expect(lines(try patrol(h, ["due"], env: ["KAZAMI_PATROL_NOW": "2026-12-18T09:05:00"]).out) == ["briefing", "routine morning"])
+    }
+
     @Test func theFirstBriefingIsDueUntilItRan() throws {
         let h = try tempHome()
         defer { try? FileManager.default.removeItem(at: h.url) }

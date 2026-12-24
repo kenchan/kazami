@@ -83,7 +83,7 @@ final class AgentSession: ObservableObject {
             if finding.isBriefing, config.briefedAt == nil {
                 var updated = home.loadConfig()
                 updated.briefedAt = Date()
-                updateConfig(updated)
+                try? updateConfig(updated)
             }
             attention = true
             onFinding?(finding.message)
@@ -196,9 +196,18 @@ final class AgentSession: ObservableObject {
     /// The lead's answer to the first briefing: turn on the routines they picked.
     func enableRoutines(_ ids: [String], from message: ChatMessage) {
         guard var finding = patrolFindings[message.id] else { return }
-        for id in ids { try? routineStore.setEnabled(id, true) }
+        var enabled: [String] = []
+        for id in ids {
+            do {
+                try routineStore.setEnabled(id, true)
+                enabled.append(id)
+            } catch {
+                addLocalNote(error.localizedDescription)
+            }
+        }
         config = home.loadConfig()
-        let titles = ids.compactMap { RoutineCatalog.template($0)?.title }
+        if enabled.isEmpty, !ids.isEmpty { return }
+        let titles = enabled.compactMap { RoutineCatalog.template($0)?.title }
         let reply = titles.isEmpty ? Patrol.declineReply : "有効にした: \(titles.joined(separator: "・"))"
         answered[message.id] = reply
         attention = false
@@ -210,8 +219,16 @@ final class AgentSession: ObservableObject {
         objectWillChange.send()
     }
 
+    /// Why the last switch in the settings was refused.
+    @Published var routineError: String?
+
     func setRoutine(_ id: String, enabled: Bool) {
-        try? routineStore.setEnabled(id, enabled)
+        do {
+            try routineStore.setEnabled(id, enabled)
+            routineError = nil
+        } catch {
+            routineError = error.localizedDescription
+        }
         config = home.loadConfig()
         objectWillChange.send()
     }
@@ -425,18 +442,25 @@ final class AgentSession: ObservableObject {
         }
     }
 
-    func updateConfig(_ new: AgentConfig) {
-        do {
-            try home.saveConfig(new)
-            config = new
-        } catch {
-            lastError = error.localizedDescription
-        }
+    /// Reads kazami.json again for the settings. Returns why it cannot be saved to, if so.
+    func reloadConfig() -> String? {
+        config = home.loadConfig()
+        return home.configProblem?.localizedDescription
     }
+
+    func updateConfig(_ new: AgentConfig) throws {
+        try home.saveConfig(new)
+        config = new
+    }
+
+    /// Unreadable files the chat already names, so starting the agent again does not repeat them.
+    private var notedProblems: [HomeError] = []
 
     private func attach() async {
         do {
-            try home.ensure()
+            let problems = try home.ensure()
+            for problem in problems where !notedProblems.contains(problem) { addLocalNote(problem.localizedDescription) }
+            notedProblems = problems
             config = home.loadConfig()
             questionRecords = questionStore.load()
             let address = try await runtime.ensureRunning()

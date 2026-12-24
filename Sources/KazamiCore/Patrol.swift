@@ -234,9 +234,7 @@ extension AgentHome {
 
     public func appendPatrolLog(_ line: String, path: String, title: String) throws {
         let file = url.appendingPathComponent(path)
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let existing = (try? String(contentsOf: file, encoding: .utf8)) ?? "# \(title)の提案とユーザーの返事（Kazami が書く）\n"
-        try (existing + (existing.hasSuffix("\n") ? "" : "\n") + line + "\n").write(to: file, atomically: true, encoding: .utf8)
+        try append(line, to: file, heading: "# \(title)の提案とユーザーの返事（Kazami が書く）")
     }
 
     public func journalURL(for date: Date) -> URL {
@@ -248,8 +246,21 @@ extension AgentHome {
 
     public func appendJournal(_ line: String, at date: Date) throws {
         let file = journalURL(for: date)
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let existing = (try? String(contentsOf: file, encoding: .utf8)) ?? "# \(file.deletingPathExtension().lastPathComponent)\n"
-        try (existing + (existing.hasSuffix("\n") ? "" : "\n") + line + "\n").write(to: file, atomically: true, encoding: .utf8)
+        try append(line, to: file, heading: "# \(file.deletingPathExtension().lastPathComponent)")
+    }
+
+    // Why not read the file and write it back: the agent adds lines to it too, which would be
+    // lost in between, and one byte that is not UTF-8 would make the whole file look empty.
+    private func append(_ line: String, to file: URL, heading: String) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if !fm.fileExists(atPath: file.path) { try Data("\(heading)\n".utf8).write(to: file, options: .withoutOverwriting) }
+        let descriptor = open(file.path, O_RDWR | O_APPEND)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        let end = try handle.seekToEnd()
+        try handle.seek(toOffset: end == 0 ? 0 : end - 1)
+        let endsLine = try handle.read(upToCount: 1) == Data("\n".utf8)
+        try handle.write(contentsOf: Data("\(endsLine ? "" : "\n")\(line)\n".utf8))
     }
 }
