@@ -101,7 +101,10 @@ public struct AgentHome: Sendable {
     var stateURL: URL { url.appendingPathComponent(".kazami/state.json") }
     public var soulURL: URL { url.appendingPathComponent("soul.md") }
 
-    public func ensure() throws {
+    /// Creates what the home lacks and brings its CLAUDE.md up to date. Returns the
+    /// files that could not be read: they are left as they are, and the home works without them.
+    @discardableResult
+    public func ensure() throws -> [HomeError] {
         let fm = FileManager.default
         try migrateLegacyNames()
         for dir in ["memory", "routines", "journal", ".kazami"] {
@@ -125,9 +128,12 @@ public struct AgentHome: Sendable {
         try installSessionHook()
         try installHerdrCoreSkill()
         try installPatrolFiles()
-        try writeUserFile(config)
+        let unreadableConfig = configProblem
+        if unreadableConfig == nil || !fm.fileExists(atPath: userURL.path) { try writeUserFile(config) }
         let claudeMD = url.appendingPathComponent("CLAUDE.md")
-        var current = (try? String(contentsOf: claudeMD, encoding: .utf8)) ?? ""
+        guard var current = try? String(contentsOf: claudeMD, encoding: .utf8) else {
+            return [unreadableConfig, .unreadableClaudeMD(claudeMD.path)].compactMap(\.self)
+        }
         var changed = false
         if let legacy = current.range(of: Templates.legacyUserImport) {
             current.replaceSubrange(legacy, with: Templates.userImport)
@@ -163,8 +169,8 @@ public struct AgentHome: Sendable {
             current += (current.hasSuffix("\n") ? "\n" : "\n\n") + section + "\n"
             changed = true
         }
-        guard changed else { return }
-        try current.write(to: claudeMD, atomically: true, encoding: .utf8)
+        if changed { try current.write(to: claudeMD, atomically: true, encoding: .utf8) }
+        return [unreadableConfig].compactMap(\.self)
     }
 
     /// Makes shared/ and its index.md where they are missing. What is already there stays as it is.
@@ -196,7 +202,16 @@ public struct AgentHome: Sendable {
         return config
     }
 
+    /// Set when kazami.json is there but cannot be read, so `loadConfig()` gives the defaults.
+    public var configProblem: HomeError? {
+        guard FileManager.default.fileExists(atPath: configURL.path),
+              (try? JSONDecoder().decode(AgentConfig.self, from: Data(contentsOf: configURL))) == nil else { return nil }
+        return .unreadableConfig(configURL.path)
+    }
+
+    /// Throws, and keeps the file, when the kazami.json that is there cannot be read.
     public func saveConfig(_ config: AgentConfig) throws {
+        if let problem = configProblem { throw problem }
         try Self.encoder.encode(config).write(to: configURL, options: .atomic)
         try writeUserFile(config)
     }
@@ -261,14 +276,20 @@ public struct AgentHome: Sendable {
         let fm = FileManager.default
         try fm.createDirectory(at: claudeSettingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         var settings: [String: Any] = [:]
-        if let data = try? Data(contentsOf: claudeSettingsURL) {
-            guard let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+        if fm.fileExists(atPath: claudeSettingsURL.path) {
+            guard let data = try? Data(contentsOf: claudeSettingsURL),
+                  let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
                 throw HomeError.unreadableSettings(claudeSettingsURL.path)
             }
             settings = parsed
         }
-        var hooks = settings["hooks"] as? [String: Any] ?? [:]
-        let original = hooks["SessionStart"] as? [[String: Any]] ?? []
+        func read<T>(_ value: Any?, orEmpty empty: T) throws -> T {
+            guard let value, !(value is NSNull) else { return empty }
+            guard let typed = value as? T else { throw HomeError.unreadableSettings(claudeSettingsURL.path) }
+            return typed
+        }
+        var hooks: [String: Any] = try read(settings["hooks"], orEmpty: [:])
+        let original: [[String: Any]] = try read(hooks["SessionStart"], orEmpty: [])
         let ours: ([String: Any]) -> Bool = { hook in
             [Templates.sessionHookMarker, Templates.legacySessionHookMarker, Templates.patrolHookMarker]
                 .contains { (hook["command"] as? String)?.contains($0) == true }
@@ -328,10 +349,16 @@ public struct HookSession: Decodable, Equatable, Sendable {
 
 public enum HomeError: LocalizedError, Equatable {
     case unreadableSettings(String)
+    case unreadableClaudeMD(String)
+    case unreadableConfig(String)
+    case unreadableRoutine(String)
 
     public var errorDescription: String? {
         switch self {
-        case .unreadableSettings(let path): "\(path) を JSON として読めないため、会話を特定する hook を足せません"
+        case .unreadableSettings(let path): "\(path) を設定の JSON として読めないため、会話を特定する hook を足せません"
+        case .unreadableClaudeMD(let path): "\(path) を読めないため（UTF-8 の文書か、読む権限があるかを確かめてください）、新しい決まりを足さずに続けます"
+        case .unreadableConfig(let path): "\(path) を設定として読めないため、既定の設定で動きます。設定の変更は保存されません。直したら Kazami を起動し直してください"
+        case .unreadableRoutine(let path): "\(path) をこのルーチンとして読めないため（形・id・読む権限を確かめてください）、上書きしないよう切り替えをやめました"
         }
     }
 }

@@ -793,6 +793,7 @@ struct SettingsSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var draft = AgentConfig()
+    @State private var saveError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -842,19 +843,33 @@ struct SettingsSheet: View {
                     }
                 }
             }
+            if let saveError {
+                Text(saveError).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Spacer()
                 Button("キャンセル") { dismiss() }
                 Button("保存") {
-                    session.updateConfig(draft)
-                    dismiss()
+                    do {
+                        try session.updateConfig(draft)
+                        dismiss()
+                    } catch {
+                        saveError = error.localizedDescription
+                    }
                 }
                 .keyboardShortcut(.defaultAction)
+                // Why not let a second try save: draft may hold the defaults, and would
+                // replace a file the user has fixed since the settings were opened.
+                .disabled(saveError != nil)
             }
         }
         .padding(20)
         .frame(width: 420)
-        .onAppear { draft = session.config }
+        .onAppear {
+            saveError = session.reloadConfig()
+            session.routineError = nil
+            draft = session.config
+        }
     }
 }
 
@@ -1254,6 +1269,9 @@ struct RoutineSettings: View {
                             .controlSize(.small)
                     }
                 }
+            }
+            if let error = session.routineError {
+                Text(error).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
             if let builtIn = RoutineCatalog.template(RoutineCatalog.waitingReminderID) {
                 Text("\(builtIn.title)は待ちの巡回が受け持ちます（kazami.json の heartbeat.enabled）").font(.caption).foregroundStyle(.secondary)
