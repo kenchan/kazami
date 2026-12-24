@@ -25,8 +25,8 @@ import Testing
 
     @Test(arguments: [ChatPalette.faint, ChatPalette.warning, ChatPalette.link, ChatPalette.actions, ChatPalette.improve, ChatPalette.routine])
     func textIsReadableOnTheGroundAndOnEveryBubble(shade: ChatPalette.Shade) {
-        for back in [ChatPalette.ground.dark, ChatPalette.bubble.dark, ChatPalette.quiet.dark, picked(dark: true)] { #expect(contrast(shade.dark, back) >= 4.5) }
-        for back in [ChatPalette.ground.light, ChatPalette.bubble.light, ChatPalette.quiet.light, picked(dark: false)] { #expect(contrast(shade.light, back) >= 4.5) }
+        for back in [ChatPalette.ground.dark, ChatPalette.bubble.dark, ChatPalette.quiet.dark, ChatPalette.header.dark, picked(dark: true)] { #expect(contrast(shade.dark, back) >= 4.5) }
+        for back in [ChatPalette.ground.light, ChatPalette.bubble.light, ChatPalette.quiet.light, ChatPalette.header.light, picked(dark: false)] { #expect(contrast(shade.light, back) >= 4.5) }
     }
 
     @Test(arguments: [(NSAppearance.Name.aqua, ChatPalette.link.light), (.darkAqua, ChatPalette.link.dark)])
