@@ -163,7 +163,7 @@ public enum Patrol {
     public static func warning(in action: String) -> (sentence: String, note: String?) {
         guard action.hasSuffix("）"), let open = action.lastIndex(of: "（"), open > action.startIndex else { return (action, nil) }
         let note = action[action.index(after: open)...].dropLast()
-        guard ["取り消せない", "外に出る"].contains(where: note.contains) else { return (action, nil) }
+        guard ["取り消せない", "外に出る", "取り消せない・外に出る", "外に出る・取り消せない"].contains(note) else { return (action, nil) }
         return (String(action[..<open]), String(note))
     }
 
@@ -184,7 +184,9 @@ public enum Patrol {
     /// A reply the user wrote instead of pressing a button; it always goes to the agent.
     public static func replyMessage(_ finding: PatrolFinding, reply: String, user: String = AgentConfig.defaultCallName) -> String {
         "\(acceptMarker) \(finding.displayTitle)の\(finding.noun)に、\(user)の返事: \(reply)\n\n"
-            + (finding.action.map { "\(actionLabel)\($0)\n\n" } ?? "") + context(finding)
+            + (finding.action.map {
+                "\(user)は「\(acceptReply)」を押していない。従うのは上の返事だけ。次の「やること」は見回りの案で、返事がしてよいと言っているときだけする。\n> \(actionLabel)\($0)\n\n"
+            } ?? "") + context(finding)
     }
 
     /// The finding's text as it goes to the agent under an answer.
