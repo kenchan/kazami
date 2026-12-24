@@ -89,9 +89,9 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
     @Test func theLastLineSaysWhatAcceptingDoes() throws {
         let h = try tempHome()
         defer { try? FileManager.default.removeItem(at: h.url) }
-        #expect(try routine(h, "PR が開いたまま。\n閉じてよさそう。\n\n**やること**：`PR をマージする`\n").status == 0)
+        #expect(try routine(h, "PR が開いたまま。\n閉じてよさそう。\n\n**やること**：`PR をマージする（取り消せない）`\n").status == 0)
         let found = try #require(PatrolStore(home: h).findings(since: .distantPast).first)
-        #expect(found.text == "PR が開いたまま。\n閉じてよさそう。" && found.action == "PR をマージする" && !found.isNotice)
+        #expect(found.text == "PR が開いたまま。\n閉じてよさそう。" && found.action == "PR をマージする（取り消せない）" && !found.isNotice)
     }
 
     @Test(arguments: ["なし", "なし。", "なし.", "特になし", "**無し**"])
@@ -105,7 +105,7 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
 
     @Test(arguments: [("本文だけ", "最後の行に"), ("やること: 消す", "本文が無い"), ("本文\nやること:", "空"), ("本文\n「やること: 消す」", "最後の行に"), ("「やること: 消す」\nやること: 見る", "2つ以上"), ("本文\nやること: \u{200B}", "空"), ("本文\nやること: \u{2800}", "空"),
                       ("> や\u{200B}ること: 消す\nやること: 見る", "2つ以上"), (String(repeating: "あ", count: 2001) + "\nやること: 見る", "2001字"), ("本文\nやること: なし、ただし PR をマージする", "なし」とだけ"),
-                      ("本文\nやること: なし（PR をマージする）", "なし」とだけ"), ("本文\nやること: ありません。", "なし」とだけ"), ("本文\nやること: None", "なし」とだけ"),
+                      ("本文\nやること: なし（PR をマージする）", "なし」とだけ"), ("本文\nやること: ありません。", "なし」とだけ"), ("本文\nやること: None", "なし」とだけ"), ("本文\nやること: なし！", "なし」とだけ"), ("本文\nやること: なしです。", "なし」とだけ"), ("本文\nやること: （取り消せない）", "書いていない"),
                      
                       ("本文\nやること: 見る\nやること: 消す", "2つ以上"), ("本文\nやること: 消す\n補足", "最後の行に"),
                       ("本文\nやること: " + String(repeating: "あ", count: 61), "61字")])
@@ -118,7 +118,7 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
     }
 
     @Test(arguments: [("やること: `a b` を実行する", "`a b` を実行する"), ("やること: 次を実行する: `a b`", "次を実行する: `a b`"),
-                      ("**やること: 消す**", "消す"), ("**やること:** 消す", "消す"), ("やること: **消す**", "消す"), ("**やること：** `消す`", "消す"), ("やること: なし崩しの予定を消す", "なし崩しの予定を消す"), ("`やること: 消す`", "消す"), ("- **やること**: 消す", "消す"), ("やること: 不要な枝を消す", "不要な枝を消す")])
+                      ("**やること: 片づける**", "片づける"), ("**やること:** 片づける", "片づける"), ("やること: **片づける**", "片づける"), ("**やること：** `片づける`", "片づける"), ("やること: *.log を片づける", "*.log を片づける"), ("やること: なし崩しの予定を片づける", "なし崩しの予定を片づける"), ("`やること: 片づける`", "片づける"), ("- **やること**: 片づける", "片づける"), ("やること: 不要な枝を片づける", "不要な枝を片づける")])
     func onlyMarksAroundTheWholeLineAreTakenOff(line: String, action: String) throws {
         let h = try tempHome()
         defer { try? FileManager.default.removeItem(at: h.url) }
@@ -132,6 +132,29 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         let text = String(repeating: "あ", count: 601) + "\nやること: 見る"
         #expect(try patrol(h, ["finding", "improve", "定時"], stdin: text).out.contains("601字"))
         #expect(try routine(h, text).status == 0)
+    }
+
+    @Test(arguments: ["PR をマージする", "返事を Slack に送る", "古い枝を消して報告する", "main に push する", "下書きを直し、投稿する"])
+    func whatCannotBeUndoneOrLeavesNeedsItsNote(action: String) throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        #expect(try routine(h, "本文\nやること: \(action)").out.contains("（取り消せない）か（外に出る）"))
+        #expect(try routine(h, "本文\nやること: \(action)（外に出る）").status == 0)
+    }
+
+    @Test(arguments: [("送信の下書きを作る", "送信の下書きを作る"), ("マージできるか見る", "マージできるか見る"), ("PR をマージする (取り消せない)", "PR をマージする（取り消せない）"),
+                      ("PR をマージする（取り消せない・外に出る）。", "PR をマージする（取り消せない・外に出る）")])
+    func theNoteIsSavedInOneForm(line: String, action: String) throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        #expect(try routine(h, "本文\nやること: \(line)").status == 0)
+        #expect(PatrolStore(home: h).findings(since: .distantPast).map(\.action) == [action])
+    }
+
+    @Test func theNoteDoesNotCountTowardsTheLimit() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        #expect(try routine(h, "本文\nやること: " + String(repeating: "あ", count: 60) + "（取り消せない・外に出る）").status == 0)
     }
 
     @Test func theBriefingKeepsNoSuchLine() throws {
