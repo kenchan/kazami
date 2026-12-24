@@ -127,9 +127,14 @@ public final class TranscriptTail {
 
         if !started || end < offset {
             started = false
-            guard let entries = try? readBack(handle, from: end, now: now) else { return [] }
-            started = true
-            return entries
+            do {
+                let entries = try readBack(handle, from: end, now: now)
+                started = true
+                return entries
+            } catch {
+                problem = .unreadable(error.localizedDescription)
+                return []
+            }
         }
         guard end > offset else { return [] }
 
@@ -145,9 +150,11 @@ public final class TranscriptTail {
         let unfinished = try reader.next() ?? Data()
         let since = now.addingTimeInterval(-window.seconds)
         var found: [[TranscriptEntry]] = []
-        var said = 0, coversTime = false, turnEnded = false
-        while !(coversTime && said >= window.messages) {
-            // JSONSerialization and FileHandle leave autoreleased copies of each line and chunk.
+        var said = 0, coversTime = false, turnEnded = false, atTurnStart = false
+        // Why not stop in the middle of a turn: what the agent said in a heartbeat would show in
+        // the chat without the prompt that hides it.
+        while !(coversTime && said >= window.messages && atTurnStart) {
+            // Why not without a pool: the copies of all lines and chunks would stay until the end.
             let more = try autoreleasepool {
                 guard let line = try reader.next() else { return false }
                 var entries = TranscriptDecoder.decode(line: line)
@@ -161,6 +168,7 @@ public final class TranscriptTail {
                     case .message(let message), .command(let message):
                         if let at = message.timestamp, at < since { coversTime = true }
                         if message.isSaid { said += 1 }
+                        atTurnStart = message.speaker != .agent && message.speaker != .note
                     case .queued, .scheduled:
                         break
                     }

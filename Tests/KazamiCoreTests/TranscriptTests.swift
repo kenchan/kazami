@@ -324,6 +324,21 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         #expect(texts(try opened(content, window: TranscriptWindow(messages: 1))).first == "message")
     }
 
+    @Test func doesNotOpenInTheMiddleOfAHeartbeat() throws {
+        let content = said("p", "\(HeartbeatPrompt.marker) 見回り", hoursAgo: 25) + said("o1", by: "assistant", "見ています", hoursAgo: 25)
+            + said("o2", by: "assistant", "HEARTBEAT_OK", hoursAgo: 25)
+            + said("1", "hello", hoursAgo: 1) + said("2", by: "assistant", "hi", hoursAgo: 1)
+        var c = Conversation()
+        c.apply(try opened(content, window: TranscriptWindow(messages: 2)))
+        #expect(c.messages.map(\.text) == ["hello", "hi"])
+    }
+
+    @Test func aFileThatOpensButCannotBeReadIsAProblem() {
+        let tail = TranscriptTail(url: FileManager.default.temporaryDirectory)
+        #expect(tail.poll().isEmpty)
+        guard case .unreadable = tail.problem else { Issue.record("\(String(describing: tail.problem))"); return }
+    }
+
     @Test func aMessageQueuedBeforeATurnEndedDoesNotWaitAgain() throws {
         func queued(_ text: String) -> String { #"{"type":"queue-operation","operation":"enqueue","content":"\#(text)"}"# + "\n" }
         let content = queued("取り消した") + #"{"type":"system","subtype":"turn_duration"}"# + "\n" + queued("待っている")
@@ -353,7 +368,7 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
     @Test func aFileThatGotShorterIsReadAgain() throws {
         let url = tempFile()
         defer { try? FileManager.default.removeItem(at: url) }
-        try (said("1", "first", hoursAgo: 2) + said("2", "second", hoursAgo: 1)).write(to: url, atomically: true, encoding: .utf8)
+        try (said("1", "first", hoursAgo: 2) + said("2", "second", hoursAgo: 1) + "{half a line").write(to: url, atomically: true, encoding: .utf8)
         let tail = TranscriptTail(url: url)
         #expect(tail.poll().count == 2)
         try said("3", "third", hoursAgo: 1).write(to: url, atomically: true, encoding: .utf8)
