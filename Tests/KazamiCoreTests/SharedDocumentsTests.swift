@@ -43,7 +43,7 @@ import Testing
         let home = try tempHome(claudeMD: before)
         defer { try? fm.removeItem(at: home.url) }
         try home.ensure()
-        #expect(try read(home, "CLAUDE.md") == before + "\n" + Templates.sharedRules + "\n")
+        #expect(try read(home, "CLAUDE.md") == before + "\n" + Templates.sharedRules + "\n\n" + Templates.taskRules + "\n")
         #expect(exists(home, "shared/index.md"))
     }
 
@@ -70,7 +70,7 @@ import Testing
         try home.ensure()
         #expect(try read(home, "shared/index.md") == "# 自分の索引")
         #expect(try read(home, "shared/メモ.md") == "# 前のメモ")
-        #expect(try fm.contentsOfDirectory(atPath: shared.path).count == 2)
+        #expect(try fm.contentsOfDirectory(atPath: shared.path).sorted() == ["index.md", "tasks.md", "メモ.md"])
         #expect(try read(home, "CLAUDE.md").contains(Templates.sharedRules))
     }
 
@@ -144,12 +144,14 @@ import Testing
         #expect(!Templates.sharedRules.contains("/Users/"))
     }
 
-    /// The marker is how Kazami sees that a home has its own rules, so no other section may contain it.
+    /// The marker is how Kazami sees that a home has its own rules, so no other section may contain it,
+    /// but for the task rules, which it leaves out.
     @Test func noOtherSectionNamesShared() throws {
         let home = try tempHome()
         defer { try? fm.removeItem(at: home.url) }
         try home.ensure()
-        let others = try read(home, "CLAUDE.md").replacingOccurrences(of: Templates.sharedRules, with: "")
+        let others = try read(home, "CLAUDE.md")
+            .replacingOccurrences(of: Templates.sharedRules, with: "").replacingOccurrences(of: Templates.taskRules, with: "")
         #expect(!others.contains(Templates.sharedRulesMarker))
     }
 }

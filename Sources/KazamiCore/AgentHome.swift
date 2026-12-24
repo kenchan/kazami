@@ -163,14 +163,23 @@ public struct AgentHome: Sendable {
             current.replaceSubrange(start.lowerBound..<end, with: Templates.heartbeatRules + "\n")
             changed = true
         }
+        // Why not search all of current: the task rules name shared/tasks.md, which says nothing about documents.
+        let written = current.replacingOccurrences(of: Templates.taskRules, with: "")
+        // Why not add the task rules whenever they are missing: with a list or rules for shared/ of
+        // the user's own, they would tell the agent to reorder and delete lines the user wrote.
+        let ownShared = written.contains(Templates.sharedRulesMarker) && !written.contains(Templates.sharedRules)
+        let hasTasks = current.contains(Templates.taskRulesMarker) || ownShared
+            || fm.fileExists(atPath: url.appendingPathComponent("shared/tasks.md").path)
         let missing = [(Templates.skillRulesHeading, Templates.skillRules), (Templates.heartbeatRulesHeading, Templates.heartbeatRules),
                        (Templates.replyTargetRulesHeading, Templates.replyTargetRules),
                        (Templates.nextActionRulesHeading, Templates.nextActionRules),
                        (Templates.restartRulesHeading, Templates.restartRules),
                        (Templates.sharedRulesMarker, Templates.sharedRules)]
-            .filter { !current.contains($0.0) }
+            .filter { !written.contains($0.0) }
+            + (hasTasks ? [] : [(Templates.taskRulesMarker, Templates.taskRules)])
         for (marker, section) in missing {
-            if marker == Templates.sharedRulesMarker { installSharedIndex() }
+            if marker == Templates.sharedRulesMarker { installShared("index.md", Templates.sharedIndex) }
+            if marker == Templates.taskRulesMarker { installShared("tasks.md", Templates.taskList) }
             current += (current.hasSuffix("\n") ? "\n" : "\n\n") + section + "\n"
             changed = true
         }
@@ -178,13 +187,13 @@ public struct AgentHome: Sendable {
         return [unreadableConfig].compactMap(\.self)
     }
 
-    /// Makes shared/ and its index.md where they are missing. What is already there stays as it is.
-    // Why not throw: the agent works without the index, and a shared/ that cannot be written,
+    /// Makes shared/ and the file in it where they are missing. What is already there stays as it is.
+    // Why not throw: the agent works without the file, and a shared/ that cannot be written,
     // such as a link to a vault that is not mounted, would keep it from starting.
-    func installSharedIndex() {
+    func installShared(_ name: String, _ text: String) {
         let shared = url.appendingPathComponent("shared")
         try? FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
-        try? Data(Templates.sharedIndex.utf8).write(to: shared.appendingPathComponent("index.md"), options: .withoutOverwriting)
+        try? Data(text.utf8).write(to: shared.appendingPathComponent(name), options: .withoutOverwriting)
     }
 
     /// Renames wing.json and .wing/ from before the app was renamed. A symlink left in
