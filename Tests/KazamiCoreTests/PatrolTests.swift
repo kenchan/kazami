@@ -26,6 +26,32 @@ private func home() throws -> AgentHome {
         #expect(store.findings(since: at.addingTimeInterval(1)).isEmpty)
     }
 
+    /// Kazami saves an answered suggestion under its id, so the id must be the name of its own file.
+    @Test(arguments: ["../../kazami", "20270115-080001-actions"])
+    func aSuggestionWithTheIDOfAnotherFileIsNotShown(id: String) throws {
+        let h = try home()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        let store = PatrolStore(home: h)
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        let good = PatrolFinding(id: "20270115-080000-routine-会議の準備", at: at, reasons: ["定期"], text: "提案")
+        try store.save(good)
+        let text = try String(contentsOf: store.directory.appendingPathComponent("\(good.id).json"), encoding: .utf8)
+        try text.replacingOccurrences(of: good.id, with: id)
+            .write(to: store.directory.appendingPathComponent("20270115-080002-actions.json"), atomically: true, encoding: .utf8)
+        #expect(store.findings(since: .distantPast) == [good])
+    }
+
+    @Test(arguments: ["../elsewhere.md", "patrol-log/../CLAUDE.md", "patrol-log/a/../../CLAUDE.md", "/tmp/elsewhere.md", "CLAUDE.md", "patrol-log/run.sh", "patrol-log/..", ""])
+    func aLogOutsideThePatrolLogsIsNotUsed(path: String) {
+        let f = PatrolFinding(id: "1", kind: .improve, at: Date(), reasons: [], text: "提案", logPath: path)
+        #expect(f.log == PatrolKind.improve.logPath)
+    }
+
+    @Test func aLogAmongThePatrolLogsIsUsed() {
+        let f = PatrolFinding(id: "1", at: Date(), reasons: [], text: "提案", logPath: "patrol-log/routines.md")
+        #expect(f.log == "patrol-log/routines.md")
+    }
+
     @Test func answersGoToTheJournal() throws {
         let h = try home()
         defer { try? FileManager.default.removeItem(at: h.url) }

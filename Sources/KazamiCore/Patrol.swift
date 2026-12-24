@@ -119,7 +119,11 @@ public struct PatrolFinding: Codable, Equatable, Identifiable, Sendable {
     }
 
     public var displayTitle: String { title ?? kind.title }
-    public var log: String { logPath ?? kind.logPath }
+    /// Where Kazami logs this suggestion: the file it names if that is in patrol-log/, else its kind's.
+    public var log: String {
+        guard let logPath, logPath.wholeMatch(of: #/patrol-log/[^/]+\.md/#) != nil else { return kind.logPath }
+        return logPath
+    }
     public var isBriefing: Bool { routines != nil }
 
     public var message: ChatMessage {
@@ -218,10 +222,15 @@ public struct PatrolStore: Sendable {
         try Self.encoder.encode(finding).write(to: directory.appendingPathComponent("\(finding.id).json"), options: .atomic)
     }
 
+    /// Leaves out a file whose id is not its own name: `save` would write it to another file.
     public func findings(since: Date) -> [PatrolFinding] {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.pathExtension == "json" }
-            .compactMap { (try? Data(contentsOf: $0)).flatMap { try? Self.decoder.decode(PatrolFinding.self, from: $0) } }
+            .compactMap { file in
+                guard let data = try? Data(contentsOf: file), let finding = try? Self.decoder.decode(PatrolFinding.self, from: data),
+                      finding.id == file.deletingPathExtension().lastPathComponent else { return nil }
+                return finding
+            }
             .filter { $0.at >= since }
             .sorted { $0.at < $1.at }
     }
