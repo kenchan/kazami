@@ -115,6 +115,32 @@ import Testing
         #expect(state(c, "a") == .open && state(c, "b") == .withdrawn)
     }
 
+    @Test func aLongLineOfClosingQuotesIsReadInAFewWaysOnly() {
+        let line = "【取り下げ】「" + String(repeating: "あ」", count: 5000)
+        #expect(Withdrawal.questions(in: line).map(\.count) == [10])
+    }
+
+    @Test func aLongReplyTakesBackAFewQuestionsOnly() {
+        let reply = Array(repeating: "【取り下げ】「いつ送る？」", count: 5000).joined(separator: "\n")
+        #expect(Withdrawal.questions(in: reply).count == 200)
+    }
+
+    @Test func aLongQuestionIsKeptShortAndStillTakenBack() {
+        let line = String(repeating: "あ", count: 300_000) + "？"
+        var c = Conversation()
+        c.apply([agent("a", line + "\n【選択肢】\n- はい")])
+        #expect(c.questionIDs.count == 2 && c.questionIDs.keys.allSatisfy { $0.count <= 1000 })
+        c.apply([agent("b", "【取り下げ】「\(ReplyTarget.cut(line))」")])
+        #expect(state(c, "a") == .withdrawn)
+    }
+
+    @Test func aQuoteWithManyQuotesInItsNoteIsFound() {
+        var c = Conversation()
+        let note = String(repeating: "「b」", count: 12)
+        c.apply([agent("a", "いつ送る？\n【選択肢】\n- 今日"), agent("b", "【取り下げ】「いつ送る？」（\(note)）")])
+        #expect(state(c, "a") == .withdrawn)
+    }
+
     @Test func aBoldQuestionWithANoteUnderItIsTakenBack() {
         var c = Conversation()
         c.apply([agent("a", "**main に入れる？**\n補足。\n【選択肢】\n- はい"), agent("b", "【取り下げ】「main に入れる？」")])
@@ -217,15 +243,18 @@ import Testing
     }
 
     @Test func whatTheBubbleShowsOfTheOptions() {
-        #expect(QuestionState.open.options(expanded: false, writing: false) == .answerable)
+        #expect(QuestionState.open.options(latest: true, expanded: false, writing: false) == .answerable)
+        #expect(QuestionState.open.options(latest: false, expanded: false, writing: false) == .folded)
+        #expect(QuestionState.open.options(latest: false, expanded: true, writing: false) == .answerable)
+        #expect(QuestionState.open.options(latest: false, expanded: false, writing: true) == .answerable)
         for s in [QuestionState.replaced, .withdrawn, .passed] {
-            #expect(s.options(expanded: false, writing: false) == .folded)
-            #expect(s.options(expanded: true, writing: false) == .answerable)
-            #expect(s.options(expanded: false, writing: true) == .answerable)
+            #expect(s.options(latest: true, expanded: false, writing: false) == .folded)
+            #expect(s.options(latest: true, expanded: true, writing: false) == .answerable)
+            #expect(s.options(latest: true, expanded: false, writing: true) == .answerable)
         }
         for s in [QuestionState.answered("A"), .closed, .expired] {
-            #expect(s.options(expanded: false, writing: true) == .folded)
-            #expect(s.options(expanded: true, writing: false) == .readOnly)
+            #expect(s.options(latest: true, expanded: false, writing: true) == .folded)
+            #expect(s.options(latest: true, expanded: true, writing: false) == .readOnly)
         }
     }
 
