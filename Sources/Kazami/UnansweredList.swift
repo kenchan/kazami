@@ -22,10 +22,10 @@ struct UnansweredButton: View, Equatable {
 
     var body: some View {
         let unanswered = session.unanswered
-        // Why not leave `showing` to the popover: it goes away with the button, and could open
-        // by itself with the next question.
+        // Why not only while something waits: the list would go away with its last row, and the second
+        // press of a double click would land on what is under it in the chat.
         Group {
-            if unanswered.count > 0 {
+            if unanswered.count > 0 || showing {
                 Button("未返信 \(unanswered.count)") { showing = true }
                     .fixedSize()
                     .help("答えを待っている問いと提案の一覧")
@@ -38,7 +38,6 @@ struct UnansweredButton: View, Equatable {
                     }
             }
         }
-        .onChange(of: unanswered.count == 0) { showing = false }
     }
 }
 
