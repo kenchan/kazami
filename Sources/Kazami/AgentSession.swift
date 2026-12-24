@@ -161,11 +161,15 @@ final class AgentSession: ObservableObject {
         objectWillChange.send()
     }
 
+    /// Why the last switch in the settings was refused.
+    @Published var routineError: String?
+
     func setRoutine(_ id: String, enabled: Bool) {
         do {
             try routineStore.setEnabled(id, enabled)
+            routineError = nil
         } catch {
-            addLocalNote(error.localizedDescription)
+            routineError = error.localizedDescription
         }
         config = home.loadConfig()
         objectWillChange.send()
@@ -370,6 +374,12 @@ final class AgentSession: ObservableObject {
                 lastError = error.localizedDescription
             }
         }
+    }
+
+    /// Reads kazami.json again for the settings. Returns why it cannot be saved to, if so.
+    func reloadConfig() -> String? {
+        config = home.loadConfig()
+        return home.configProblem?.localizedDescription
     }
 
     func updateConfig(_ new: AgentConfig) throws {

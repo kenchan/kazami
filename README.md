@@ -57,14 +57,16 @@ input (`session_id`, `transcript_path`, `source`) to
 `~/kazami/.kazami/sessions/<hc terminal id>.json` on startup, resume, `/clear` and
 compaction, and Kazami reads only the file of its own agent's terminal, so a child
 agent started in the home does not take over. Outside hc the hook writes
-nothing. Existing settings are merged, not overwritten; if the file is not valid
-JSON, Kazami leaves it alone and reports the problem.
+nothing. Existing settings are merged, not overwritten; if the file cannot
+be read, is not valid JSON or has `hooks` of another shape, Kazami leaves it alone,
+reports the problem and does not start the agent.
 
 The other files you can edit are not replaced either when Kazami cannot read them.
 With a `CLAUDE.md` that is not UTF-8 the agent still starts, without the rules a new
 version adds. With a `kazami.json` that cannot be read it runs on the default settings,
-and changes to the settings are not saved until you fix the file. The chat names the
-file in both cases. A routine that cannot be read stays as it is and is not turned on.
+and changes to the settings are not saved until you fix the file and start Kazami
+again. The chat names the file in both cases. (`bin/kazami-patrol` reads the file
+itself and uses what it can.) A routine that cannot be read stays as it is and is not turned on.
 
 For an agent started before the hook was installed, Kazami falls back to
 `~/.claude/sessions/<pid>.json` and the process tree until the agent restarts

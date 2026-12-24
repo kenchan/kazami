@@ -51,9 +51,22 @@ import Testing
         defer { try? fm.removeItem(at: home.url) }
         let file = try put(Data("# 自分の決まり\n".utf8), "CLAUDE.md", in: home)
         try lock(file)
-        try home.ensure()
+        #expect(try home.ensure() == [.unreadableClaudeMD(file.path)])
         try unlock(file)
         #expect(try String(contentsOf: file, encoding: .utf8) == "# 自分の決まり\n")
+    }
+
+    @Test func aConfigWithoutReadPermissionIsKept() throws {
+        let home = try tempHome()
+        defer { try? fm.removeItem(at: home.url) }
+        let text = #"{"name":"ハロ"}"#
+        let file = try put(Data(text.utf8), "kazami.json", in: home)
+        try lock(file)
+        #expect(try home.ensure() == [.unreadableConfig(file.path)])
+        #expect(throws: HomeError.unreadableConfig(file.path)) { try home.saveConfig(AgentConfig()) }
+        try unlock(file)
+        #expect(try String(contentsOf: file, encoding: .utf8) == text)
+        #expect(home.configProblem == nil)
     }
 
     @Test func settingsWithoutReadPermissionAreKeptAndReported() throws {

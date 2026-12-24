@@ -128,12 +128,11 @@ public struct AgentHome: Sendable {
         try installSessionHook()
         try installHerdrCoreSkill()
         try installPatrolFiles()
-        var problems: [HomeError] = []
-        if let problem = configProblem { problems.append(problem) }
-        if problems.isEmpty || !fm.fileExists(atPath: userURL.path) { try writeUserFile(config) }
+        let unreadableConfig = configProblem
+        if unreadableConfig == nil || !fm.fileExists(atPath: userURL.path) { try writeUserFile(config) }
         let claudeMD = url.appendingPathComponent("CLAUDE.md")
         guard var current = try? String(contentsOf: claudeMD, encoding: .utf8) else {
-            return problems + [.unreadableClaudeMD(claudeMD.path)]
+            return [unreadableConfig, .unreadableClaudeMD(claudeMD.path)].compactMap(\.self)
         }
         var changed = false
         if let legacy = current.range(of: Templates.legacyUserImport) {
@@ -165,7 +164,7 @@ public struct AgentHome: Sendable {
             changed = true
         }
         if changed { try current.write(to: claudeMD, atomically: true, encoding: .utf8) }
-        return problems
+        return [unreadableConfig].compactMap(\.self)
     }
 
     /// Renames wing.json and .wing/ from before the app was renamed. A symlink left in
@@ -189,7 +188,7 @@ public struct AgentHome: Sendable {
     }
 
     /// Set when kazami.json is there but cannot be read, so `loadConfig()` gives the defaults.
-    private var configProblem: HomeError? {
+    public var configProblem: HomeError? {
         guard FileManager.default.fileExists(atPath: configURL.path),
               (try? JSONDecoder().decode(AgentConfig.self, from: Data(contentsOf: configURL))) == nil else { return nil }
         return .unreadableConfig(configURL.path)
@@ -343,8 +342,8 @@ public enum HomeError: LocalizedError, Equatable {
         switch self {
         case .unreadableSettings(let path): "\(path) を設定の JSON として読めないため、会話を特定する hook を足せません"
         case .unreadableClaudeMD(let path): "\(path) を読めないため（UTF-8 の文書か、読む権限があるかを確かめてください）、新しい決まりを足さずに続けます"
-        case .unreadableConfig(let path): "\(path) を設定として読めないため、既定の設定で動きます。直すまで設定の変更は保存されません"
-        case .unreadableRoutine(let path): "\(path) をルーチンとして読めないため、上書きしないよう切り替えをやめました"
+        case .unreadableConfig(let path): "\(path) を設定として読めないため、既定の設定で動きます。設定の変更は保存されません。直したら Kazami を起動し直してください"
+        case .unreadableRoutine(let path): "\(path) をこのルーチンとして読めないため（形・id・読む権限を確かめてください）、上書きしないよう切り替えをやめました"
         }
     }
 }

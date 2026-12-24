@@ -250,12 +250,12 @@ extension AgentHome {
         let fm = FileManager.default
         try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         if !fm.fileExists(atPath: file.path) { try Data("\(heading)\n".utf8).write(to: file, options: .withoutOverwriting) }
-        let handle = try FileHandle(forUpdating: file)
-        defer { try? handle.close() }
+        let descriptor = open(file.path, O_RDWR | O_APPEND)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         let end = try handle.seekToEnd()
         try handle.seek(toOffset: end == 0 ? 0 : end - 1)
         let endsLine = try handle.read(upToCount: 1) == Data("\n".utf8)
-        try handle.seekToEnd()
         try handle.write(contentsOf: Data("\(endsLine ? "" : "\n")\(line)\n".utf8))
     }
 }

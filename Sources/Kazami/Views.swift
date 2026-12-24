@@ -560,11 +560,18 @@ struct SettingsSheet: View {
                     }
                 }
                 .keyboardShortcut(.defaultAction)
+                // Why not let a second try save: draft may hold the defaults, and would
+                // replace a file the user has fixed since the settings were opened.
+                .disabled(saveError != nil)
             }
         }
         .padding(20)
         .frame(width: 420)
-        .onAppear { draft = session.config }
+        .onAppear {
+            saveError = session.reloadConfig()
+            session.routineError = nil
+            draft = session.config
+        }
     }
 }
 
@@ -829,6 +836,9 @@ struct RoutineSettings: View {
                             .controlSize(.small)
                     }
                 }
+            }
+            if let error = session.routineError {
+                Text(error).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
             if let builtIn = RoutineCatalog.template(RoutineCatalog.waitingReminderID) {
                 Text("\(builtIn.title)は待ちの巡回が受け持ちます（kazami.json の heartbeat.enabled）").font(.caption).foregroundStyle(.secondary)
