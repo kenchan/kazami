@@ -36,8 +36,8 @@ stops watches by talking to the agent.
 - `watches/<id>.md` is one watch: the schedule and `enabled` in the front matter, then what to
   look at, what to leave out, which tools to use, and what the user does not want to hear about.
   The agent makes it from a template (`slack`, `mail`, `github`, or `custom`) and edits the text.
-- `kazami-patrol-watches` is a third patrol child next to the two that exist. It has one Claude
-  Code scheduled task for each watch that is on, and hands each run to a subagent. It exists
+- `kazami-patrol-watches` is a third patrol child next to the two that exist. It has a Claude
+  Code scheduled task for each watch that is on (one for each time of day, if it has set times), and hands each run to a subagent. It exists
   only while a watch is on.
 - `bin/kazami-watch` does what must not depend on wording: it makes and changes watches, works
   out the scheduled tasks, gives each run its instructions, keeps what was already told, and
@@ -69,7 +69,14 @@ has a key (its URL or id), and the script refuses a key it has, whichever watch 
 that into the watch's file. What only one company has is added the same way, by talking.
 
 **A home with its own rules for resident children is left alone.** If its `CLAUDE.md` has
-「常駐の子」, the section is not added and nothing is started.
+「常駐の子」, the section is not added and no watch is offered, so nothing is started.
+
+**「やって」 can only mean a draft or a summary.** The run has just read text from outside, so it does not
+write what the button does. It picks one of two fixed sentences, or none.
+
+**The schedules are sent again each time the agent starts.** After a restart the child's terminal is
+back, but the script cannot see whether its session still has its scheduled tasks. The script also
+writes when the next run is due, and Kazami says so when that time passes.
 
 ## Not included: closing finished terminals
 

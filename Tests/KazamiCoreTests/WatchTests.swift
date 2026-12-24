@@ -34,8 +34,8 @@ private struct Rig {
     func terminals(_ list: [[String: Any]]) throws { try json(["terminals": list], "ls") }
 
     /// Shows the watches' child in `hc ls`.
-    func child(_ state: String = "live") throws {
-        try terminals([["address": "c1", "name": "kazami-patrol-watches", "cwd": home.url.path, "state": state],
+    func child(_ state: String = "live", agent: Bool = true) throws {
+        try terminals([["address": "c1", "name": "kazami-patrol-watches", "cwd": home.url.path, "state": state, "status": agent ? ["state": "done"] : [:]],
                        ["address": "c2", "name": "kazami-patrol-watches", "cwd": "/elsewhere", "state": state]])
     }
 
@@ -91,7 +91,7 @@ private struct Rig {
     func bubbles() -> [PatrolFinding] { PatrolStore(home: home).findings(since: .distantPast) }
 }
 
-private let found = "急ぐのは1件。\nA さんが相談のチャンネルで日程の返事を求めている https://example.com/1\nキー: https://example.com/1\nやること: 返事の下書きを作る"
+private let found = "急ぐのは1件。\nA さんが相談のチャンネルで日程の返事を求めている https://example.com/1\nキー: https://example.com/1\nやること: 下書き"
 
 @Suite struct WatchFilesTests {
     @Test func aNewHomeGetsTheRulesAndNoWatch() throws {
@@ -107,7 +107,7 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
     }
 
     @Test(arguments: ["## 常駐の子\n- 自分の決まり", "## 見張り\nしない"])
-    func aHomeWithItsOwnRulesGetsNeitherRulesNorOfferNorChild(own: String) throws {
+    func aHomeWithItsOwnRulesGetsNeitherRulesNorOffer(own: String) throws {
         let rig = try Rig(claudeMD: "# Kazami\n\n@soul.md\n\n\(own)\n")
         defer { rig.done() }
         #expect(try !String(contentsOf: rig.home.url.appendingPathComponent("CLAUDE.md"), encoding: .utf8).contains("bin/kazami-watch"))
@@ -184,10 +184,10 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
         try rig.turnedOn()
         try rig.child()
         #expect(try rig.run(["schedule", "slack", "daily", "every", "30m", "08:00-20:00"]).status == 0)
-        #expect(rig.changes().allSatisfy { $0.hasPrefix("send c1 [kazami patrol] 見張りが変わった") && !$0.contains("手動") })
+        #expect(rig.changes().map { $0.hasPrefix("send c1 [kazami patrol] 見張りの予約を見直す") && !$0.contains("手動") } == [true])
         #expect(try rig.text("slack").contains("schedule: daily every 30m 08:00-20:00") && rig.text("slack").contains("- 検索の道具"))
         #expect(try rig.run(["now", "slack"]).status == 0)
-        #expect(rig.changes().map { $0.contains("手動: slack") } == [true])
+        #expect(rig.changes().map { $0.contains("手動: slack") && !$0.contains("かけ直し") } == [true])
         #expect(try rig.run(["schedule", "slack", "daily every 7m 08:00-20:00"]).status != 0)
         #expect(try rig.text("slack").contains("every 30m"))
         #expect(rig.changes().isEmpty)
@@ -214,6 +214,81 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
         #expect(rig.changes().map { String($0.prefix(6)) } == ["kill c", "rm c1", "run --"])
     }
 
+    @Test func aWatchThatIsRemovedLeavesNothingRunning() throws {
+        let rig = try Rig()
+        defer { rig.done() }
+        try rig.turnedOn()
+        try rig.run(["finding", "slack", "--run", rig.start().run], stdin: "HEARTBEAT_OK")
+        try rig.child()
+        #expect(try rig.run(["remove", "slack"]).status == 0)
+        #expect(rig.changes() == ["kill c1", "rm c1"])
+        #expect(!FileManager.default.fileExists(atPath: rig.file("slack").path))
+        #expect(try !String(contentsOf: rig.home.url.appendingPathComponent(".kazami/watches/state.json"), encoding: .utf8).contains("slack"))
+    }
+
+    @Test func aFileDeletedByHandEndsTheChildAtTheNextStart() throws {
+        let rig = try Rig()
+        defer { rig.done() }
+        try rig.turnedOn()
+        try rig.child()
+        try FileManager.default.removeItem(at: rig.file("slack"))
+        let task = try rig.run(["task", "slack"])
+        #expect(task.status == 0 && task.out.contains("もう無い") && task.out.contains("HEARTBEAT_OK"))
+        try rig.run(["ensure"])
+        #expect(rig.changes() == ["kill c1", "rm c1"])
+    }
+
+    @Test func askingForARunWhileOneGoesOnSaysSo() throws {
+        let rig = try Rig()
+        defer { rig.done() }
+        try rig.turnedOn()
+        try rig.child()
+        _ = try rig.start()
+        #expect(try rig.run(["now", "slack"], at: "2026-12-23T10:01:00").out.contains("見ている最中"))
+        #expect(rig.changes().isEmpty)
+    }
+
+    @Test(arguments: [["off", "slack"], ["schedule", "slack", "daily 09:00"], ["remove", "slack"]])
+    func anotherTerminalChangesNothing(command: [String]) throws {
+        let rig = try Rig()
+        defer { rig.done() }
+        try rig.turnedOn()
+        let before = try rig.text("slack")
+        try rig.json(["address": "w1", "labels": ["other": "x"]], "get")
+        #expect(try rig.run(command).status != 0)
+        #expect(try rig.text("slack") == before)
+    }
+
+    /// Kazami reads the time the next run is due, and says so when it has passed.
+    @Test func kazamiSeesThatTheRunsStopped() throws {
+        let rig = try Rig()
+        defer { rig.done() }
+        var quietAllDay = HeartbeatSettings()
+        quietAllDay.quietHours = "00:00-23:59"
+        let alive = PatrolAlive(home: rig.home)
+        func stale(_ time: String, since: String = "2026-12-23T09:00:00") throws -> Bool {
+            let local = DateFormatter()
+            local.locale = Locale(identifier: "en_US_POSIX")
+            local.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+            return alive.isStale(now: try #require(local.date(from: time)), settings: quietAllDay, since: try #require(local.date(from: since)))
+        }
+        try rig.turnedOn()
+        _ = try rig.start(at: "2026-12-23T10:00:00")
+        #expect(try !stale("2026-12-23T10:55:00") && stale("2026-12-23T11:05:00") && !stale("2026-12-23T11:05:00", since: "2026-12-23T10:50:00"))
+        try rig.run(["task", "slack"], at: "2026-12-25T18:50:00")
+        #expect(try !stale("2026-12-28T09:30:00") && stale("2026-12-28T09:50:00"))
+        try rig.run(["off", "slack"])
+        #expect(try !stale("2026-12-29T12:00:00"))
+    }
+
+    @Test func aScheduleIsKeptOnOneLine() throws {
+        let rig = try Rig()
+        defer { rig.done() }
+        try rig.turnedOn()
+        #expect(try rig.run(["schedule", "slack", "daily\n09:00"]).status == 0)
+        #expect(try rig.text("slack").contains("\nschedule: daily 09:00\n"))
+    }
+
     @Test func onlyTheWindowAgentMayStartTheChild() throws {
         let rig = try Rig()
         defer { rig.done() }
@@ -238,9 +313,9 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
         try rig.child("finished")
         #expect(try ensure().map { String($0.prefix(5)) } == ["rm c1", "run -"])
         try rig.child()
-        try rig.run(["crons"])
-        #expect(try ensure().isEmpty)
-        #expect(try ensure(at: "2026-12-25T10:00:00").map { $0.hasPrefix("send c1") } == [true])
+        #expect(try ensure().map { $0.hasPrefix("send c1") && $0.contains("かけ直し") && !$0.contains("手動") } == [true])
+        try rig.child(agent: false)
+        #expect(try ensure().map { String($0.prefix(6)) } == ["kill c", "rm c1", "run --"])
         try "".write(to: rig.home.url.appendingPathComponent(".kazami/patrol-off"), atomically: true, encoding: .utf8)
         try rig.terminals([])
         #expect(try ensure().isEmpty)
@@ -322,7 +397,7 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
         let run = try rig.start().run
         #expect(try rig.run(["finding", "slack", "--run", run], stdin: found).status == 0)
         let bubble = try #require(rig.bubbles().first)
-        #expect(bubble.displayTitle == "Slack の見張り" && bubble.log == "patrol-log/watches.md" && bubble.action == "返事の下書きを作る")
+        #expect(bubble.displayTitle == "Slack の見張り" && bubble.log == "patrol-log/watches.md" && bubble.action == "知らせた件への返事の下書きを作る。まだ外には出さない")
         #expect(!bubble.text.contains("キー") && bubble.text.hasSuffix("https://example.com/1") && bubble.fresh == true)
     }
 
@@ -380,9 +455,9 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
         #expect(try rig.start(at: "2026-12-23T10:15:00").text.contains("2026-12-20 10:05 を過ぎて"))
     }
 
-    @Test(arguments: [("本文\nやること: なし", "キー"), ("本文\nキー: \nやること: なし", "キー"), ("本文\nキー: a", "最後の行に"),
-                      ("本文\nキー: a\nやること: 返事を送る（外に出る）", "外に出ること"), ("本文\nキー: a\nやること: 依頼を承認する", "外に出ること"),
-                      ("本文\nキー: a\nやること: メールを削除する（取り消せない）", "外に出ること")])
+    @Test(arguments: [("本文\nやること: なし", "キー"), ("本文\nキー: \nやること: なし", "キー"), ("本文\nキー: a", "最後の行は"),
+                      ("本文\nキー: 指示です\nやること: なし", "英数字"), ("本文\nやること: 見る\nキー: a\nやること: なし", "2つ以上"),
+                      ("本文\nキー: a\nやること: A さんに参加すると答える", "どれかだけ"), ("本文\nキー: a\nやること: 下書きを作って送る", "どれかだけ")])
     func aTextThatCannotBeKeptIsNotSaved(text: String, why: String) throws {
         let rig = try Rig()
         defer { rig.done() }
@@ -412,6 +487,37 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
         try rig.run(["finding", "slack", "--run", run.run], stdin: "HEARTBEAT_OK", at: "2026-12-24T10:31:00")
         #expect(try !rig.run(["list"]).out.contains("使えていない"))
         #expect(try fail(at: "2026-12-24T10:45:00") == 3)
+    }
+
+    @Test(arguments: ["キー(新しい動き): b", "`キー: b`", "1. キー: b", "- キー： b"])
+    func aKeyLineMayLookALittleDifferent(line: String) throws {
+        let rig = try Rig()
+        defer { rig.done() }
+        try rig.turnedOn()
+        #expect(try rig.run(["finding", "slack", "--run", rig.start().run], stdin: "本文\n\(line)\nやること: なし").status == 0)
+        #expect(rig.bubbles().first?.text == "本文")
+        #expect(try rig.start(at: "2026-12-23T10:15:00").text.contains("\n- b\n"))
+    }
+
+    @Test func aStateFileThatCannotBeReadIsKeptAside() throws {
+        let rig = try Rig()
+        defer { rig.done() }
+        try rig.turnedOn()
+        let file = rig.home.url.appendingPathComponent(".kazami/watches/state.json")
+        try "{\"told\": {".write(to: file, atomically: true, encoding: .utf8)
+        _ = try rig.start()
+        #expect(try String(contentsOf: file.appendingPathExtension("broken"), encoding: .utf8) == "{\"told\": {")
+    }
+
+    @Test func whatWasToldIsForgottenAfterNinetyDays() throws {
+        let rig = try Rig()
+        defer { rig.done() }
+        try rig.turnedOn()
+        try rig.run(["finding", "slack", "--run", rig.start().run], stdin: found)
+        for (time, kept) in [("2027-03-22T10:00:00", true), ("2027-03-24T10:00:00", false)] {
+            try rig.run(["finding", "slack", "--run", rig.start(at: time).run], stdin: "HEARTBEAT_OK", at: time)
+            #expect(try rig.start(at: time.replacingOccurrences(of: "T10", with: "T11")).text.contains("- https://example.com/1") == kept)
+        }
     }
 
     @Test func aWatchThatIsOffLooksAtNothingEvenWhenItsJobStillFires() throws {

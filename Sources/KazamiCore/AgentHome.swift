@@ -196,7 +196,7 @@ public struct AgentHome: Sendable {
     public var offersWatches: Bool {
         guard let rules = try? String(contentsOf: url.appendingPathComponent("CLAUDE.md"), encoding: .utf8) else { return false }
         let watches = try? FileManager.default.contentsOfDirectory(atPath: url.appendingPathComponent("watches").path)
-        return rules.contains(Templates.watchRules) && !(watches ?? []).contains { $0.hasSuffix(".md") }
+        return rules.contains(Templates.watchRulesHeading) && rules.contains(Templates.watchScriptPath) && !(watches ?? []).contains { $0.hasSuffix(".md") }
     }
 
     /// Makes shared/ and the file in it where they are missing. What is already there stays as it is.
