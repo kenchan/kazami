@@ -115,8 +115,17 @@ import Testing
         #expect(try read(vault, "index.md") == Templates.sharedIndex)
     }
 
-    @Test func aDocumentBecomesStableWhenTheUserConfirmsIt() {
-        #expect(Templates.sharedRules.contains("作ったときは draft。verified を付けるときに stable にする"))
+    @Test(arguments: ["作ったときは draft。verified を付けるとき、draft なら stable にする",
+                      "その後に中身を直しても stable のまま",
+                      "書きかけに戻るほど書き直すときだけ draft に戻す",
+                      "誤字・書式・リンクだけの直しや、status・verified だけの変更では変えない",
+                      "用が済んだ文書は消さずに、status を deprecated にする"])
+    func theRulesSayWhenADocumentsStateChanges(rule: String) {
+        #expect(Templates.sharedRules.contains(rule))
+    }
+
+    @Test func filesTheAgentKeepsForItselfGoOutsideShared() {
+        #expect(Templates.sharedRules.contains("は .kazami/<用途の名前>/ に置く"))
     }
 
     @Test func theRulesHoldForAnyHome() {
