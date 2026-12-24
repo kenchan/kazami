@@ -21,6 +21,14 @@ scripts/install-app                               # install main, merge nothing
 scripts/install-app --rollback                    # put the version before back
 ```
 
+Before it merges the first one, and in a dry run, it tries all the merges in the order given,
+without changing a branch or a file. If one does not fit, it merges none and says which pull
+request conflicts, in which files, and after which others. It also stops when a pull request
+has more than one merge base with `main`, for example when its branch took in both a later
+`main` and another branch that is not in that `main`: GitHub may refuse such a merge even
+when git does it cleanly. In both cases install the ones before it, merge `main` into its
+branch, push, and give the new head.
+
 It stops with the app untouched when a head is not the given commit, a check or test fails
 or has not finished, `main` has local changes, or the new app's signature is not valid.
 Then it says why and how far it got; the same command goes on from there. When Kazami does
