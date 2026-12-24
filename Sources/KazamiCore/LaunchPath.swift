@@ -49,7 +49,7 @@ public enum LaunchPath {
         while waitpid(pid, nil, WNOHANG) == 0 {
             if DispatchTime.now() >= end {
                 // Why SIGKILL: an interactive shell ignores SIGTERM. What it waits for would live on without it.
-                for pid in SessionLocator.descendants(of: Int(pid), in: SessionLocator.processTable()) { kill(pid_t(pid), SIGKILL) }
+                for child in SessionLocator.descendants(of: Int(pid), in: SessionLocator.processTable()) { kill(pid_t(child), SIGKILL) }
                 DispatchQueue.global().async { waitpid(pid, nil, 0) }
                 break
             }
