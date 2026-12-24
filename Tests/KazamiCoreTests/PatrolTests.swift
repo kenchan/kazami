@@ -104,6 +104,56 @@ private func home() throws -> AgentHome {
         #expect(c.findings == ["patrol-1"])
     }
 
+    private func conversation(_ messages: [(id: String, at: TimeInterval?)]) -> Conversation {
+        var c = Conversation()
+        c.apply(messages.map { .message(ChatMessage(id: $0.id, speaker: .agent, text: $0.id, timestamp: $0.at.map(Date.init(timeIntervalSince1970:)))) })
+        return c
+    }
+
+    private func finding(at: TimeInterval) -> ChatMessage {
+        ChatMessage(id: "patrol-1", speaker: .note, text: "提案", timestamp: Date(timeIntervalSince1970: at))
+    }
+
+    @Test(arguments: [
+        (10, ["patrol-1", "a", "b", "summary", "c"]),
+        (30, ["a", "patrol-1", "b", "summary", "c"]),
+        (36, ["a", "patrol-1", "b", "summary", "c"]),
+        (42, ["a", "b", "summary", "patrol-1", "c"]),
+        (45, ["a", "b", "summary", "patrol-1", "c"]),
+        (60, ["a", "b", "summary", "c", "patrol-1"]),
+    ] as [(TimeInterval, [String])])
+    func aFindingKeepsItsTimeAroundASummaryStampedWithItsStart(at: TimeInterval, order: [String]) throws {
+        var c = conversation([("a", 20), ("b", 42)])
+        let summary = #"{"type":"user","uuid":"summary","isCompactSummary":true,"timestamp":"1970-01-01T00:00:26.000Z","message":{"role":"user","content":"要約"}}"#
+        c.apply(TranscriptDecoder.decode(line: Data(summary.utf8)))
+        c.apply([.message(ChatMessage(id: "c", speaker: .agent, text: "c", timestamp: Date(timeIntervalSince1970: 50)))])
+        try #require(c.messages.map(\.timestamp?.timeIntervalSince1970) == [20, 42, 26, 50])
+        c.addFinding(finding(at: at))
+        #expect(c.messages.map(\.id) == order)
+    }
+
+    @Test func aNewFindingGoesLastAfterASummary() {
+        var c = conversation([("a", 20), ("b", 42), ("summary", 26)])
+        c.addFinding(finding(at: 43))
+        #expect(c.messages.map(\.id) == ["a", "b", "summary", "patrol-1"])
+        #expect(c.arrived == 4)
+    }
+
+    @Test func aFindingIsNotDrawnToAMessageWithoutATime() {
+        var c = conversation([("a", 20), ("b", 42), ("untimed", nil)])
+        c.addFinding(finding(at: 36))
+        #expect(c.messages.map(\.id) == ["a", "patrol-1", "b", "untimed"])
+    }
+
+    @Test func aNoteAddedBeforeTheTranscriptIsReadDoesNotMoveAFinding() {
+        var c = Conversation()
+        c.addLocalNote("知らせ", at: Date(timeIntervalSince1970: 100))
+        c.apply([.message(ChatMessage(id: "a", speaker: .agent, text: "1", timestamp: Date(timeIntervalSince1970: 20))),
+                 .message(ChatMessage(id: "b", speaker: .agent, text: "2", timestamp: Date(timeIntervalSince1970: 42)))])
+        c.addFinding(finding(at: 36))
+        #expect(c.messages.dropFirst().map(\.id) == ["a", "patrol-1", "b"])
+    }
+
     @Test func legacyHeartbeatSectionIsReplacedOnce() throws {
         let h = AgentHome(url: FileManager.default.temporaryDirectory.appendingPathComponent("kazami-patrol-\(UUID().uuidString)"))
         defer { try? FileManager.default.removeItem(at: h.url) }
