@@ -6,14 +6,14 @@ public struct CodeFence {
     let lead: Substring
     private let marks: Substring
 
+    /// nil for a line with the marks twice, such as ```a``` or ~~~a~~~: that is code or struck text in a sentence.
     // Why not one pattern for the line: a message full of ``` would take seconds to read.
     init?(opening line: String) {
         guard Self.mayBe(in: line), let start = line.firstIndex(where: { $0 == "`" || $0 == "~" }) else { return nil }
         lead = line[..<start]
         marks = line[start...].prefix { $0 == line[start] }
         guard marks.count >= 3, lead.allSatisfy(\.isWhitespace) || lead.wholeMatch(of: #/\s*(?:(?:[-*+]|\d{1,9}[.)])\s+|>\s?)+/#) != nil else { return nil }
-        // ```a``` on one line is code in a sentence.
-        if marks.first == "`", line[marks.endIndex...].contains("`") { return nil }
+        if line[marks.endIndex...].contains(marks.first == "`" ? "`" : "~~~") { return nil }
     }
 
     func isClosed(by line: String) -> Bool {
@@ -49,11 +49,10 @@ public struct CodeFence {
             defer { part = [] }
             guard !part.isEmpty else { return }
             let joined = part.joined(separator: "\n")
-            guard let fence else { return add(parse(joined)) }
+            guard fence != nil else { return add(parse(joined)) }
             var code = AttributedString(joined)
             code.inlinePresentationIntent = .code
-            let marker = fence.lead.trimmingCharacters(in: .whitespaces)
-            add(marker.isEmpty || marker.hasPrefix(">") ? code : AttributedString(marker + " ") + code)
+            add(code)
         }
         for line in text.components(separatedBy: "\n") {
             if let open = fence {
@@ -64,6 +63,8 @@ public struct CodeFence {
                     part.append(open.content(line))
                 }
             } else if let open = CodeFence(opening: line) {
+                // Why not on the code's first line: the others would no longer show how far they are in from it.
+                if !open.lead.contains(">"), !open.lead.allSatisfy(\.isWhitespace) { part.append(open.lead) }
                 finish()
                 fence = open
             } else {

@@ -181,7 +181,9 @@ code block. Tables in a code block or a quote stay as text. A message shows up t
 
 The text between two lines of ``` (or `~~~`) shows as it was written, with its line breaks and
 indentation, and copies so too. Long lines wrap; the breaks from that are not copied. The two lines
-themselves do not show.
+themselves do not show, nor does the name of a language after the first one. A block that is not
+closed goes on to the end of the message. In a list the item's marker stays, on a line of its own, and in a
+quote each line keeps its `>`, also when it is copied.
 
 ## The list of tasks
 
