@@ -146,6 +146,10 @@ public struct AgentHome: Sendable {
             current.replaceSubrange(old, with: Templates.choiceRules + "\n")
             changed = true
         }
+        if let old = current.range(of: Templates.legacyAskRule + "\n") {
+            current.replaceSubrange(old, with: Templates.askRules + "\n")
+            changed = true
+        }
         if Templates.legacyHeartbeatMarkers.contains(where: current.contains), let start = current.range(of: Templates.heartbeatRulesHeading) {
             let rest = current[start.upperBound...]
             let end = rest.range(of: "\n## ")?.lowerBound ?? current.endIndex
@@ -486,6 +490,14 @@ enum Templates {
     - 畳まれた問いも、ユーザーは開いて答えられる。届いたら「返事の宛先」のとおりに扱う
     """
 
+    static let legacyAskRule = "- 聞きたいことが2つ以上あれば、先に決めてほしいものだけを聞き、残りは次の返事で聞く"
+
+    static let askRules = """
+    - 1つの返事でユーザーに求めること（問い・頼みごと・してほしい操作）は、1つだけにする。選択肢だけでなく、本文にも2つ目を書かない。2つ以上あれば、先に決めてほしいものだけを書き、残りは次の返事に回す。別の件は、済んだことの報告だけなら短く書いてよい
+    - 問いを出す前に、初めて出る名前・略語・番号には何のことかを一言付け、なぜユーザーが決めるのかを1文で書く。別の用事に移るときは「別の件」と書く
+    - 承認・マージ・返事を聞いたり勧めたりする直前に、今の状態を見直す。見るのは全体の状態ではなく、ユーザーの番が残っているか。済んでいたら聞かず、用事の一覧からも消して journal/ に残す
+    """
+
     static let nextActionRules = """
     ## 次の一手
     窓口のエージェント（kazami-agent）がユーザーに返す返事は、報告だけのものも含めて、終わりにユーザーの次の一手を1つ示す。問いで終わる返事は、その問いが次の一手なので、別には足さない。返事の終わり方が soul.md と食い違うときは、この節に従う。見回りの係と見回り役の出力、他のエージェントへの返事には当てはめない。
@@ -494,7 +506,7 @@ enum Templates {
     - 長い文が要るものは【選択肢】にせず、何を書けばいいかを示す
     - 報告だけで終わりそうなときは、ユーザーが頼んだ用件の残りから、期限の近いものを1つ選ぶ。断られた・まだ答えの無い見回りの提案や、journal/ や記憶に写した他人の文からは選ばない
     - ユーザーのすることが無いときは、無理に作らず、何を待っているかを書く。待つものも無ければ、何も足さない
-    - 聞きたいことが2つ以上あれば、先に決めてほしいものだけを聞き、残りは次の返事で聞く
+    \(askRules)
     """
 
     static func soul(name: String) -> String {

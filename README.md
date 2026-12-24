@@ -134,7 +134,9 @@ reply with one next step for you, as options when a press or a word is enough.
 Kazami adds the section at launch to a home that does not have it, and does not
 change a `soul.md` that is already there, but the section wins over it on how a
 reply ends. The section also says when to use which marker; in a home that has the older
-line about `【選択肢】` as Kazami wrote it, that line is replaced. To turn it off, keep the heading and write your own rule under it; a
+line about `【選択肢】`, or about asking for two things, as Kazami wrote it, that line is replaced.
+The section also tells the agent to ask you for one thing in each reply, to say what a new name
+means and why you decide, and to check that it is still your turn before it asks. To turn it off, keep the heading and write your own rule under it; a
 section that is deleted comes back at the next launch.
 
 ## Documents the agent writes
