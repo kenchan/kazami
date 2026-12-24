@@ -3,6 +3,15 @@ TEST_FLAGS := -Xswiftc -F$(CLT_DEV)/Frameworks -Xlinker -F$(CLT_DEV)/Frameworks 
 	-Xlinker -rpath -Xlinker $(CLT_DEV)/Frameworks -Xlinker -rpath -Xlinker $(CLT_DEV)/usr/lib
 APP := build/Kazami.app
 
+# Why not the newest SDK of the Command Line Tools: from macOS 27 on, SwiftUI's @State is a
+# macro, and only Xcode has the plug-in for it.
+SDK26 := /Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
+ifeq ($(origin SDKROOT)$(DEVELOPER_DIR),undefined)
+ifeq ($(shell xcode-select -p 2>/dev/null)$(wildcard $(SDK26)),/Library/Developer/CommandLineTools$(SDK26))
+export SDKROOT := $(SDK26)
+endif
+endif
+
 .PHONY: build test app run clean sheet icon
 
 build:

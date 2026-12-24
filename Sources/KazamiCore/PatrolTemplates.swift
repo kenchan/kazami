@@ -11,6 +11,7 @@ extension Templates {
             "(" + [t.id, t.title, t.summary].map(pythonString).joined(separator: ", ") + ")"
         }
         return patrolScriptSource.replacingOccurrences(of: "__CATALOG__", with: "[" + items.joined(separator: ", ") + "]")
+            .replacingOccurrences(of: "__LAUNCH__", with: launchPython)
     }
 
     private static func pythonString(_ s: String) -> String {
@@ -83,7 +84,7 @@ cron は作ってから30日で切れるので、毎日作り直す（このた�
 """#
 
     static let patrolScriptSource = #"""
-#!/usr/bin/env python3
+#!/usr/bin/python3
 # Kazami writes this file and overwrites it when it changes; change PATROL-RUN.md or kazami.json instead.
 """kazami-patrol: the window agent's patrol children and what each of their runs does.
 
@@ -123,9 +124,10 @@ RUN_LIMIT = datetime.timedelta(minutes=10)
 CATALOG = __CATALOG__
 
 
+__LAUNCH__
+
 def hc(*args):
-    exe = shutil.which("hc") or os.path.expanduser("~/.local/bin/hc")
-    out = subprocess.run([exe, *args], capture_output=True, text=True)
+    out = subprocess.run([tool("hc"), *args], capture_output=True, text=True)
     if out.returncode != 0:
         raise RuntimeError(out.stderr.strip() or "hc %s failed" % args[0])
     return json.loads(out.stdout) if out.stdout.strip() else None
@@ -254,9 +256,8 @@ def ensure(force=False):
             continue
         if any(t.get("name") == NAMES[kind] for t in live):
             continue
-        command = c.get("agentCommand") or ["claude"]
         started = hc("run", "--bg", "--json", "--keep", "--name", NAMES[kind], "--label", "kazami.patrol=%s" % HOME,
-                     "--cwd", HOME, "--", *command, prompt_for(kind, me))
+                     "--cwd", HOME, "--", *launch([*(c.get("agentCommand") or ["claude"]), prompt_for(kind, me)]))
         print("kazami-patrol: %s を %s で起動した" % (NAMES[kind], (started or {}).get("address")))
     return 0
 
@@ -862,8 +863,7 @@ def watch(args):
     if "--stdin" in args:
         source, proc = sys.stdin, None
     else:
-        exe = shutil.which("hc") or os.path.expanduser("~/.local/bin/hc")
-        proc = subprocess.Popen([exe, "events", "--json"], stdout=subprocess.PIPE, text=True, bufsize=1)
+        proc = subprocess.Popen([tool("hc"), "events", "--json"], stdout=subprocess.PIPE, text=True, bufsize=1)
         source = proc.stdout
     for line in source:
         reason = w.consume(line)

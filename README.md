@@ -10,28 +10,76 @@ Kazami shows the conversation as chat bubbles, puts a small character on the
 desktop and in the menu bar, checks in on its own (heartbeat), and takes voice
 input when you start a voice session.
 
-<!-- Intro video: drop kazami-claude-herdr.mp4 into an issue or this file's editor on
-GitHub, and put the https://github.com/user-attachments/assets/... URL it gives on
-the line below, alone; GitHub shows it as a player. -->
-VIDEO_URL_HERE
+Kazami's screens are in Japanese, and so is the way the agent talks, as its `soul.md` and
+`CLAUDE.md` are. Voice input listens for Japanese unless `voice.locale` says otherwise.
 
 ## Requirements
 
 - macOS 14 or later (voice input needs macOS 26 or later)
-- hc (herdr-core) on `PATH`, `~/.local/bin` or `/opt/homebrew/bin`
-- Optional: the Herdr app (`herdr-app`). With it, **端末で開く** shows the agent's own
-  terminal in Herdr, and links to other agents' terminals open there; without it,
-  Kazami opens an `hc attach` viewer in Terminal.app
-- Claude Code (`claude`), signed in
-- Swift toolchain (Xcode or the Command Line Tools) to build
+- hc from [herdr-core](https://github.com/herdrdev/herdr-core#install), in `~/.local/bin`,
+  `/opt/homebrew/bin` or `/usr/local/bin`
+- Optional: the [Herdr app](https://github.com/herdrdev/herdr-app#install) (`herdr-app`).
+  With it, 「端末で開く」 shows the agent's own terminal in Herdr, and links to other agents'
+  terminals open there; without it, Kazami opens an `hc attach` viewer in Terminal.app
+- [Claude Code](https://code.claude.com/docs) (`claude`), signed in: run `claude` once in a
+  terminal and see that it answers
+- To build, the macOS 26 SDK or later: Xcode 26, or the Command Line Tools 26
+  (`xcode-select --install`). The Command Line Tools also bring the `python3` the patrols need
 
 ## Build and run
 
 ```sh
-make test   # unit tests
+git clone https://github.com/kenchan/kazami.git
+cd kazami
 make app    # build/Kazami.app
-open build/Kazami.app
+mkdir -p ~/Applications && cp -R build/Kazami.app ~/Applications/
+open ~/Applications/Kazami.app
 ```
+
+`make test` runs the unit tests. With only the Command Line Tools, `make` builds with their
+macOS 26 SDK even when they have a newer one, since the macOS 27 SDK needs a part of Xcode.
+Set `SDKROOT` to choose another.
+
+## First run
+
+1. Kazami creates the agent's home at `~/kazami` (or `$KAZAMI_HOME`) with `kazami.json`,
+   `soul.md`, `CLAUDE.md`, `PATROL-*.md`, `memory/`, `journal/`, `routines/`,
+   `shared/`, `bin/`, `.claude/settings.json` and `.claude/skills/herdr-core/SKILL.md` (a pointer to
+   `hc --skill` and `herdr-app --skill`, so the agent can drive hc and Herdr even
+   without the skill installed globally), then starts `claude` there in a detached hc terminal
+   named `kazami-agent`. When `claude` is not found, the chat says what to do.
+2. Trust the folder. Claude Code asks whether to trust a new folder, so the
+   agent shows as waiting ("trust this folder") until you answer. Click
+   「端末で答える」 in Kazami (or run `hc attach kazami-agent`), move from "No, exit" to
+   "Yes, I trust this folder" and press Enter. Kazami does not answer this for you.
+   In Terminal, leave with Ctrl+\ or close the window. In Herdr, leave the tab open: it is the
+   agent itself, and closing it ends the agent, which Kazami then starts again.
+   Hooks in `~/kazami/.claude/settings.json` only run once the folder is trusted.
+   After "No, exit" the agent has ended: 「起こし直す」 in Settings starts it again.
+3. Say something in the chat. Set what the agent calls you in Settings (「あなたの呼び名」).
+4. The patrols start by themselves as two more agents. The first briefing comes from one of
+   them as a bubble, within about 15 minutes, and only outside the quiet hours (22:00–08:00).
+   Claude Code asks before it runs a command or a tool that its permission settings do not
+   allow, for these agents too. Kazami adds no permissions. If the briefing does not come, see
+   what waits with `hc ls --table`, and answer it with `hc attach <name>`.
+5. Allow notifications when asked (heartbeat findings are posted there).
+6. The first time you press the voice shortcut (⌃⌥W by default), macOS asks for
+   microphone access, and possibly speech recognition access.
+
+### How `claude` is found
+
+hc looks for a program on the `PATH` hc itself was started with, which can lack the folder
+`claude` is in. So Kazami asks your login shell for its `PATH`, with `.zshrc` and the like
+read, and starts `claude` with that. If the shell does not answer in 10 seconds, Kazami
+goes on with its own `PATH`. In both cases it also looks in `~/.local/bin`, `/opt/homebrew/bin` and
+`/usr/local/bin`. For a `claude` anywhere else, write its full path in `agentCommand`.
+The agents that kazami-agent starts get its `PATH`. Nothing else is taken from the shell: a
+`claude` that is signed in through a variable set in `.zshrc`, such as an API key, is not signed in here.
+
+`bin/kazami-child <name> <directory> <file with the task>` is how kazami-agent starts an agent for a
+task. Kazami keeps the script up to date, except one that was in the home before Kazami had its own.
+That one stays as it is, and does not hand on `PATH` unless it does so itself. To get Kazami's, move it away and
+start Kazami again.
 
 ## Merge and install
 
@@ -66,23 +114,6 @@ its own. Set the variables inside the quotes, since hc does not pass on the call
 hc run --bg --name install-app 'GH_TOKEN=$(gh auth token -u <account>) scripts/install-app 17@<sha>'
 hc wait install-app
 ```
-
-## First run
-
-1. Kazami creates the agent's home at `~/kazami` (or `$KAZAMI_HOME`) with `kazami.json`,
-   `soul.md`, `CLAUDE.md`, `HEARTBEAT.md`, `memory/`, `journal/`,
-   `shared/`, `.claude/settings.json` and `.claude/skills/herdr-core/SKILL.md` (a pointer to
-   `hc --skill` and `herdr-app --skill`, so the agent can drive hc and Herdr even
-   without the skill installed globally), then starts `claude` there in a detached hc terminal
-   named `kazami-agent`.
-2. **Trust the folder.** Claude Code asks whether to trust a new folder, so the
-   agent shows as waiting ("trust this folder") until you answer. Click
-   **端末で答える** in Kazami (or run `hc attach kazami-agent`), choose
-   "Yes, proceed", and close the viewer. Kazami does not answer this for you.
-   Hooks in `~/kazami/.claude/settings.json` only run once the folder is trusted.
-3. Allow notifications when asked (heartbeat findings are posted there).
-4. The first time you press the voice shortcut (⌃⌥W by default), macOS asks for
-   microphone access, and possibly speech recognition access.
 
 ## How Kazami follows the conversation
 
@@ -323,7 +354,7 @@ anything. Schedules are `daily HH:MM`, `weekdays HH:MM`, `<mon…sun> HH:MM` or
 | `name` | `"カザミ"` | Agent name |
 | `userName` | – | How the agent addresses you |
 | `terminalName` | `"kazami-agent"` | hc terminal name |
-| `agentCommand` | `["claude"]` | Command started in the terminal, e.g. `["claude", "--model", "opus"]`. Kazami appends `--resume <id>` when resuming, or `--session-id <new id>` otherwise. |
+| `agentCommand` | `["claude"]` | Command started in the terminal, e.g. `["claude", "--model", "opus"]`. It is started with the `PATH` described in "How `claude` is found". Kazami appends `--resume <id>` when resuming, or `--session-id <new id>` otherwise. |
 | `design` / `avatar` | `"orb"` / – | Character design, or an image path that replaces it |
 | `heartbeat` | every 45 min, quiet 22:00–08:00 | `enabled`, `intervalMinutes`, `userQuietMinutes`, `quietHours`, `events`, `eventCooldownMinutes`, `longTaskMinutes` (待ちの巡回), `improve.times` (効率化の巡回), `self` (自己改善: `enabled`, `schedule`, `latest`; `since` is written by the switch in Settings). Read by `bin/kazami-patrol` on every run. |
 | `voice` | ⌃⌥W, 90 s silence | `enabled`, `shortcut`, `silenceSeconds`, `locale`, `pause` |

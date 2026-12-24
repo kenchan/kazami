@@ -156,7 +156,7 @@ private func at(_ hour: Int, _ minute: Int = 0) -> Date {
         #expect(claude.components(separatedBy: "## 見回り（heartbeat）").count == 2)
         #expect(claude.contains("HEARTBEAT_OK"))
         #expect(claude.components(separatedBy: "## スキル").count == 2)
-        #expect(claude.contains("hc run --bg --name"))
+        #expect(claude.contains("bin/kazami-child <名前>"))
         let actions = try String(contentsOf: home.url.appendingPathComponent("PATROL-ACTIONS.md"), encoding: .utf8)
         let improve = try String(contentsOf: home.url.appendingPathComponent("PATROL-IMPROVE.md"), encoding: .utf8)
         #expect(actions.contains("hc ls --table") && actions.contains("patrol-log/actions.md") && !actions.contains("SKILL.md"))
