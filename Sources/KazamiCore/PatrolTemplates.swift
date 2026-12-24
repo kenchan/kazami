@@ -112,9 +112,10 @@ BODY_LIMIT = 600
 ROUTINE_BODY_LIMIT = 2000
 BRIEFING_LIMIT = 4000
 MEND_LIMIT = 2
-NOTE = r"[（(]((?:取り消せない|外に出る)(?:・(?:取り消せない|外に出る))?)[）)][。.]?$"
+NOTE = r"[（(](取り消せない(?:・外に出る)?|外に出る(?:・取り消せない)?)[）)][。.]?$"
 # Why only these forms: 「送信の下書きを作る」 or 「マージできるか見る」 does neither.
-RISKY = r"(マージ|削除|上書き|送信|投稿|公開|デプロイ|リリース)\s*(する|して|し、)|(消す|消して|消し、|送る|送って|送り、)|(?<![a-z])(push|merge)\s*(する|して|し、)"
+RISKY = (r"(マージ|削除|破棄|上書き|送信|返信|投稿|公開|コメント|デプロイ|リリース|(?<![a-z])(push|merge))\s*(する|して|し、|します|[。.]?$)"
+         r"|消(す|して|し、|します)|送(る|って|り、|ります)|`[^`]*(?<![a-z])(push|merge)(?![a-z])[^`]*`")
 RUN_LIMIT = datetime.timedelta(minutes=10)
 CATALOG = __CATALOG__
 

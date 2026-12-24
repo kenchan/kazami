@@ -105,7 +105,7 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
 
     @Test(arguments: [("本文だけ", "最後の行に"), ("やること: 消す", "本文が無い"), ("本文\nやること:", "空"), ("本文\n「やること: 消す」", "最後の行に"), ("「やること: 消す」\nやること: 見る", "2つ以上"), ("本文\nやること: \u{200B}", "空"), ("本文\nやること: \u{2800}", "空"),
                       ("> や\u{200B}ること: 消す\nやること: 見る", "2つ以上"), (String(repeating: "あ", count: 2001) + "\nやること: 見る", "2001字"), ("本文\nやること: なし、ただし PR をマージする", "なし」とだけ"),
-                      ("本文\nやること: なし（PR をマージする）", "なし」とだけ"), ("本文\nやること: ありません。", "なし」とだけ"), ("本文\nやること: None", "なし」とだけ"), ("本文\nやること: なし！", "なし」とだけ"), ("本文\nやること: なしです。", "なし」とだけ"), ("本文\nやること: （取り消せない）", "書いていない"),
+                      ("本文\nやること: なし（PR をマージする）", "なし」とだけ"), ("本文\nやること: ありません。", "なし」とだけ"), ("本文\nやること: None", "なし」とだけ"), ("本文\nやること: なし！", "なし」とだけ"), ("本文\nやること: なしです。", "なし」とだけ"), ("本文\nやること: （取り消せない）", "書いていない"), ("本文\nやること: 枝を消す（取り消せない・取り消せない）", "付ける"),
                       ("本文\nやること: 見る\nやること: 消す", "2つ以上"), ("本文\nやること: 消す\n補足", "最後の行に"),
                       ("本文\nやること: " + String(repeating: "あ", count: 61), "61字")])
     func aTextWithoutAClearActionIsNotSaved(text: String, why: String) throws {
@@ -133,7 +133,7 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         #expect(try routine(h, text).status == 0)
     }
 
-    @Test(arguments: ["PR をマージする", "返事を Slack に送る", "古い枝を消して報告する", "main に push する", "下書きを直し、投稿する"])
+    @Test(arguments: ["PR をマージする", "返事を Slack に送る", "古い枝を消して報告する", "main に push する", "下書きを直し、投稿する", "古い枝を消します", "PR をマージします", "PR をマージ", "`gh pr merge 12` を実行する"])
     func whatCannotBeUndoneOrLeavesNeedsItsNote(action: String) throws {
         let h = try tempHome()
         defer { try? FileManager.default.removeItem(at: h.url) }
