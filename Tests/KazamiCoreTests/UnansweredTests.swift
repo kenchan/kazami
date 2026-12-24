@@ -76,6 +76,17 @@ import Testing
         same(c, ["b"])
     }
 
+    @Test func aQuestionThatGetsTooOldIsNoticedOnce() {
+        let (c, day) = (sample(), Conversation.questionLifetime)
+        func expires(_ start: Double, _ end: Double) -> Bool {
+            c.questionExpires(after: Self.noon.addingTimeInterval(day + start), by: Self.noon.addingTimeInterval(day + end))
+        }
+        #expect(!expires(-10, 0) && expires(0, 1) && expires(-3600, 3600))
+        #expect(!expires(1, 60) && expires(60, 61))
+        // The last message has no options, and the one before it is the last to get too old.
+        #expect(expires(179, 181) && !expires(181, 9999))
+    }
+
     @Test func anAnswerThatFailedPutsTheQuestionBack() {
         var c = sample()
         let records = QuestionRecords(answers: ["c": .init(answer: "全員", sent: "全員")])
