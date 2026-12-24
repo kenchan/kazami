@@ -1,0 +1,47 @@
+# Development
+
+## Build and test
+
+`make app` builds `build/Kazami.app`. `make test` runs the unit tests. With only the Command Line Tools, `make` builds with their
+macOS 26 SDK even when they have a newer one, since the macOS 27 SDK needs a part of Xcode.
+Set `SDKROOT` to choose another.
+
+## Merge and install
+
+`scripts/install-app` merges reviewed pull requests, updates `main`, runs `make test` and
+`make app`, and replaces the Kazami in `~/Applications` (or `$KAZAMI_APP_DIR`). Run it in
+the checkout that has `main`. Give each pull request with the full commit to
+merge, a stack from the bottom up. That is the head you read in the pull request: the commit its
+review covered, or a later one that only fixes what it found:
+
+```sh
+scripts/install-app --dry-run 17@<sha> 18@<sha>   # only say what it would do
+scripts/install-app 17@<sha> 18@<sha>
+scripts/install-app                               # install main, merge nothing
+scripts/install-app --rollback                    # put the version before back
+```
+
+It stops with the app untouched when a head is not the given commit, a check or test fails
+or has not finished, `main` has local changes, or the new app's signature is not valid.
+Then it says why and how far it got; the same command goes on from there. When Kazami does
+not quit or the swap itself fails, the old version stays or is put back, and is opened again if
+it had quit.
+
+The replaced version stays as `Kazami.app.<date>`, with a letter from the second one of a
+day on. Nothing removes these. `--rollback` keeps the version it replaces too, so a second
+`--rollback` undoes the first.
+
+`GH_TOKEN` chooses the GitHub account, and `SDKROOT` the SDK, as for `make`. An agent in hc can
+run it: hc's terminals do not end with Kazami. It takes minutes, so give it a terminal of
+its own. Set the variables inside the quotes, since hc does not pass on the caller's:
+
+```sh
+hc run --bg --name install-app 'GH_TOKEN=$(gh auth token -u <account>) scripts/install-app 17@<sha>'
+hc wait install-app
+```
+
+## Logs
+
+```sh
+log stream --level info --predicate 'subsystem == "com.github.kenchan.kazami"'
+```

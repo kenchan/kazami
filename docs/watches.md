@@ -48,7 +48,7 @@ stops watches by talking to the agent.
 ## Decisions
 
 **The agent gives a time as a range.** Claude Code starts a recurring task up to half its interval
-late, 30 minutes at most. These are its defaults, and the README and `WATCHES.md` name them. The
+late, 30 minutes at most. These are its defaults, and [using-watches.md](using-watches.md) and `WATCHES.md` name them. The
 script takes a run that late as in time.
 
 **One child, not one for each watch.** The patrols already run this way. The SessionStart hook brings
