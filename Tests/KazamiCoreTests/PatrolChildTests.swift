@@ -141,7 +141,7 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         #expect(try routine(h, "本文\nやること: \(action)（外に出る）").status == 0)
     }
 
-    @Test(arguments: [("送信の下書きを作る", "送信の下書きを作る"), ("マージできるか見る", "マージできるか見る"), ("PR をマージする (取り消せない)", "PR をマージする（取り消せない）"),
+    @Test(arguments: [("送信の下書きを作る", "送信の下書きを作る"), ("マージできるか見る", "マージできるか見る"), ("コンフリクトを解消する", "コンフリクトを解消する"), ("今回は見送る", "今回は見送る"), ("PR をマージする (取り消せない)", "PR をマージする（取り消せない）"),
                       ("PR をマージする（取り消せない・外に出る）。", "PR をマージする（取り消せない・外に出る）")])
     func theNoteIsSavedInOneForm(line: String, action: String) throws {
         let h = try tempHome()
