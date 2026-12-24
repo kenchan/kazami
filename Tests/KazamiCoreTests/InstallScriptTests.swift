@@ -28,6 +28,7 @@ private final class Rig {
               [ ! -e $d/late-failure ] || sed -i '' 's/SUCCESS/FAILURE/' $d/pr-$(cat $d/late-failure);;
             esac
             """)
+        try stub("git", "exec /usr/bin/git \"$@\"")
         try stub("pgrep", "[ ! -e $d/no-pgrep ] || exit 3\n[ -e $d/running ]")
         try stub("date", "echo 20260102")
         try stub("osascript", "[ ! -e $d/slow ] || exit 0\n[ -e $d/stuck ] || rm $d/running\n[ ! -e $d/no-reply ]")
@@ -54,7 +55,7 @@ private final class Rig {
 
     private func stub(_ name: String, _ body: String) throws {
         let file = root.appendingPathComponent("bin/\(name)")
-        try "#!/bin/bash\nd=$(cd \"$(dirname \"$0\")\" && pwd)\necho \"\(name) $*\" >> $d/calls\n[ \"$(cat $d/signal 2>/dev/null)\" != \"\(name) $1\" ] || kill -TERM $PPID\n\(body)\n".write(to: file, atomically: true, encoding: .utf8)
+        try "#!/bin/bash\nd=$(cd \"$(dirname \"$0\")\" && pwd)\necho \"\(name) $*\" >> $d/calls\n[ \"$(cat $d/signal 2>/dev/null)\" != \"\(name) $1\" ] || kill -TERM $PPID\n[ \"$(cat $d/lingers 2>/dev/null)\" != \(name) ] || { /bin/sleep 20 >/dev/null 2>&1 & }\n\(body)\n".write(to: file, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
     }
 
@@ -376,6 +377,17 @@ private final class Rig {
         try rig.sh("kill -9 $(cat holder); while kill -0 $(cat holder) 2>/dev/null; do /bin/sleep 0.1; done")
         #expect(try rig.install() == 0, "\(rig.output)")
         #expect(try rig.apps == ["Kazami.app=base", "Kazami.app.\(rig.today)=old"])
+    }
+
+    @Test func whatGitAndTheAppLeaveRunningDoesNotHoldTheLock() throws {
+        for lingering in ["git", "gh", "osascript", "open"] {
+            let rig = try Rig()
+            defer { rig.close() }
+            let sha = try rig.pullRequest(9, version: "new")
+            try rig.touch("lingers", lingering)
+            #expect(try rig.install("9@\(sha)") == 0, "\(lingering): \(rig.output)")
+            #expect(try rig.install("--rollback") == 0, "\(lingering): \(rig.output)")
+        }
     }
 
     @Test func checksAreReadAgainBeforeEachMerge() throws {

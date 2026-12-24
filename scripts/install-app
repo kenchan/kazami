@@ -28,12 +28,20 @@ die() {
 # Why not a lock file: a killed run would leave it behind and block --rollback.
 lock() {
     exec 9<"$dir" || die "cannot read $dir"
-    lockf -s -t 0 9 || die "another run is going on, or something it started has not ended"
+    lockf -s -t 0 9
+    case $? in
+    0) ;;
+    75) die "another run is going on, or something it started has not ended (see lsof $dir)" ;;
+    *) die "cannot lock $dir" ;;
+    esac
 }
 
-did() { if [ "$progress" = nothing ]; then progress=$1; else progress="$progress, $1"; fi; }
+# Why not leave the lock open to these: what they start in the background would go on holding it.
+# Why not 9<&- on a call: around a function, bash keeps a copy that the command inherits.
+git() { (exec 9<&-; command git "$@"); }
+with_token() { (exec 9<&-; GH_TOKEN=$gh_token "$@"); }
 
-with_token() { GH_TOKEN=$gh_token "$@"; }
+did() { if [ "$progress" = nothing ]; then progress=$1; else progress="$progress, $1"; fi; }
 
 # -a: without it pgrep leaves out the processes this one descends from.
 running() {
@@ -130,8 +138,7 @@ merge_prs() {
 
 update_main() {
     local pr
-    # Why not leave the lock open to git: its background maintenance would go on holding it.
-    with_token git pull --ff-only origin main 9<&- || die "cannot fast-forward main"
+    with_token git pull --ff-only origin main || die "cannot fast-forward main"
     check_checkout
     for pr in ${prs[@]+"${prs[@]}"}; do
         git merge-base --is-ancestor "${pr#*@}" HEAD || die "main does not contain ${pr#*@}; leave #${pr%@*} out if it was squashed or rebased"
@@ -176,7 +183,7 @@ quit() {
     was_running=1
     app_state="The installed version is the same as before."
     trap 'put_back interrupted' INT TERM HUP
-    osascript -e 'tell application "Kazami" to quit' || put_back "cannot ask Kazami to quit"
+    osascript -e 'tell application "Kazami" to quit' 9<&- || put_back "cannot ask Kazami to quit"
     for i in $(seq 60); do
         running || return 0
         sleep 0.5
@@ -191,7 +198,7 @@ launch() {
     for name in HOME USER PATH LANG KAZAMI_HOME WING_HOME GH_CONFIG_DIR XDG_CONFIG_HOME; do
         [ -z "${!name:-}" ] || keep+=("$name=${!name}")
     done
-    env -i "${keep[@]}" open "$app"
+    env -i "${keep[@]}" open "$app" 9<&-
 }
 
 # Stops with the old version installed, and running if it was.
