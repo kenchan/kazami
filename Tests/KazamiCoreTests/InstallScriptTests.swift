@@ -187,7 +187,7 @@ private final class Rig {
         let good = try rig.pullRequest(1, version: "good")
         let sha = try rig.pullRequest(2, version: "bad", checks: [["__typename": "CheckRun", "status": "COMPLETED", "conclusion": "FAILURE"]])
         #expect(try rig.install("1@\(good)", "2@\(good)") == 1)
-        try rig.expectUntouched("the head of #2 is \(sha), not the reviewed \(good)")
+        try rig.expectUntouched("the head of #2 is \(sha), not the given \(good)")
         #expect(try rig.install("1@\(good)", "2@\(sha)") == 1)
         try rig.expectUntouched("failed checks of #2: 1")
         let slow = try rig.pullRequest(3, version: "slow", checks: [["__typename": "CheckRun", "status": "IN_PROGRESS", "conclusion": ""],

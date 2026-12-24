@@ -37,8 +37,9 @@ open build/Kazami.app
 
 `scripts/install-app` merges reviewed pull requests, updates `main`, runs `make test` and
 `make app`, and replaces the Kazami in `~/Applications` (or `$KAZAMI_APP_DIR`). Run it in
-the checkout that has `main`. Give each pull request with the full commit its reviews
-covered, a stack from the bottom up:
+the checkout that has `main`. Give each pull request with the full commit to
+merge, a stack from the bottom up. That is the head you read in the pull request: the commit its
+reviews covered, or a later one that only fixes what they found:
 
 ```sh
 scripts/install-app --dry-run 17@<sha> 18@<sha>   # only say what it would do
