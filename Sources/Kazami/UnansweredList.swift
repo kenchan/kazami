@@ -85,7 +85,7 @@ struct UnansweredList: View {
                         // Why not for the briefing: its bubble asks which routines to turn on.
                         let finding = session.finding(of: item.message)
                         if finding?.isBriefing != true {
-                            DeclineButton(finding: finding) { session.respond(to: item.message, accept: false) }.buttonStyle(.borderless)
+                            DeclineButton(finding: finding) { session.respond(to: item.message, accept: false) }.buttonStyle(QuietButtonStyle())
                         }
                     }
                 }
@@ -95,7 +95,7 @@ struct UnansweredList: View {
     }
 
     private func heading(_ text: String, _ items: [Unanswered.Item]) -> some View {
-        Text("\(text) \(items.filter { waiting.contains($0.id) }.count)").font(.subheadline.bold()).foregroundStyle(.secondary).padding(.leading, 8).accessibilityAddTraits(.isHeader)
+        Text("\(text) \(items.filter { waiting.contains($0.id) }.count)").font(.subheadline.bold()).foregroundStyle(Color.faint).padding(.leading, 8).accessibilityAddTraits(.isHeader)
     }
 
     private func row(_ item: Unanswered.Item, @ViewBuilder close: () -> some View) -> some View {
@@ -105,10 +105,10 @@ struct UnansweredList: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(item.line).lineLimit(3).multilineTextAlignment(.leading)
                     Spacer()
-                    if let at = item.message.timestamp { Text(Self.time(at)).font(.subheadline).foregroundStyle(.secondary) }
+                    if let at = item.message.timestamp { Text(Self.time(at)).font(.subheadline).foregroundStyle(Color.faint) }
                 }
                 if let action = item.action {
-                    (Text(Patrol.actionLabel) + ActionLine.words(action)).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                    (Text(Patrol.actionLabel) + ActionLine.words(action)).font(.subheadline).foregroundStyle(Color.faint).multilineTextAlignment(.leading)
                 }
                 close().hidden()
             }

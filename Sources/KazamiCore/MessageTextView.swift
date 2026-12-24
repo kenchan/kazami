@@ -102,7 +102,7 @@ public final class MessageTextView: NSTextView {
         view.textContainer?.widthTracksTextView = true
         view.isHorizontallyResizable = false
         view.isVerticallyResizable = false
-        view.linkTextAttributes = [.foregroundColor: NSColor.linkColor, .cursor: NSCursor.pointingHand]
+        view.linkTextAttributes = [.foregroundColor: ChatPalette.link.color, .cursor: NSCursor.pointingHand]
         return view
     }
 
