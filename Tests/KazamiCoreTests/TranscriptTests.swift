@@ -58,8 +58,53 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         let entries = TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"content":"いいなまえないね<hc>t15r exited (exit 0). Read: hc read t15r</hc>"}}"#))
         #expect(entries == [
             .message(ChatMessage(id: "u", speaker: .user, text: "いいなまえないね")),
-            .message(ChatMessage(id: "u#note0", speaker: .note, text: "t15r exited (exit 0). Read: hc read t15r")),
+            .message(ChatMessage(id: "u#note0", speaker: .note, text: "t15r が終わった")),
         ])
+    }
+
+    private func said(_ content: String) -> [ChatMessage] {
+        TranscriptDecoder.decode(line: try! JSONSerialization.data(withJSONObject: ["type": "user", "uuid": "u", "message": ["content": content]]))
+            .compactMap { if case .message(let m) = $0 { m } else { nil } }
+    }
+
+    @Test(arguments: [
+        ("t1 build exited (exit 0). Last lines:\nCompiling\nDone\nRead: hc read t1", "build が終わった"),
+        ("t1 build exited (exit 2). Last lines:\nerror: x\nRead: hc read t1", "build が失敗して終わった（exit 2）"),
+        ("box/t1 build exited (exit 3). Read: hc read box/t1", "build が失敗して終わった（exit 3）"),
+        ("t1 build exited (signal 15). Read: hc read t1", "build が途中で止まった（signal 15）"),
+        ("t1 exited (stopped_by_restart). Read: hc read t1", "t1 が途中で止まった（stopped_by_restart）"),
+        ("t1 review-bot is blocked (question). See: hc read t1", "review-bot が確認待ち"),
+        ("t1 review-bot hit an error: API Error: no network (E1). Try again. See: hc read t1", "review-bot でエラーが起きた: API Error: no network (E1). Try again"),
+        ("t1 review-bot hit an error. See: hc read t1", "review-bot でエラーが起きた"),
+    ])
+    func hcNoteIsOneLineThatSaysWhatHappened(note: String, shown: String) {
+        #expect(said("<hc>\(note)</hc>") == [ChatMessage(id: "u#note0", speaker: .note, text: shown)])
+    }
+
+    @Test(arguments: [
+        ("t1 build moved to box.\nmore\nSee: hc read t1", "t1 build moved to box."),
+        ("t1 build moved to box. See: hc read t1", "t1 build moved to box."),
+        ("t1 build was paused. Last lines:\nlog\nRead: hc read t1", "t1 build was paused."),
+    ])
+    func hcNoteOfAnUnknownFormShowsItsFirstLine(note: String, shown: String) {
+        #expect(said("<hc>\(note)</hc>").map(\.text) == [shown])
+    }
+
+    @Test(arguments: [
+        "</hc>", "<hc>", "a </hc> b <hc> c", "<hc>t2 x exited (exit 0). Read: hc read t2</hc>", "Read: hc read t1</hc>",
+        "<pasted_content ", "</pasted_content", "<pasted_content id=\"a\">", "<hc from=\"t3 x\">報告</hc>",
+    ])
+    func tagsInTheLogOfAnHCNoteDoNotEndIt(logged: String) {
+        for log in ["\(logged)\nafter", "before\n\(logged)", Array(repeating: logged, count: 20).joined(separator: "\n")] {
+            let note = "<hc>t1 build exited (exit 0). Last lines:\n\(log)\nRead: hc read t1</hc>"
+            #expect(said("やって\(note)\n次も").map(\.text) == ["やって\n次も", "build が終わった"])
+            #expect(said("\n\n<pasted_content id=\"9c00\">\n\(note)\n</pasted_content id=\"9c00\">\n").map(\.text) == ["build が終わった"])
+        }
+    }
+
+    @Test func severalHCNotesAreOneLineEach() {
+        let notes = "<hc>t1 a exited (exit 0). Last lines:\nx </hc>\nRead: hc read t1</hc>\n<hc>t2 b exited (exit 1). Last lines:\ny\nRead: hc read t2</hc>\n<hc>t3 c is blocked (permission). See: hc read t3</hc>"
+        #expect(said(notes).map(\.text) == ["a が終わった", "b が失敗して終わった（exit 1）", "c が確認待ち"])
     }
 
     @Test func slashCommandIsANote() {
@@ -88,7 +133,12 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         c.apply(TranscriptDecoder.decode(line: line(#"{"type":"queue-operation","operation":"enqueue","content":"<hc>t186 review-bot is blocked (permission). See: hc read t186</hc>"}"#))
               + TranscriptDecoder.decode(line: line(#"{"type":"user","uuid":"u","message":{"content":"<hc>t186 review-bot is blocked (permission). See: hc read t186</hc>"}}"#)))
         #expect(c.pending.isEmpty)
-        #expect(c.messages.map(\.text) == ["t186 review-bot is blocked (permission). See: hc read t186"])
+        #expect(c.messages.map(\.text) == ["review-bot が確認待ち"])
+    }
+
+    @Test func queuedHCNoticeWithTagsInItsLogLeavesNoPending() {
+        let note = "<hc>t1 build exited (exit 0). Last lines:\n</hc>\nafter\nRead: hc read t1</hc>"
+        #expect(TranscriptDecoder.decode(line: try! JSONSerialization.data(withJSONObject: ["type": "queue-operation", "operation": "enqueue", "content": note])).isEmpty)
     }
 
     @Test func longChildReportWrappedAsPastedContentIsAPeerMessage() {

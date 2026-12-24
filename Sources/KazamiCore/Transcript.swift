@@ -238,7 +238,7 @@ enum HCTag {
         return (from, body.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    private static let pastedTag = try! NSRegularExpression(pattern: #"</?pasted_content(?:\s[^>]*)?>"#)
+    private static let pastedTag = try! NSRegularExpression(pattern: #"</?pasted_content(?:[^\S\n][^>\n]*)?>"#)
 
     /// The text without the `<pasted_content id="…">` tags Claude Code wraps around long
     /// input, such as a long `hc send`, a long message Kazami sent, or a paste of the lead's.
@@ -248,14 +248,40 @@ enum HCTag {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    // Why not end every note at the first `</hc>`: a log can hold that text itself, and what
+    // follows it would show as the lead's words. hc ends a note with the address it began
+    // with, after at most 20 lines of log.
+    private static let note = try! NSRegularExpression(pattern: #"""
+        <hc>([^\s<>]+)(?:\ ([^\s<>]+))?\ (?:is\ (blocked)\ \([^()\n]*\)|(hit\ an\ error)(?::\ ([^\n]{1,400}))?|exited\ \(([^()\n]*)\))\.
+        (?:\ (?:See|Read):\ hc\ read\ \1|\ Last\ lines:\n(?:[^\n]*+\n){1,20}Read:\ hc\ read\ \1)</hc>
+        |<hc>([\s\S]*?)</hc>
+        """#, options: .allowCommentsAndWhitespace)
+    private static let forAgent = try! NSRegularExpression(pattern: #"\s*(?:Last lines:|(?:See|Read): hc\b).*$"#)
+
+    /// The text without hc's own notes (`<hc>t1 build exited (exit 0). …</hc>`), and one line
+    /// for each note that says what happened. The log and the hint to run hc are left out.
     static func splitNotes(_ s: String) -> (String, [String]) {
-        var body = s
-        var notes: [String] = []
-        while let open = body.range(of: "<hc>"),
-              let close = body.range(of: "</hc>", range: open.upperBound..<body.endIndex) {
-            notes.append(String(body[open.upperBound..<close.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines))
-            body.removeSubrange(open.lowerBound..<close.upperBound)
+        let ns = s as NSString
+        var body = "", notes: [String] = [], end = 0
+        for match in note.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+            body += ns.substring(with: NSRange(location: end, length: match.range.location - end))
+            end = NSMaxRange(match.range)
+            notes.append(line(for: match) { match.range(at: $0).location == NSNotFound ? nil : ns.substring(with: match.range(at: $0)) })
         }
+        body += ns.substring(from: end)
         return (body.trimmingCharacters(in: .whitespacesAndNewlines), notes)
+    }
+
+    private static func line(for match: NSTextCheckingResult, group: (Int) -> String?) -> String {
+        guard let who = group(2) ?? group(1) else {
+            let text = (group(7) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let first = text.components(separatedBy: .newlines)[0] as NSString
+            return forAgent.stringByReplacingMatches(in: first as String, range: NSRange(location: 0, length: first.length), withTemplate: "")
+        }
+        if group(3) != nil { return "\(who) が確認待ち" }
+        if group(4) != nil { return "\(who) でエラーが起きた" + (group(5).map { ": \($0)" } ?? "") }
+        let how = group(6) ?? ""
+        if how == "exit 0" { return "\(who) が終わった" }
+        return how.hasPrefix("exit ") ? "\(who) が失敗して終わった（\(how)）" : "\(who) が途中で止まった（\(how)）"
     }
 }
