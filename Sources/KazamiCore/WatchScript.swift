@@ -58,6 +58,7 @@ BOOT = datetime.timedelta(minutes=2)
 MEND_LIMIT = 2
 KEY = re.compile(r"[\s>*`-]*(?:\d+[.)]\s*)?キー([（(]新しい動き[）)])?\s*[:：](.*)")
 ITEM = re.compile(r"(\s*)(?:[-*]\s+|[•・]\s*)(.*)")
+NUMBERED = re.compile(r"\s*(?:[0-9０-９]+(?:[)）．]|\.(?![0-9]))|[①-⑳])")
 MORE = re.compile(r"[\s>*-]*残り\s*[:：]\s*(\d+)\s*(?:件)?\s*")
 # Why fixed sentences and not the run's own: it has just read text from outside, and no list of words
 # catches every way to say "send", "accept" or "close".
@@ -187,7 +188,8 @@ def in_hours(schedule, now):
     if s["weekdays"] and now.weekday() > 4:
         return False
     # Why let set times pass at any hour: Claude Code runs a task late when the child was busy.
-    return "times" in s or s["start"] <= now.hour * 60 + now.minute <= s["end"]
+    # It also starts each task up to half its interval late, 30 minutes at most, so the last run may come after the end.
+    return "times" in s or s["start"] <= now.hour * 60 + now.minute <= s["end"] + min(s["step"] // 2, 30)
 
 
 def next_slot(schedule, after):
@@ -480,7 +482,7 @@ def task(id, manual):
    - 多くて書ききれないときは、急ぐ10件までを書き、`残り: <件数>` の行を足す。残りは次の回が拾う
    - 最後の行に、「やって」と言われたら窓口のエージェントにしてほしいことを、この3つから1つだけ選んで書く: `やること: 下書き`（返事の下書きを作る）、`やること: まとめ`（中身を読んで要点をまとめる）、`やること: なし`
 2. 知らせるものが無い: `echo %s | %s`
-3. 道具が無い・つながらない・ログインが切れているなどで見られなかった: `%s` に、何が使えないかを1〜2行で渡す。一部だけ見られなかったときは、1 の文に書き添える
+3. 道具が無い・つながらない・ログインが切れているなどで見られなかった: `%s` に、何が使えないかを1〜2行で渡す。一部だけ見られなかったときは、1 の文の終わりに、`- ` を付けずに1行で書き添える
 「直して:」と答えたら、まだ保存されていない。言われた所を直して、もう一度渡す。「断った」と答えたら、やり直さずに終える。
 最後の発言は「知らせた」「断った」「使えない」か `%s` の1語だけにする。''' % (command % "finding", patrol.OK, command % "finding", command % "broken", patrol.OK)]))
 
@@ -493,18 +495,20 @@ def tidy_key(key):
 
 
 def as_list(text):
-    """The text with each line after the first as an item of a list. The first is one too when it has an address."""
-    lines = []
-    for line in text.split("\n"):
-        item = ITEM.fullmatch(line)
-        if item:
-            line = "%s- %s" % item.groups()
-        elif re.match(r"\s*https?://\S+\s*$", line) and lines:
+    """The text as a list. When the run marked no item itself, each line after the first is one, and the first too when every line has an address."""
+    lines = text.split("\n")
+    if any(ITEM.fullmatch(l) or NUMBERED.match(l) for l in lines):
+        return "\n".join("%s- %s" % m.groups() if m else l for l, m in ((l, ITEM.fullmatch(l)) for l in lines))
+    filled = [l for l in lines if l.strip()]
+    first = 0 if len(filled) > 1 and all(re.search(r"\S.*https?://", l) for l in filled) else 1
+    shown = lines[:first]
+    for line in lines[first:]:
+        if re.fullmatch(r"\s*https?://\S+\s*", line):
             line = "  " + line.strip()
-        elif line.strip() and not line[0].isspace() and not re.match(r"\d+[.)]\s", line) and (lines or "://" in line):
+        elif line.strip() and not re.match(r"\s|#|>|\||```", line):
             line = "- " + line
-        lines.append(line)
-    return "\n".join(lines)
+        shown.append(line)
+    return "\n".join(shown)
 
 
 def read_finding(text, told):

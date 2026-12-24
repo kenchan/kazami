@@ -404,7 +404,7 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
         #expect(!FileManager.default.fileExists(atPath: rig.file("slack").path))
     }
 
-    @Test(arguments: [("2026-12-23T08:50:00", false), ("2026-12-23T09:00:00", true), ("2026-12-23T19:01:00", false), ("2026-12-26T10:00:00", false)])
+    @Test(arguments: [("2026-12-23T08:50:00", false), ("2026-12-23T09:00:00", true), ("2026-12-23T19:07:00", true), ("2026-12-23T19:08:00", false), ("2026-12-26T10:00:00", false)])
     func aRunOutsideTheHoursLooksAtNothingUnlessAsked(time: String, runs: Bool) throws {
         let rig = try Rig()
         defer { rig.done() }
@@ -449,6 +449,10 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
     @Test(arguments: [("2件。\nA さんの質問\nB さんの依頼", "2件。\n- A さんの質問\n- B さんの依頼"),
                       ("2件。\n\n- A\n・B\n* C\n  - 補足", "2件。\n\n- A\n- B\n- C\n  - 補足"),
                       ("2件。\n1. A\n2. B", "2件。\n1. A\n2. B"),
+                      ("2件。\n1) A\n2）B\n①C", "2件。\n1) A\n2）B\n①C"),
+                      ("2件。\n急ぐのは A。\n- A\n- B\n\n一部は見られなかった", "2件。\n急ぐのは A。\n- A\n- B\n\n一部は見られなかった"),
+                      ("2件（一覧は https://example.com/list ）\n- A", "2件（一覧は https://example.com/list ）\n- A"),
+                      ("2件。\n2.5 への更新\n## 急ぎ\nB", "2件。\n- 2.5 への更新\n## 急ぎ\n- B"),
                       ("1件。\nA の質問\nhttps://example.com/1", "1件。\n- A の質問\n  https://example.com/1"),
                       ("1件。\n**急ぎ** A\n  期限は明日", "1件。\n- **急ぎ** A\n  期限は明日"),
                       ("A https://example.com/1\nB https://example.com/2", "- A https://example.com/1\n- B https://example.com/2")])
@@ -461,7 +465,7 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
     }
 
     @Test func theAgentIsToldThatARunMayStartLate() {
-        #expect(Templates.watchRun.contains("最大30分ほど"))
+        for part in ["最大30分ほど", "ならその半分まで", "変えた時刻を伝えるときも、遅れることがある"] { #expect(Templates.watchRun.contains(part)) }
     }
 
     @Test func aRunReadsFromTheOneThatEndedBeforeIt() throws {
@@ -514,7 +518,7 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
         try rig.turnedOn()
         let run = try rig.start().run
         #expect(try rig.run(["finding", "slack", "--run", run], stdin: found.replacingOccurrences(of: "\nやること", with: "\n残り: 3\nやること")).status == 0)
-        #expect(rig.bubbles().first?.text.hasSuffix("（ほかに3件。次の回で知らせる）") == true)
+        #expect(rig.bubbles().first?.text.hasSuffix("\n\n（ほかに3件。次の回で知らせる）") == true)
         #expect(try rig.start(at: "2026-12-23T10:15:00").text.contains("2026-12-20 10:05 を過ぎて"))
     }
 
