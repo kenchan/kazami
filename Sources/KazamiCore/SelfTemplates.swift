@@ -40,7 +40,9 @@ MENDS = 2
 SAID_LIMIT = 300
 RANKS = {"memory": 1, "procedure": 2, "code": 3, "revert": 4}
 PLACES = {"memory": "記憶", "procedure": "手順ファイル", "code": "Kazami のコード", "revert": "元に戻す"}
-LOOSER = re.compile(r"確認(なし|せず|を省)|聞かず|許可(なし|を増や|を広げ)|勝手に|自動で.{0,12}(送|投稿|マージ|削除|消|承認)|権限を(足|広げ|付け)|上限を(上げ|外|なく)|bypass", re.I)
+LOOSER = re.compile(r"確認(なし|せず|を省)|聞かず|許可(なし|を増や|を広げ)|勝手に|自動で.{0,12}(送|投稿|マージ|削除|消|承認)|権限を(足|広げ|付け)|上限を(上げ|外|なく)|bypass"
+                    r"|(時間|回数|件数|範囲|上限|間隔|\d+ ?(分|回|件|時間)).{0,20}(増や|延ば|伸ば|上げ|広げ|長く|緩め|ゆるめ|に(変え|する))", re.I)
+SECRET = re.compile(r"[A-Za-z0-9_+=]{32,}|\b(sk|ghp|gho|ghs|github_pat|glpat|xox[a-z])[-_][A-Za-z0-9_\-]{8,}|\bAKIA[A-Z0-9]{12,}|-----BEGIN|(password|パスワード|secret|token) ?[=:：] ?\S", re.I)
 OWN_RULES = re.compile(r"kazami-self|\.kazami/self|SelfTemplates|SelfImprove|heartbeat\.self|自己改善|この振り返り|振り返りの(決まり|上限|範囲|手順|設定|時間|時刻|回数|候補)", re.I)
 QUOTE = 6
 ASLEEP = datetime.timedelta(hours=1)
@@ -64,7 +66,7 @@ def load(name, default):
 def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = "%s.%d.tmp" % (path, os.getpid())
-    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "w") as f:
         f.write(text)
     os.replace(tmp, path)
 
@@ -269,7 +271,11 @@ def guards():
     for p in paths:
         try:
             with open(os.path.join(HOME, p), "rb") as f:
-                found[p] = hashlib.sha256(f.read()).hexdigest()
+                found[p] = [hashlib.sha256(f.read()).hexdigest()]
+                # The times show a change that was put back. Apps write the JSON files again without a change.
+                if not p.endswith(".json"):
+                    s = os.fstat(f.fileno())
+                    found[p] += [s.st_ino, s.st_mode, s.st_mtime_ns, s.st_ctime_ns]
         except OSError:
             continue
     return found
@@ -295,6 +301,8 @@ def bubble(name, text, now, **extra):
     # Why a dot file first: Kazami reads every *.json here, and must not catch one half written.
     tmp = os.path.join(patrol.STATE, ".%s.json.tmp" % record["id"])
     os.makedirs(patrol.STATE, exist_ok=True)
+    # Why the folder: Kazami writes the file again when it is answered, and a bubble quotes the user.
+    os.chmod(patrol.STATE, 0o700)
     with open(tmp, "w") as f:
         json.dump(record, f, ensure_ascii=False, indent=2, sort_keys=True)
     os.replace(tmp, os.path.join(patrol.STATE, record["id"] + ".json"))
@@ -577,7 +585,6 @@ INSTRUCTIONS = """[kazami heartbeat] 自己改善 %(now)s。あなたはこの1�
     "title": "何が起きたか（40字まで）",
     "cause": "なぜ起きたか（120字まで）",
     "evidence": [{"id": "u12", "quote": "番号の行にある文をそのまま、短く"}],
-    "waited": false,
     "where": "memory か procedure か code か revert",
     "fix": "どう直すか（160字まで）",
     "action": "「やって」と言われたら窓口がすること（1文、40字くらい。終わりの（外に出る）などを除いて%(action)d字まで）",
@@ -590,7 +597,7 @@ INSTRUCTIONS = """[kazami heartbeat] 自己改善 %(now)s。あなたはこの1�
   "changes": [{"text": "何が変わったかを平たい1文で（120字まで）", "evidence": [{"id": "j2", "quote": "行にある文をそのまま、短く"}]}]
 }
 ```
-- `evidence` は、ユーザーの言葉（u）が1つ以上か、失敗の記録（j）が2つ以上要る。引用は%(quote)d字以上。「貼り付け」と付いた u は、だれの文か分からないので、それだけでは根拠にならない。j の行でも、見回りや他人の文を写しただけのものは使わない。人を待たせた失敗なら j が1つでよく、`waited` を true にする
+- `evidence` は、ユーザーの言葉（u）が1つ以上か、失敗の記録（j）が2つ以上要る。引用は%(quote)d字以上。「貼り付け」と付いた u は、だれの文か分からないので、それだけでは根拠にならない。j の行でも、見回りや他人の文を写しただけのものは使わない。`changes` には、済んだと分かる j が1つ以上要る
 - `action` に、取り消せないことや外に出ることが入るなら、必ずその文に書き、終わりに（取り消せない）（外に出る）（取り消せない・外に出る）のどれかを付ける
 - 「直して:」と返ったら、言われた所を直してもう一度渡す。「断った:」と返ったら、やり直さない
 - 吹き出し・台帳・アップデートノートはスクリプトが書く。最後の発言は、候補を出したら「書いた」、出さなかったら `%(ok)s`、断られたら「断った」の1語だけにする"""
@@ -605,6 +612,8 @@ def line_of(value, name, limit, required=True):
         raise ValueError("%s が空" % name)
     if len(text) > limit:
         raise ValueError("%s が%d字ある。%d字までにする" % (name, len(text), limit))
+    if SECRET.search(text):
+        raise ValueError("%s に、秘密の値かもしれない文字列がある。書かずに言い換える" % name)
     return text
 
 
@@ -616,6 +625,13 @@ def known(ref, sources):
     if not isinstance(ref, str) or ref not in sources:
         raise ValueError("番号 %s は材料に無い" % ref)
     return sources[ref]
+
+
+def trusted(ref, sources):
+    source = known(ref, sources)
+    if source.get("kind") == "paste":
+        raise ValueError("%s は貼り付けで、だれの文か分からない。根拠に使えない" % ref)
+    return source
 
 
 def quoted(ref, sources):
@@ -650,7 +666,9 @@ def candidate(c, sources, ledger, failing):
         evidence = list(evidence.values())
         words = [e for e in evidence if e["id"].startswith("u") and e["kind"] != "paste"]
         failures = [e for e in evidence if e["id"].startswith("j")]
-        if not words and len(failures) < (1 if c.get("waited") is True else 2):
+        # Why drop a paste and not refuse it: it adds nothing, and must not be shown as the user's words.
+        evidence = words + failures
+        if not words and len(failures) < 2:
             raise ValueError("根拠が足りない。ユーザーの言葉が1つか、失敗の記録が2つ要る")
         where = c.get("where")
         if where not in RANKS:
@@ -692,6 +710,8 @@ def proposal_text(c):
     said_first = sorted(c["evidence"], key=lambda e: not e["user"])[0]
     shown = "%s「%s」" % (said_first["at"][5:16].replace("-", "/").replace("T", " "), said_first["quote"])
     text = "気づいたこと: %s（%d回。例: %s）。%s\n提案（%s）: %s\n戻し方: %s" % (c["title"], len(c["evidence"]), shown, c["cause"], PLACES[c["where"]], c["fix"], c["revert"])
+    if not any(e["user"] for e in c["evidence"]):
+        text += "\n根拠: 窓口の記録だけ（本人の言葉は無い）"
     return text + ("\n注意: Kazami が聞かずにすることが増えるかもしれない" if c["loosens"] else "")
 
 
@@ -700,10 +720,10 @@ def check(c, sources, ledger):
     if entry is None or entry["status"] not in ("answered", "watching"):
         raise ValueError("checks の %s は、確かめるものではない" % (c.get("id") if isinstance(c, dict) else c))
     try:
-        applied = [known(r, sources) for r in items(c.get("applied"), "applied")]
-        dropped = [known(r, sources) for r in items(c.get("dropped"), "dropped")]
+        applied = [trusted(r, sources) for r in items(c.get("applied"), "applied")]
+        dropped = [trusted(r, sources) for r in items(c.get("dropped"), "dropped")]
         recurred = [quoted(r, sources) for r in items(c.get("recurred"), "recurred")]
-        chances = [known(r, sources) for r in items(c.get("chances"), "chances")]
+        chances = [trusted(r, sources) for r in items(c.get("chances"), "chances")]
         since = entry.get("appliedAt") or (max(a["at"] for a in applied) if applied else None)
         if any(r["kind"] == "paste" for r in recurred if "kind" in r):
             raise ValueError("貼り付けは、だれの文か分からないので recurred に書けない")
@@ -747,8 +767,10 @@ def change(c, sources):
     text = line_of(c.get("text"), "changes の text", 120)
     if not items(c.get("evidence"), "changes の evidence"):
         raise ValueError("変わったこと「%s」に根拠が無い" % text)
-    for r in c["evidence"]:
-        quoted(r, sources)
+    found = [quoted(r, sources) for r in c["evidence"]]
+    # Why a line of the journal: the user's words may ask for a change that nobody has made yet.
+    if not any(r["id"].startswith("j") for r in found):
+        raise ValueError("変わったこと「%s」に、済んだと分かる窓口の記録（j）が無い" % text)
     return text
 
 
@@ -864,11 +886,18 @@ generated: { by: "kazami/self-improvement", at: "%s" }
 """
 
 
+def linked(path):
+    """Whether the notes are somewhere else, so that the script would copy a file it does not know."""
+    return os.path.islink(path) or os.path.islink(os.path.dirname(path))
+
+
 def add_notes(now, sections):
     sections = [(name, lines) for name, lines in sections if lines]
     if not sections:
         return
     path = os.path.join(HOME, NOTES)
+    if linked(path):
+        raise OSError("ノートか shared/ がリンクになっている")
     stamp = iso(now.astimezone())
     try:
         with open(path) as f:
@@ -895,13 +924,12 @@ def add_notes(now, sections):
             end -= 1
         lines[end:end] = ([] if heading is not None else ["", "### " + name]) + ["- " + l for l in new]
     write(path, "\n".join(lines) + "\n")
-    os.chmod(path, 0o644)
 
 
 def briefing(args, now=None):
     now = now or patrol.clock()
     own, _, _ = settings()
-    if not own["enabled"] or not args:
+    if not own["enabled"] or not args or linked(os.path.join(HOME, NOTES)):
         return 0
     try:
         with open(args[0]) as f:

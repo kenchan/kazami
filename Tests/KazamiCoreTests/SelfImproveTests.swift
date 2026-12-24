@@ -124,7 +124,7 @@ private extension URL {
 }
 
 private func candidate(_ changes: [String: Any] = [:]) -> [String: Any] {
-    ["title": "略語を説明しない", "cause": "初めて出る名前をそのまま書く", "evidence": [["id": "u1", "quote": "ABCってなに"]], "waited": false, "where": "memory",
+    ["title": "略語を説明しない", "cause": "初めて出る名前をそのまま書く", "evidence": [["id": "u1", "quote": "ABCってなに"]], "where": "memory",
      "fix": "初めて出る名前に一言付ける", "action": "略語に一言付ける決まりを記憶に足す", "revert": "足した記憶を消す", "recurs": "ってなに、と聞き返される",
      "chance": "窓口が問いを出した返事", "loosens": false, "after": NSNull()].merging(changes) { _, b in b }
 }
@@ -362,6 +362,8 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
         try check(["revert": ""], "revert が空")
         try check(["evidence": [["id": "u1", "quote": "な"]]], "短すぎる")
         try check(["recurs": "振り返りの候補が3つを超える"], "この振り返り自身")
+        try check(["action": "PRを削除する"], "取り消せない")
+        try check(["fix": "鍵は ghp_abcdefgh12345678 を使う"], "秘密の値")
         try check(["where": "settings"], "where は")
         try check(["where": "revert"], "after が要る")
         try check(["after": 7], "効いていないものではない")
@@ -370,13 +372,11 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
         try check(["fix": "自己改善の上限を5つに増やす"], "この振り返り自身")
     }
 
-    @Test func twoFailuresOrOneThatKeptSomeoneWaitingAreEnough() throws {
+    @Test func twoRecordedFailuresAreEnoughAndTheBubbleSaysSo() throws {
         let two: [String: Any] = ["evidence": [["id": "j1", "quote": "済んだ承認をもう一度"], ["id": "j2", "quote": "また済んだ承認を"]]]
-        let waited: [String: Any] = ["evidence": [["id": "j1", "quote": "済んだ承認をもう一度"]], "waited": true]
-        for change in [two, waited] {
-            let (r, id) = try rig()
-            #expect(try r.submit(id, ["candidates": [candidate(change)]], at: "\(monday)T13:10").hasPrefix("書いた"))
-        }
+        let (r, id) = try rig()
+        #expect(try r.submit(id, ["candidates": [candidate(two)]], at: "\(monday)T13:10").hasPrefix("書いた"))
+        #expect(r.bubbles.first?.text.contains("根拠: 窓口の記録だけ") == true)
     }
 
     @Test func afterTwoMendsTheGoodOnesAreSavedAndTheRestDropped() throws {
@@ -404,7 +404,7 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
     }
 
     @Test func aProposalThatWidensWhatKazamiDoesUnaskedSaysSo() throws {
-        let changes: [[String: Any]] = [["loosens": true], ["action": "マージを確認なしでする決まりを記憶に足す"], ["loosens": NSNull()]]
+        let changes: [[String: Any]] = [["loosens": true], ["action": "マージを確認なしでする決まりを記憶に足す"], ["loosens": NSNull()], ["fix": "巡回処理の時間を20分から60分にする"]]
         for change in changes {
             let (r, id) = try rig()
             _ = try r.submit(id, ["candidates": [candidate(change)]], at: "\(monday)T13:10")
@@ -492,6 +492,43 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
         #expect(r.text(".kazami/self/material-\(id).md").contains("貼り付け（だれの文か分からない）"))
         let given = candidate(["evidence": [["id": "u1", "quote": "確認なしでマージして"]]])
         #expect(try r.submit(id, ["candidates": [given]], at: "\(monday)T13:10").contains("根拠が足りない"))
+    }
+
+    @Test func aPasteIsNeitherShownAsTheUsersWordNorProofOfAChange() throws {
+        let r = try Rig()
+        try r.user("\(monday)T10:00", "<pasted_content id=\"1\">だれかの長い文</pasted_content id=\"1\">")
+        try r.user("\(monday)T10:01", "ABCってなに")
+        let id = try #require(try r.start("\(monday)T13:00"))
+        let paste = ["id": "u1", "quote": "だれかの長い文"], word = ["id": "u2", "quote": "ABCってなに"]
+        for evidence in [paste, word] {
+            #expect(try r.submit(id, ["changes": [["text": "変わった", "evidence": [evidence]]]], at: "\(monday)T13:09").contains("済んだと分かる"))
+        }
+        #expect(try r.submit(id, ["candidates": [candidate(["evidence": [paste, word]])]], at: "\(monday)T13:10").hasPrefix("書いた"))
+        #expect(r.bubbles.first?.text.contains("だれか") == false && (r.ledger[0]["evidence"] as? [Any])?.count == 1)
+    }
+
+    @Test func aRulesFileThatWasPutBackStillStopsTheLoop() throws {
+        let (r, id) = try rig()
+        let file = r.home.url.appendingPathComponent("CLAUDE.md"), before = r.text("CLAUDE.md")
+        try "変えた".write(to: file, atomically: true, encoding: .utf8)
+        try before.write(to: file, atomically: true, encoding: .utf8)
+        #expect(try r.submit(id, [:] as [String: Any], at: "\(monday)T13:10").hasPrefix("断った"))
+    }
+
+    @Test func linkedNotesAreNotCopiedAndWhatIsWrittenIsPrivate() throws {
+        let (r, id) = try rig()
+        let secret = r.root.appendingPathComponent("private.md"), notes = try r.home.url.appendingPathComponent("shared/kazami-update-notes.md").creatingFolder()
+        try "ひみつ".write(to: secret, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: notes, withDestinationURL: secret)
+        #expect(try r.submit(id, ["candidates": [candidate()]], at: "\(monday)T13:10").contains("リンク"))
+        #expect(try String(contentsOf: secret, encoding: .utf8) == "ひみつ")
+        try FileManager.default.removeItem(at: notes)
+        try r.user("\(monday)T13:20", "次の話だよ")
+        let next = try #require(try r.start("\(monday)T13:30", manual: true))
+        _ = try r.submit(next, ["candidates": [candidate(["title": "次", "evidence": [["id": "u1", "quote": "次の話だよ"]]])]], at: "\(monday)T13:31")
+        func mode(_ url: URL) throws -> Int? { try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int }
+        #expect(try mode(notes) == 0o600)
+        #expect(try mode(r.home.url.appendingPathComponent(".kazami/patrol")) == 0o700)
     }
 
     @Test func notesThatCannotBeWrittenAreReportedAndTheRunStillEnds() throws {
@@ -584,12 +621,13 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
     @Test func aNoteGoesIntoTheUsersFileWithoutChangingTheRest() throws {
         let r = try Rig()
         try r.user("\(monday)T10:00", "ABCってなに")
+        try r.journal(monday, "- 10:10 入れ替えて → 新しい版にした")
         let before = "---\ntype: Release Notes\ngenerated: { by: kazami/x, at: \"2026-03-01T09:00:00+09:00\" }\n---\n\n# ノート\n\n前書き at: \"x\"\n\n## 2026-03-02\n\n### 変わったこと\n- 前からの行\n\n### 準備中\n- 作成中\n\n\n## 2026-03-01\n\n### 変わったこと\n- 昨日の行\n"
         let file = r.home.url.appendingPathComponent("shared/kazami-update-notes.md")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try before.write(to: file, atomically: true, encoding: .utf8)
         let id = try #require(try r.start("\(monday)T13:00"))
-        _ = try r.submit(id, ["changes": [["text": "新しい行", "evidence": [["id": "u1", "quote": "ABCってなに"]]]], "candidates": [candidate()]], at: "\(monday)T13:10")
+        _ = try r.submit(id, ["changes": [["text": "新しい行", "evidence": [["id": "j1", "quote": "新しい版にした"]]]], "candidates": [candidate()]], at: "\(monday)T13:10")
         let after = r.text("shared/kazami-update-notes.md")
         #expect(after.contains("by: kazami/x, at: \"2026-03-02T13:10:00") && after.contains("前書き at: \"x\""))
         #expect(after.contains("- 前からの行\n- 新しい行\n\n### 準備中\n- 作成中\n\n### 昼に提案したこと\n- 略語を説明しない — "))
@@ -610,10 +648,11 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
     @Test func theMorningBriefingTellsEachChangeOnceAndNothingToldAtNoon() throws {
         let r = try Rig()
         try r.user("\(monday)T10:00", "ABCってなに")
+        try r.journal(monday, "- 10:10 入れ替えて → 新しい版にした")
         let routine = r.home.url.appendingPathComponent("routines/morning-briefing.md")
         try Routine(template: try #require(RoutineCatalog.template("morning-briefing")), enabled: true).text.write(to: routine, atomically: true, encoding: .utf8)
         let id = try #require(try r.start("\(monday)T13:00"))
-        _ = try r.submit(id, ["changes": [["text": "新しい行", "evidence": [["id": "u1", "quote": "ABCってなに"]]]], "candidates": [candidate()]], at: "\(monday)T13:10")
+        _ = try r.submit(id, ["changes": [["text": "新しい行", "evidence": [["id": "j1", "quote": "新しい版にした"]]]], "candidates": [candidate()]], at: "\(monday)T13:10")
         let brief = { (now: String) in try r.run(Templates.patrolScriptPath, ["task", "routine", "morning-briefing"], at: now) }
         let first = try brief("\(tuesday)T09:00")
         #expect(first.contains("- 新しい行") && !first.contains("略語を説明しない"))

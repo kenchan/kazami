@@ -202,10 +202,10 @@ nothing itself. 効率化の巡回 is about your work; this is about Kazami's.
 
 `bin/kazami-self` does everything but the thinking. It picks your own words out of kazami-agent's
 transcript and the "request → what I did" lines in `journal/`, and gives them to one subagent. Text you
-paste on its own is marked, because nobody can tell whose it is, and is not enough for a proposal. What the
-subagent returns is saved only when every quote is really there, there is a way to undo the change,
-and the proposal does not touch the loop's own limits. A proposal that seems to widen what Kazami does
-without asking says so in its bubble.
+paste on its own is marked, because nobody can tell whose it is, and is not enough for a proposal.
+What the subagent returns is saved only when every quote is really there, nothing looks like a
+secret, there is a way to undo the change, and the proposal does not touch the loop's own limits. A
+proposal that seems to widen what Kazami does without asking says so in its bubble.
 
 - Runs on `heartbeat.self.schedule`, 13:00 on weekdays. A run missed while the Mac slept starts at
   the next chance until `latest` (15:30), and after that waits for the next day. It starts only when
