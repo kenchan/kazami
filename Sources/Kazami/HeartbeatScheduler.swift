@@ -14,6 +14,7 @@ final class HeartbeatScheduler {
     private var timer: Timer?
     private var cancellables: Set<AnyCancellable> = []
     private var warnedStale = false
+    private var warnedLate = false
 
     init(model: AppModel, client: HCClient?) {
         self.model = model
@@ -37,6 +38,10 @@ final class HeartbeatScheduler {
         lastTick = now
         let alive = PatrolAlive(home: session.home)
         session.heartbeatNote = alive.note(now: now)
+        // The watches run even with the heartbeat turned off.
+        let late = session.address != nil && !alive.isOff && alive.isWatchLate(now: now, since: countFrom)
+        if late, !warnedLate { session.addLocalNote(PatrolAlive.lateWatchNote) }
+        warnedLate = late
         guard session.address != nil, session.config.heartbeat.enabled, !alive.isOff else {
             warnedStale = false
             return

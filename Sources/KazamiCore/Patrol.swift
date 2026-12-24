@@ -47,9 +47,14 @@ public struct PatrolAlive: Sendable {
         return (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
     }
 
-    private var watchDue: Date? {
-        let text = try? String(contentsOf: home.url.appendingPathComponent(".kazami/watches/next"), encoding: .utf8)
-        return text.flatMap { try? Date($0.trimmingCharacters(in: .whitespacesAndNewlines), strategy: .iso8601) }
+    public static let lateWatchNote = "見張りの係がしばらく動いていません。窓口に「見張りの係を作り直して」と頼んでください"
+
+    /// Whether a watch did not run when it was due, by the time bin/kazami-watch wrote for the next run.
+    /// One that was due before `since` says nothing: the Mac may have slept through it.
+    public func isWatchLate(now: Date, since: Date) -> Bool {
+        guard let text = try? String(contentsOf: home.url.appendingPathComponent(".kazami/watches/next"), encoding: .utf8),
+              let due = try? Date(text.trimmingCharacters(in: .whitespacesAndNewlines), strategy: .iso8601) else { return false }
+        return due >= since && now.timeIntervalSince(due) > 45 * 60
     }
 
     /// The lead stopped the patrols (the window agent leaves this file when asked to).
@@ -69,9 +74,7 @@ public struct PatrolAlive: Sendable {
     /// Whether a child has gone quiet for longer than its cron allows, counting from `since`
     /// at the earliest (Kazami's launch, or the Mac waking), outside the quiet hours and the
     /// first half hour after them (their first run may still be on its way).
-    /// A watch counts from the time its next run was due, which bin/kazami-watch writes at each run.
     public func isStale(now: Date, settings: HeartbeatSettings, since: Date, calendar: Calendar = .current) -> Bool {
-        if let due = watchDue, now.timeIntervalSince(max(due, since)) > 45 * 60 { return true }
         guard !settings.isQuiet(at: now, calendar: calendar),
               !settings.isQuiet(at: now.addingTimeInterval(-30 * 60), calendar: calendar)
         else { return false }

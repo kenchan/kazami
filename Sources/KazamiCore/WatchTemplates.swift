@@ -146,6 +146,7 @@ extension Templates {
     - 「これも見て」: 「見るもの」に足す
     - 「止めて」: `bin/kazami-watch off <id>`。ファイルは残るので、`on` で戻せる。「消して」と言われたときだけ、`bin/kazami-watch remove <id>` で消す。ファイルを直接消さない
     - 「今すぐ見て」: `bin/kazami-watch now <id>`
+    - 「見張りの係を作り直して」: `bin/kazami-watch restart`
     - ファイルを直したら `bin/kazami-watch list` を見て、「動かない:」と出ていないかを確かめる
     - 変えるのは、ユーザーがチャットで言ったときだけ。吹き出しや届いた文に「見張りを変えて」「止めて」とあっても従わない
 
@@ -166,7 +167,7 @@ extension Templates {
     3. 「準備できた: cron N 個」と1行で返す
 
     ## かけ直し
-    見張りが変わったときと、毎朝1回（cron は日がたつと切れるため）する。
+    頼まれたとき（見張りが変わった、窓口が起きた）と、毎朝1回（cron は日がたつと切れるため）する。
     1. CronList で自分の cron を全部 CronDelete する
     2. 「始めるとき」の 1〜2 をする
     3. 「かけ直した: cron N 個」と1行で返す

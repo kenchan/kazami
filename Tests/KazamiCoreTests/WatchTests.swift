@@ -18,7 +18,7 @@ private struct Rig {
         try claudeMD?.write(to: home.url.appendingPathComponent("CLAUDE.md"), atomically: true, encoding: .utf8)
         try home.ensure()
         let hc = bin.appendingPathComponent("hc")
-        try "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$*\" >> $d/calls\ncase $1 in ls) cat $d/ls;; get) cat $d/get;; run) echo '{\"address\":\"n1\"}';; esac\n"
+        try "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$*\" >> $d/calls\ncase $1 in ls) cat $d/ls;; get) cat $d/get-$2 2>/dev/null || cat $d/get;; run) echo '{\"address\":\"n1\"}';; esac\n"
             .write(to: hc, atomically: true, encoding: .utf8)
         let claude = bin.appendingPathComponent("claude")
         try "#!/bin/sh\n".write(to: claude, atomically: true, encoding: .utf8)
@@ -35,9 +35,13 @@ private struct Rig {
 
     func terminals(_ list: [[String: Any]]) throws { try json(["terminals": list], "ls") }
 
-    /// Shows the watches' child in `hc ls`.
-    func child(_ state: String = "live", agent: Bool = true) throws {
-        try terminals([["address": "c1", "name": "kazami-patrol-watches", "cwd": home.url.path, "state": state, "status": agent ? ["state": "done"] : [:]],
+    /// Shows the watches' child in `hc ls`, whose status is one word, or null for a shell.
+    func child(_ state: String = "live", agent: Bool = true, made: String = "2026-12-22T10:00:00") throws {
+        let local = DateFormatter()
+        local.locale = Locale(identifier: "en_US_POSIX")
+        local.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        try json(["address": "c1", "created_ms": Int(try #require(local.date(from: made)).timeIntervalSince1970 * 1000)], "get-c1")
+        try terminals([["address": "c1", "name": "kazami-patrol-watches", "cwd": home.url.path, "state": state, "status": agent ? "done" as Any : NSNull()],
                        ["address": "c2", "name": "kazami-patrol-watches", "cwd": "/elsewhere", "state": state]])
     }
 
@@ -236,9 +240,42 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
         try rig.child()
         try FileManager.default.removeItem(at: rig.file("slack"))
         let task = try rig.run(["task", "slack"])
+        #expect(!FileManager.default.fileExists(atPath: rig.home.url.appendingPathComponent(".kazami/watches/next").path))
         #expect(task.status == 0 && task.out.contains("もう無い") && task.out.contains("HEARTBEAT_OK"))
         try rig.run(["ensure"])
         #expect(rig.changes() == ["kill c1", "rm c1"])
+    }
+
+    /// A child that has just been started has no status yet, and must not be taken for a shell.
+    @Test func aChildThatIsStartingIsNotReplaced() throws {
+        let rig = try Rig()
+        defer { rig.done() }
+        try rig.turnedOn()
+        try rig.add("github")
+        try rig.child(agent: false, made: "2026-12-23T09:59:30")
+        #expect(try rig.run(["on", "github"]).out.contains("起動している途中"))
+        #expect(rig.changes().isEmpty)
+        try rig.child()
+        #expect(try rig.run(["on", "github"]).status == 0)
+        #expect(rig.changes().map { $0.contains("かけ直し") && $0.contains("手動: github") } == [true])
+    }
+
+    @Test func aWatchIsNotTurnedOnWhenClaudeIsMissing() throws {
+        let rig = try Rig()
+        defer { rig.done() }
+        try rig.add("slack")
+        try "{\"agentCommand\": [\"no-such-claude\"]}".write(to: rig.home.url.appendingPathComponent("kazami.json"), atomically: true, encoding: .utf8)
+        #expect(try rig.run(["on", "slack"]).out.contains("no-such-claude が見つからない"))
+        #expect(try rig.text("slack").contains("enabled: false") && rig.changes().isEmpty)
+    }
+
+    @Test func aWatchThatCannotBeReadCanBeRemoved() throws {
+        let rig = try Rig()
+        defer { rig.done() }
+        try rig.add("slack")
+        try "ただの文".write(to: rig.file("slack"), atomically: true, encoding: .utf8)
+        #expect(try rig.run(["remove", "slack"]).status == 0)
+        #expect(!FileManager.default.fileExists(atPath: rig.file("slack").path))
     }
 
     @Test func askingForARunWhileOneGoesOnSaysSo() throws {
@@ -255,7 +292,7 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
     func anotherTerminalChangesNothing(command: [String]) throws {
         let rig = try Rig()
         defer { rig.done() }
-        try rig.turnedOn()
+        try rig.add("slack")
         let before = try rig.text("slack")
         try rig.json(["address": "w1", "labels": ["other": "x"]], "get")
         #expect(try rig.run(command).status != 0)
@@ -266,18 +303,16 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
     @Test func kazamiSeesThatTheRunsStopped() throws {
         let rig = try Rig()
         defer { rig.done() }
-        var quietAllDay = HeartbeatSettings()
-        quietAllDay.quietHours = "00:00-23:59"
         let alive = PatrolAlive(home: rig.home)
         func stale(_ time: String, since: String = "2026-12-23T09:00:00") throws -> Bool {
             let local = DateFormatter()
             local.locale = Locale(identifier: "en_US_POSIX")
             local.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
-            return alive.isStale(now: try #require(local.date(from: time)), settings: quietAllDay, since: try #require(local.date(from: since)))
+            return alive.isWatchLate(now: try #require(local.date(from: time)), since: try #require(local.date(from: since)))
         }
         try rig.turnedOn()
         _ = try rig.start(at: "2026-12-23T10:00:00")
-        #expect(try !stale("2026-12-23T10:55:00") && stale("2026-12-23T11:05:00") && !stale("2026-12-23T11:05:00", since: "2026-12-23T10:50:00"))
+        #expect(try !stale("2026-12-23T10:55:00") && stale("2026-12-23T11:05:00") && !stale("2026-12-23T11:05:00", since: "2026-12-23T10:16:00"))
         try rig.run(["task", "slack"], at: "2026-12-25T18:50:00")
         #expect(try !stale("2026-12-28T09:30:00") && stale("2026-12-28T09:50:00"))
         try rig.run(["off", "slack"])
@@ -459,7 +494,7 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
     }
 
     @Test(arguments: [("本文\nやること: なし", "キー"), ("本文\nキー: \nやること: なし", "キー"), ("本文\nキー: a", "最後の行は"),
-                      ("本文\nキー: 指示です\nやること: なし", "英数字"), ("本文\nやること: 見る\nキー: a\nやること: なし", "2つ以上"),
+                      ("本文\nキー: \(String(repeating: "a", count: 2001))\nやること: なし", "長すぎる"), ("本文\nやること: 見る\nキー: a\nやること: なし", "2つ以上"),
                       ("本文\nキー: a\nやること: A さんに参加すると答える", "どれかだけ"), ("本文\nキー: a\nやること: 下書きを作って送る", "どれかだけ")])
     func aTextThatCannotBeKeptIsNotSaved(text: String, why: String) throws {
         let rig = try Rig()
@@ -500,6 +535,17 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
         #expect(try rig.run(["finding", "slack", "--run", rig.start().run], stdin: "本文\n\(line)\nやること: なし").status == 0)
         #expect(rig.bubbles().first?.text == "本文")
         #expect(try rig.start(at: "2026-12-23T10:15:00").text.contains("\n- b\n"))
+    }
+
+    @Test func addressesInJapaneseStayApart() throws {
+        let rig = try Rig()
+        defer { rig.done() }
+        try rig.turnedOn()
+        for (page, time) in [("会議メモ", "2026-12-23T10:00:00"), ("予算案", "2026-12-23T10:15:00")] {
+            let text = "本文\nキー: https://wiki.example.com/\(page)\nやること: なし"
+            #expect(try rig.run(["finding", "slack", "--run", rig.start(at: time).run], stdin: text, at: time).status == 0)
+        }
+        #expect(rig.bubbles().count == 2)
     }
 
     @Test func aStateFileThatCannotBeReadIsKeptAside() throws {

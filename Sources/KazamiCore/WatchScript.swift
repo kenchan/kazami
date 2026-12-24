@@ -18,17 +18,18 @@ extension Templates {
                                writes watches/<id>.md from a template, turned off
   on <id>                      turns it on, starts the child when it is missing, and runs the watch once
   off <id>                     turns it off; the child ends with the last one
-  remove <id>                  turns it off, and deletes its file and what is kept about it
+  remove <id>                  turns it off, and deletes its file and what is kept about its runs
   schedule <id> <schedule>     "daily|weekdays every <N>m HH:MM-HH:MM" or "daily|weekdays HH:MM[,HH:MM...]"
   now <id>                     runs it once
   restart                      starts the child again, so that it sees a new connection
-  ensure                       starts the child when a watch is on and it is missing (bin/kazami-patrol ensure runs this)
+  ensure                       starts the child or sends it the schedules, and ends it when no watch is on
+                               (bin/kazami-patrol ensure runs this)
   crons                        the CronCreate jobs the child keeps
   task <id> [手動]              the instructions for one run
   finding <id> --run <run>     ends the run with the text on stdin, or HEARTBEAT_OK
   broken <id> --run <run>      ends the run because the tools did not work; the text on stdin says why
 """
-import contextlib, datetime, fcntl, importlib.machinery, importlib.util, json, os, re, sys, uuid
+import contextlib, datetime, fcntl, importlib.machinery, importlib.util, json, os, re, sys, urllib.parse, uuid
 
 sys.dont_write_bytecode = True
 _loader = importlib.machinery.SourceFileLoader("kazami_patrol", os.path.join(os.path.dirname(os.path.realpath(__file__)), "kazami-patrol"))
@@ -51,6 +52,8 @@ LOOK_BACK = datetime.timedelta(days=7)
 KEEP = datetime.timedelta(days=90)
 AGAIN = datetime.timedelta(days=1)
 BODY_LIMIT = 2000
+KEY_LIMIT = 2000
+BOOT = datetime.timedelta(minutes=2)
 MEND_LIMIT = 2
 KEY = re.compile(r"[\s>*`-]*(?:\d+[.)]\s*)?キー([（(]新しい動き[）)])?\s*[:：](.*)")
 MORE = re.compile(r"[\s>*-]*残り\s*[:：]\s*(\d+)\s*(?:件)?\s*")
@@ -297,7 +300,12 @@ def start(me, trial=None):
 
 def is_agent(terminal):
     """Whether Claude Code runs in it. After a crash hc may bring the terminal back with only a shell, which has no status."""
-    return terminal.get("state") == "live" and bool((terminal.get("status") or {}).get("state"))
+    if terminal.get("state") != "live" or terminal.get("status"):
+        return terminal.get("state") == "live"
+    made = ((patrol.hc("get", terminal["address"]) or {}).get("created_ms") or 0) / 1000
+    if patrol.clock().timestamp() - made < BOOT.total_seconds():
+        raise Refused("見張りの係が起動している途中で、まだ伝えられない。1分ほど待って、同じコマンドをもう一度")
+    return False
 
 
 def sync(trial=None, fresh=False, changed=True):
@@ -325,7 +333,7 @@ def sync(trial=None, fresh=False, changed=True):
 def ensure():
     # Why send the schedules to a child that is there: after a restart of the Mac its terminal is
     # back, but nothing here can see whether its session still has its scheduled tasks.
-    if not stopped() and (os.path.isdir(FOLDER) or children()):
+    if not stopped() and (any(w["enabled"] for w in watches()[0]) or children()):
         sync()
 
 
@@ -368,15 +376,18 @@ def turn(id, on):
         parse(w["schedule"])
         if UNSET in w["steps"]:
             raise Refused("watches/%s.md の「使うもの」がまだ書いていない。いま使える道具を確かめて書く" % id)
+        patrol.launch(patrol.config()[0].get("agentCommand") or ["claude"])
     set_field(id, "enabled", "true" if on else "false")
     print("%s を%s" % (w["title"], "入れた" if on else "止めた"))
     sync(trial=id if on else None)
 
 
 def remove(id):
-    if read_watch(id)["enabled"]:
-        turn(id, False)
+    window()
+    if not os.path.exists(path_of(id)):
+        raise Refused("watches/%s.md が無い" % id)
     os.remove(path_of(id))
+    sync()
     with state() as s:
         for key in ("runs", "read", "broken"):
             s[key].pop(id, None)
@@ -436,10 +447,10 @@ def skip(why):
 
 def task(id, manual):
     now = patrol.clock()
+    expect_next()
     if not os.path.exists(path_of(id)):
         return skip("この見張りは、もう無い")
     w = read_watch(id)
-    expect_next()
     if stopped() or not w["enabled"]:
         return skip("止まっている")
     if not manual and not in_hours(w["schedule"], now):
@@ -473,7 +484,8 @@ def task(id, manual):
 
 
 def tidy_key(key):
-    key = "".join(c for c in key if "!" <= c <= "~").strip("<>`*")[:500]
+    key = "".join(c for c in key if c.isprintable() and not c.isspace()).strip("<>`*")
+    key = urllib.parse.quote(key, safe="".join(chr(c) for c in range(33, 127)))
     # A Slack message has one address with the thread in its query and one without.
     return re.sub(r"(/archives/\w+/p\d+)\?.*", r"\1", key)
 
@@ -490,7 +502,9 @@ def read_finding(text, told):
         else:
             body.append(line)
     if not keys or not all(k for k, _ in keys):
-        raise ValueError("「キー: <URL か ID>」の行が、1件ごとに要る（英数字と記号だけ）")
+        raise ValueError("「キー: <URL か ID>」の行が、1件ごとに要る")
+    if any(len(k) > KEY_LIMIT for k, _ in keys):
+        raise ValueError("「キー」が長すぎる。その件の URL か ID だけを書く")
     again = [k for k, moved in keys if k in told and not moved]
     if again:
         raise ValueError("もう知らせてある: %s。その件を除く（残らなければ %s を渡す）。新しい動きがあるなら「キー（新しい動き）: 」と書く" % (" ".join(again), patrol.OK))
@@ -586,7 +600,7 @@ def main(argv):
         else:
             print(__doc__.strip(), file=sys.stderr)
             return 2
-    except (Refused, RuntimeError) as e:
+    except (Refused, RuntimeError, OSError) as e:
         print("できなかった: %s" % e)
         return 1
     return 0
