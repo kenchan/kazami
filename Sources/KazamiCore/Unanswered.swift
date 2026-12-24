@@ -7,9 +7,12 @@ public struct Unanswered: Equatable, Sendable {
         public let message: ChatMessage
         /// The line that asks, cut to a length that fits a row, to list it by; the options where there is none.
         public let line: String
+        /// What accepting the suggestion does, where the patrol said it.
+        public let action: String?
         public var id: String { message.id }
 
-        init(message: ChatMessage, line: String) {
+        init(message: ChatMessage, line: String, action: String? = nil) {
+            self.action = action
             self.message = message
             self.line = ReplyTarget.cut(line)
         }
@@ -26,15 +29,17 @@ extension Conversation {
     /// The newest message with options. Older ones fold while they wait.
     public var latestQuestionID: String? { questions.last?.id }
 
-    /// `isAnswered` tells whether a patrol's suggestion has an answer.
-    public func unanswered(records: QuestionRecords = QuestionRecords(), now: Date = Date(), isAnswered: (ChatMessage) -> Bool) -> Unanswered {
+    /// `finding` gives what Kazami keeps of a patrol's suggestion, `isAnswered` whether it has an answer.
+    /// A notice asks for none.
+    public func unanswered(records: QuestionRecords = QuestionRecords(), now: Date = Date(), finding: (ChatMessage) -> PatrolFinding? = { _ in nil }, isAnswered: (ChatMessage) -> Bool) -> Unanswered {
         let asked = Set(questions.lazy.filter { !$0.isSuggestion }.map(\.id))
         var found = Unanswered()
         for message in messages.reversed() {
             if findings.contains(message.id) {
-                guard !isAnswered(message) else { continue }
+                let known = finding(message)
+                guard known?.isNotice != true, !isAnswered(message) else { continue }
                 let first = message.text.split(separator: "\n").lazy.map { ReplyTarget.plain(String($0)) }.first { !$0.isEmpty }
-                found.suggestions.append(.init(message: message, line: first ?? "見回りの提案"))
+                found.suggestions.append(.init(message: message, line: first ?? "見回りの提案", action: known?.action))
             } else if asked.contains(message.id), questionState(of: message, records: records, now: now) == .open,
                       let choices = Choices.parse(message.text) {
                 let line = ReplyTarget.asking(choices.body)

@@ -37,8 +37,9 @@ open build/Kazami.app
 
 `scripts/install-app` merges reviewed pull requests, updates `main`, runs `make test` and
 `make app`, and replaces the Kazami in `~/Applications` (or `$KAZAMI_APP_DIR`). Run it in
-the checkout that has `main`. Give each pull request with the full commit its reviews
-covered, a stack from the bottom up:
+the checkout that has `main`. Give each pull request with the full commit to
+merge, a stack from the bottom up. That is the head you read in the pull request: the commit its
+reviews covered, or a later one that only fixes what they found:
 
 ```sh
 scripts/install-app --dry-run 17@<sha> 18@<sha>   # only say what it would do
@@ -90,8 +91,16 @@ input (`session_id`, `transcript_path`, `source`) to
 `~/kazami/.kazami/sessions/<hc terminal id>.json` on startup, resume, `/clear` and
 compaction, and Kazami reads only the file of its own agent's terminal, so a child
 agent started in the home does not take over. Outside hc the hook writes
-nothing. Existing settings are merged, not overwritten; if the file is not valid
-JSON, Kazami leaves it alone and reports the problem.
+nothing. Existing settings are merged, not overwritten; if the file cannot
+be read, is not valid JSON or has `hooks` of another shape, Kazami leaves it alone,
+reports the problem and does not start the agent.
+
+The other files you can edit are not replaced either when Kazami cannot read them.
+With a `CLAUDE.md` that is not UTF-8 the agent still starts, without the rules a new
+version adds. With a `kazami.json` that cannot be read it runs on the default settings,
+and changes to the settings are not saved until you fix the file and start Kazami
+again. The chat names the file in both cases. (`bin/kazami-patrol` reads the file
+itself and uses what it can.) A routine that cannot be read stays as it is and is not turned on.
 
 For an agent started before the hook was installed, Kazami falls back to
 `~/.claude/sessions/<pid>.json` and the process tree until the agent restarts
@@ -204,10 +213,50 @@ routines are not affected.
 
 A suggestion is saved to `~/kazami/.kazami/patrol/<time>-<kind>.json`. Kazami
 watches that folder, logs a new one to `~/kazami/patrol-log/<kind>.md` and shows it
-as a bubble labelled with its kind; `HEARTBEAT_OK` leaves nothing. Only 「やって」
+as a bubble labelled with its kind; `HEARTBEAT_OK` leaves nothing. The last line of a
+suggestion, `やること: …`, says in one sentence what 「やって」 does. The script does not save
+a suggestion without that line. The bubble shows the sentence right above the buttons, the list
+of unanswered ones shows it too, and kazami-agent gets it with the order to do only that. A sentence that ends in
+`（取り消せない）` or `（外に出る）` has that note in a warning color. The patrol decides on
+the note; the script only asks for it when it sees words like マージする or 送る without one.
+`やること: なし` makes a notice, which has no buttons and is not in the list. Only 「やって」
 sends the suggestion to kazami-agent; 「今はいい」 is only logged, so that kind does
 not suggest it again. 「今すぐ」 in Settings asks the child to run once. If a child
 has not run for a while outside the quiet hours, Kazami says so in the chat.
+
+## Self-improvement (自己改善)
+
+Off until you turn it on in Settings. Once a day, `kazami-patrol-routines` looks back at how Kazami
+itself worked since the last run: where you corrected it, asked back, declined a suggestion, or
+waited. It proposes at most three things to change, each as a bubble with 「やって」. It changes
+nothing itself. 効率化の巡回 is about your work; this is about Kazami's.
+
+`bin/kazami-self` does everything but the thinking. It picks your own words out of kazami-agent's
+transcript and the "request → what I did" lines in `journal/`, and gives them to one subagent. Text you
+paste on its own is marked, because nobody can tell whose it is, and is not enough for a proposal.
+What the subagent returns is saved only when every quote is really there, nothing looks like a
+secret, there is a way to undo the change, and the proposal does not touch the loop's own limits. A
+proposal that seems to widen what Kazami does without asking says so in its bubble.
+
+- Runs on `heartbeat.self.schedule`, 13:00 on weekdays. A run missed while the Mac slept starts at
+  the next chance until `latest` (15:30), and after that waits for the next day. It starts only when
+  no routine is due, and not in the 20 minutes before 効率化の巡回. A day on which you said nothing has no
+  run. Runs you start with 「今すぐ」 count: at most three a day. A run reads back at most 7 days.
+- `.kazami/self/ledger.json` keeps each proposal, your answer, when the change was made, and what
+  would show that it did not work. A later run checks: three chances for the mistake without it
+  means the change worked. One more mistake means a stronger place is needed (memory, then a
+  procedure file, then code), and after two failures the proposal is to take it back. A proposal or a
+  change that nothing is heard of for 14 days is dropped.
+- `shared/kazami-update-notes.md` gets what changed, what worked and what was proposed. The morning
+  briefing tells each change once, unless the routine file already names the notes.
+- A run gets 20 minutes. One that was cut by the Mac's sleep is not counted as failed, unless the next
+  one is cut too. The loop turns itself off after two runs in a row that did not end, or when
+  a file that holds the rules (`CLAUDE.md`, `soul.md`, `PATROL-*.md`, `routines/`, `bin/`,
+  `kazami.json`, `.claude/settings*.json`) changed during a run, and tells you why. Turn it off and
+  on in Settings to start it again. Updating Kazami or allowing a permission for good during a run
+  changes these files too.
+- `.kazami/self/state.json` keeps the tokens each run used. The material of the last run stays in
+  `.kazami/self/`, readable only by you.
 
 ## Restarting the agents on a new Claude Code
 
@@ -257,7 +306,7 @@ anything. Schedules are `daily HH:MM`, `weekdays HH:MM`, `<mon…sun> HH:MM` or
 | `terminalName` | `"kazami-agent"` | hc terminal name |
 | `agentCommand` | `["claude"]` | Command started in the terminal, e.g. `["claude", "--model", "opus"]`. Kazami appends `--resume <id>` when resuming, or `--session-id <new id>` otherwise. |
 | `design` / `avatar` | `"orb"` / – | Character design, or an image path that replaces it |
-| `heartbeat` | every 45 min, quiet 22:00–08:00 | `enabled`, `intervalMinutes`, `userQuietMinutes`, `quietHours`, `events`, `eventCooldownMinutes`, `longTaskMinutes` (待ちの巡回), `improve.times` (効率化の巡回). Read by `bin/kazami-patrol` on every run. |
+| `heartbeat` | every 45 min, quiet 22:00–08:00 | `enabled`, `intervalMinutes`, `userQuietMinutes`, `quietHours`, `events`, `eventCooldownMinutes`, `longTaskMinutes` (待ちの巡回), `improve.times` (効率化の巡回), `self` (自己改善: `enabled`, `schedule`, `latest`; `since` is written by the switch in Settings). Read by `bin/kazami-patrol` on every run. |
 | `voice` | ⌃⌥W, 90 s silence | `enabled`, `shortcut`, `silenceSeconds`, `locale`, `pause` |
 | `voice.pause` | 1.0 / 4.0 / 2.0 s | When to send an utterance, judged from how the Japanese transcript ends: `closedSeconds` (a finished sentence or request), `openSeconds` (a connective such as けど・から, a comma or a filler), `unclearSeconds`; the word lists `closedEndings`, `openEndings`, `ambiguousEndings` (て・で, closed only when followed by 。), `fillers`, and the punctuation lists `closedPunctuation`, `openPunctuation`, `periods` |
 

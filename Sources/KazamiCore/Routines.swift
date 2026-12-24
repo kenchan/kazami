@@ -132,10 +132,13 @@ public struct RoutineStore: Sendable {
     public func file(_ id: String) -> URL { directory.appendingPathComponent("\(id).md") }
 
     public func routines() -> [Routine] {
+        readable().map(\.routine).sorted { $0.id < $1.id }
+    }
+
+    private func readable() -> [(file: URL, routine: Routine)] {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        return files.filter { $0.pathExtension == "md" }
-            .compactMap { (try? String(contentsOf: $0, encoding: .utf8)).flatMap(Routine.parse) }
-            .sorted { $0.id < $1.id }
+        return files.filter { $0.pathExtension == "md" }.sorted { $0.path < $1.path }
+            .compactMap { file in (try? String(contentsOf: file, encoding: .utf8)).flatMap(Routine.parse).map { (file, $0) } }
     }
 
     public func isEnabled(_ id: String) -> Bool {
@@ -143,7 +146,8 @@ public struct RoutineStore: Sendable {
         return routines().first { $0.id == id }?.enabled ?? false
     }
 
-    /// Turns a routine on or off, creating its file from the catalog the first time; edits the user made are kept.
+    /// Turns a routine on or off, creating its file from the catalog the first time; edits the user made are kept,
+    /// and a file that cannot be read as a routine is not replaced.
     public func setEnabled(_ id: String, _ enabled: Bool) throws {
         if id == RoutineCatalog.waitingReminderID {
             var config = home.loadConfig()
@@ -151,12 +155,15 @@ public struct RoutineStore: Sendable {
             try home.saveConfig(config)
             return
         }
-        var routine = routines().first { $0.id == id }
-        if routine == nil, let template = RoutineCatalog.template(id) { routine = Routine(template: template, enabled: enabled) }
-        guard var routine else { return }
-        routine.enabled = enabled
+        if var found = readable().first(where: { $0.routine.id == id }) {
+            found.routine.enabled = enabled
+            try found.routine.text.write(to: found.file, atomically: true, encoding: .utf8)
+            return
+        }
+        if FileManager.default.fileExists(atPath: file(id).path) { throw HomeError.unreadableRoutine(file(id).path) }
+        guard let template = RoutineCatalog.template(id) else { return }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try routine.text.write(to: file(id), atomically: true, encoding: .utf8)
+        try Routine(template: template, enabled: enabled).text.write(to: file(id), atomically: true, encoding: .utf8)
     }
 
 }

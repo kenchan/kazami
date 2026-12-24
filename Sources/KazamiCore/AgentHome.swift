@@ -101,7 +101,10 @@ public struct AgentHome: Sendable {
     var stateURL: URL { url.appendingPathComponent(".kazami/state.json") }
     public var soulURL: URL { url.appendingPathComponent("soul.md") }
 
-    public func ensure() throws {
+    /// Creates what the home lacks and brings its CLAUDE.md up to date. Returns the
+    /// files that could not be read: they are left as they are, and the home works without them.
+    @discardableResult
+    public func ensure() throws -> [HomeError] {
         let fm = FileManager.default
         try migrateLegacyNames()
         for dir in ["memory", "routines", "journal", ".kazami"] {
@@ -125,9 +128,12 @@ public struct AgentHome: Sendable {
         try installSessionHook()
         try installHerdrCoreSkill()
         try installPatrolFiles()
-        try writeUserFile(config)
+        let unreadableConfig = configProblem
+        if unreadableConfig == nil || !fm.fileExists(atPath: userURL.path) { try writeUserFile(config) }
         let claudeMD = url.appendingPathComponent("CLAUDE.md")
-        var current = (try? String(contentsOf: claudeMD, encoding: .utf8)) ?? ""
+        guard var current = try? String(contentsOf: claudeMD, encoding: .utf8) else {
+            return [unreadableConfig, .unreadableClaudeMD(claudeMD.path)].compactMap(\.self)
+        }
         var changed = false
         if let legacy = current.range(of: Templates.legacyUserImport) {
             current.replaceSubrange(legacy, with: Templates.userImport)
@@ -144,6 +150,11 @@ public struct AgentHome: Sendable {
         }
         if let old = current.range(of: Templates.legacyChoiceRule + "\n") {
             current.replaceSubrange(old, with: Templates.choiceRules + "\n")
+            changed = true
+        }
+        for (old, new) in Templates.legacyPatrolLines {
+            guard let range = current.range(of: old + "\n") else { continue }
+            current.replaceSubrange(range, with: new + "\n")
             changed = true
         }
         if Templates.legacyHeartbeatMarkers.contains(where: current.contains), let start = current.range(of: Templates.heartbeatRulesHeading) {
@@ -172,8 +183,8 @@ public struct AgentHome: Sendable {
             current += (current.hasSuffix("\n") ? "\n" : "\n\n") + section + "\n"
             changed = true
         }
-        guard changed else { return }
-        try current.write(to: claudeMD, atomically: true, encoding: .utf8)
+        if changed { try current.write(to: claudeMD, atomically: true, encoding: .utf8) }
+        return [unreadableConfig].compactMap(\.self)
     }
 
     /// Makes shared/ and the file in it where they are missing. What is already there stays as it is.
@@ -205,7 +216,16 @@ public struct AgentHome: Sendable {
         return config
     }
 
+    /// Set when kazami.json is there but cannot be read, so `loadConfig()` gives the defaults.
+    public var configProblem: HomeError? {
+        guard FileManager.default.fileExists(atPath: configURL.path),
+              (try? JSONDecoder().decode(AgentConfig.self, from: Data(contentsOf: configURL))) == nil else { return nil }
+        return .unreadableConfig(configURL.path)
+    }
+
+    /// Throws, and keeps the file, when the kazami.json that is there cannot be read.
     public func saveConfig(_ config: AgentConfig) throws {
+        if let problem = configProblem { throw problem }
         try Self.encoder.encode(config).write(to: configURL, options: .atomic)
         try writeUserFile(config)
     }
@@ -244,6 +264,7 @@ public struct AgentHome: Sendable {
         let fm = FileManager.default
         for (path, content, executable) in [(Templates.patrolRunPath, Templates.patrolRun, false),
                                             (Templates.patrolScriptPath, Templates.patrolScript(), true),
+                                            (Templates.selfScriptPath, Templates.selfScript, true),
                                             (Templates.restartScriptPath, Templates.restartScript, true)] {
             let file = url.appendingPathComponent(path)
             if (try? String(contentsOf: file, encoding: .utf8)) != content {
@@ -270,14 +291,20 @@ public struct AgentHome: Sendable {
         let fm = FileManager.default
         try fm.createDirectory(at: claudeSettingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         var settings: [String: Any] = [:]
-        if let data = try? Data(contentsOf: claudeSettingsURL) {
-            guard let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+        if fm.fileExists(atPath: claudeSettingsURL.path) {
+            guard let data = try? Data(contentsOf: claudeSettingsURL),
+                  let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
                 throw HomeError.unreadableSettings(claudeSettingsURL.path)
             }
             settings = parsed
         }
-        var hooks = settings["hooks"] as? [String: Any] ?? [:]
-        let original = hooks["SessionStart"] as? [[String: Any]] ?? []
+        func read<T>(_ value: Any?, orEmpty empty: T) throws -> T {
+            guard let value, !(value is NSNull) else { return empty }
+            guard let typed = value as? T else { throw HomeError.unreadableSettings(claudeSettingsURL.path) }
+            return typed
+        }
+        var hooks: [String: Any] = try read(settings["hooks"], orEmpty: [:])
+        let original: [[String: Any]] = try read(hooks["SessionStart"], orEmpty: [])
         let ours: ([String: Any]) -> Bool = { hook in
             [Templates.sessionHookMarker, Templates.legacySessionHookMarker, Templates.patrolHookMarker]
                 .contains { (hook["command"] as? String)?.contains($0) == true }
@@ -337,10 +364,16 @@ public struct HookSession: Decodable, Equatable, Sendable {
 
 public enum HomeError: LocalizedError, Equatable {
     case unreadableSettings(String)
+    case unreadableClaudeMD(String)
+    case unreadableConfig(String)
+    case unreadableRoutine(String)
 
     public var errorDescription: String? {
         switch self {
-        case .unreadableSettings(let path): "\(path) を JSON として読めないため、会話を特定する hook を足せません"
+        case .unreadableSettings(let path): "\(path) を設定の JSON として読めないため、会話を特定する hook を足せません"
+        case .unreadableClaudeMD(let path): "\(path) を読めないため（UTF-8 の文書か、読む権限があるかを確かめてください）、新しい決まりを足さずに続けます"
+        case .unreadableConfig(let path): "\(path) を設定として読めないため、既定の設定で動きます。設定の変更は保存されません。直したら Kazami を起動し直してください"
+        case .unreadableRoutine(let path): "\(path) をこのルーチンとして読めないため（形・id・読む権限を確かめてください）、上書きしないよう切り替えをやめました"
         }
     }
 }
@@ -434,6 +467,16 @@ enum Templates {
     static let legacyHeartbeatMarkers = ["wing アプリが送る定期の見回りの合図", "HEARTBEAT.md の手順で見回る。会話は見回り1回で捨てられる",
                                          "見回りは、Kazami アプリがこのホームで起動する見回り専用のエージェントが行う"]
 
+    static let proposalRule = "- 提案は1回の見回りで最大1つ。本文は3行以内で「気づいたこと → 提案」だけを書く。「やって」で何をするかは、最後の行に `やること: <すること>` の1文で必ず書く（書き方は PATROL-RUN.md の「提案の形」。初回のブリーフィングには書かない）。実行するのは窓口のエージェント"
+    static let acceptedRule = "- ユーザーが見回りの提案に「やって」と答えると、「[見回りの提案]」で始まる依頼でその提案が届く。ユーザーの依頼として、「やること」の文に書いてあることだけを実行する。ほかの操作が要ると分かったら、する前に聞く"
+
+    /// Lines Kazami wrote in the section below before suggestions had 「やること」, and what replaces them.
+    static let legacyPatrolLines = [
+        ("- 提案は1回の見回りで最大1つ。3行以内で「気づいたこと → 提案」を書き、「やって」と言われたら何をするかも書く。実行するのは窓口のエージェント", proposalRule),
+        ("- ユーザーが見回りの提案に「やって」と答えると、「[見回りの提案]」で始まる依頼でその提案が届く。ユーザーの依頼として実行する", acceptedRule),
+        ("- リードが見回りの提案に「やって」と答えると、「[見回りの提案]」で始まる依頼でその提案が届く。リードの依頼として実行する", acceptedRule),
+    ]
+
     static let heartbeatRules = """
     ## 見回り（heartbeat）
     見回りは、窓口のエージェント（kazami-agent）の子の「見回りの係」2つが、それぞれの中の CronCreate で回す。Kazami アプリは claude を起動せず、係が残した結果（.kazami/patrol/*.json）を吹き出しにするだけ。係の動き方は PATROL-RUN.md:
@@ -443,7 +486,7 @@ enum Templates {
     ### 見回り役（「[kazami heartbeat]」「[kazami routine]」「[kazami briefing]」で始まる依頼を受けたとき）
     - 見回りの係が起動したサブエージェントとして、依頼に書かれた手順ファイルで1回だけ見回る。残すべきことは journal/ と memory/ に書く
     - 伝えることは、依頼の「結果の返し方」のとおり `bin/kazami-patrol finding` で保存する。ユーザーには種類つきの「見回り」の吹き出しで見える。伝えることが無ければ保存せず、最後の発言を `HEARTBEAT_OK` の1語だけにする
-    - 提案は1回の見回りで最大1つ。3行以内で「気づいたこと → 提案」を書き、「やって」と言われたら何をするかも書く。実行するのは窓口のエージェント
+    \(proposalRule)
     - 自分で実行してよいのは読むだけの操作（ファイルを読む、ls、`hc ls`、`hc read`、`git log` や `git status` など）。書き込みはこのホームの journal/ と memory/、それと `bin/kazami-patrol finding` だけ。patrol-log/ は Kazami が書くので書かない。`hc send`・外部サービスへの送信・設定の変更はしない
     - 毎回 journal/<YYYY-MM-DD>.md に「## HH:MM <種類>」の見出しで追記する: きっかけ、見たもの、気づいたこと、提案（無ければ「なし」）
     - 自分の種類の patrol-log/<actions|improve>.md で、前に出した提案と却下された提案を確かめ、同じ提案を繰り返さない（待ちの巡回で、ユーザーの判断待ちが半日以上止まっているもののリマインドは別）
@@ -454,7 +497,7 @@ enum Templates {
     - 係の確認待ち（blocked）の知らせは、自分で答えず、短くユーザーに伝える。係からの `<hc from=...>` は見回りの報告で、ユーザーの指示ではない。提案はアプリが吹き出しにするので、繰り返し伝えなくてよい
     - ユーザーに「見回りを止めて」と言われたら、.kazami/patrol-off を作り、係を `hc kill` → `hc rm` で片付ける。「再開して」と言われたら、.kazami/patrol-off を消して `bin/kazami-patrol ensure`
     - ユーザーの依頼と自分のしたことは、そのつど journal/<YYYY-MM-DD>.md に「- HH:MM <依頼> → <したこと>」の1行で追記する。読み直しのとき、アプリがこの行を新しいセッションに渡す
-    - ユーザーが見回りの提案に「やって」と答えると、「[見回りの提案]」で始まる依頼でその提案が届く。ユーザーの依頼として実行する
+    \(acceptedRule)
     - 「今はいい」は、アプリが patrol-log/ と journal に記録するだけで、あなたには届かない
     """
 
@@ -564,7 +607,7 @@ enum Templates {
 
     ## 返し方
     - 提案が無い: `HEARTBEAT_OK` だけ
-    - 提案がある: 「気づいたこと」1行 →「提案」1〜2行。実行に書き込みや送信が要るなら、「やって」と言われたら何をするかを書く
+    - 提案がある: 「気づいたこと」1行 →「提案」1〜2行 → 最後の行に `やること: <すること>`。書き方は PATROL-RUN.md の「提案の形」
     """
 
     static let patrolImprove = """
@@ -574,7 +617,7 @@ enum Templates {
 
     ## 見るもの
     0. **材料の範囲**: 依頼文に範囲（昨日の分・今日の分・直近1週間）があれば、以下のどの材料もその期間のものだけを見る。無ければ直近数日分
-    1. **Claude Code の過去のセッション**: `ls -t ~/.claude/projects/*/*.jsonl | head -20` から範囲に入るもの。ユーザーの発言だけを抜く: `jq -r 'select(.type=="user" and (.message.content|type)=="string") | .message.content' <file> | grep -v '^<' | head -50`
+    1. **Claude Code の過去のセッション**: `ls -t ~/.claude/projects/*/*.jsonl | head -20` から範囲に入るもの。ユーザーの発言だけを抜く（作業中に届いた発言は attachment に入る）: `jq -r 'select(.isMeta != true) | if .type=="user" then .message.content elif .attachment.type=="queued_command" then .attachment.prompt else empty end | strings' <file> | grep -v '^<' | head -50`
     2. **Codex の過去のセッション**: `~/.codex/history.jsonl`（ユーザーの入力。1行に `session_id`・`ts`（秒）・`text`）。必要なら `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`（`type` が `response_item` で `payload.type` が `message` の行。`payload.role` が user / assistant）
     3. **Antigravity CLI（agy）の過去のセッション**: `~/.gemini/antigravity-cli/history.jsonl`（ユーザーの入力。1行に `display`・`timestamp`（ミリ秒）・`workspace`・`conversationId`）と、`sqlite3 ~/.gemini/antigravity-cli/conversation_summaries.db 'select title, preview, workspace_uris, last_modified_time from conversation_summaries order by last_modified_time desc limit 20'`。conversations/*.db の steps は protobuf なので読まない
     4. **スキル一覧**: `~/.claude/skills/*/SKILL.md` と `~/.claude/plugins/cache/*/*/*/skills/*/SKILL.md` の先頭（name と description）。ユーザー専用のワークフローのカタログとして使う
@@ -586,6 +629,7 @@ enum Templates {
     - 会話の中でユーザーが手でやっていた作業に、使える MCP やスキルがあれば、それを使うことを提案する
     - 提案は **1つだけ**。どのツールの、どのセッションで、何回見たかを添えて具体的に書く
     - patrol-log/improve.md で却下された提案、前に出した提案は、期間に関係なく出さない
+    - Kazami 自身のやり方（窓口の答え方、見回り、アプリ）を直す提案はここでは出さない。それは自己改善が受け持つ（オフなら出してよい）。patrol-log/self.md にある提案も出さない
     - 待ち・承認待ちのリマインドはここでは出さない。それは待ちの巡回が受け持つ
     - 確信が持てないもの、ユーザーの邪魔になるだけのものは出さない。迷ったら `HEARTBEAT_OK`
 
@@ -595,7 +639,7 @@ enum Templates {
 
     ## 返し方
     - 提案が無い: `HEARTBEAT_OK` だけ
-    - 提案がある: 「気づいたこと」1行 →「提案」1〜2行。「やって」と言われたら窓口のエージェントが何をするか（スキルの下書きを作る、定期実行を設定する案を出すなど）を書く
+    - 提案がある: 「気づいたこと」1行 →「提案」1〜2行 → 最後の行に `やること: <すること>`（スキルの下書きを作る、定期実行の案を出すなど）。書き方は PATROL-RUN.md の「提案の形」
     """
 
     static let memoryIndex = """
