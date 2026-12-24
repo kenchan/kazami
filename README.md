@@ -191,6 +191,35 @@ sends the suggestion to kazami-agent; 「今はいい」 is only logged, so that
 not suggest it again. 「今すぐ」 in Settings asks the child to run once. If a child
 has not run for a while outside the quiet hours, Kazami says so in the chat.
 
+## Self-improvement (自己改善)
+
+Off until you turn it on in Settings. Once a day, `kazami-patrol-routines` looks back at how Kazami
+itself worked since the last run: where you corrected it, asked back, declined a suggestion, or
+waited. It proposes at most three things to change, each as a bubble with 「やって」. It changes
+nothing itself. 効率化の巡回 is about your work; this is about Kazami's.
+
+`bin/kazami-self` does everything but the thinking. It picks your own words out of kazami-agent's
+transcript and the lines kazami-agent wrote in `journal/`, and gives them to one subagent. What the
+subagent returns is saved only when every quote is really there, there is a way to undo the change,
+and the proposal does not touch the loop's own limits. A proposal that seems to widen what Kazami does
+without asking says so in its bubble.
+
+- Runs on `heartbeat.self.schedule`, 13:00 on weekdays. A run missed while the Mac slept starts at
+  the next chance until `latest` (15:30), and after that waits for the next day. It starts only when
+  no routine is due, and not in the 20 minutes before 効率化の巡回.
+- `.kazami/self/ledger.json` keeps each proposal, your answer, when the change was made, and what
+  would show that it did not work. A later run checks: three chances for the mistake without it
+  means the change worked. One more mistake means a stronger place is needed (memory, then a
+  procedure file, then code), and after two failures the proposal is to take it back.
+- `shared/kazami-update-notes.md` gets what changed, what worked and what was proposed. The morning
+  briefing tells each change once, unless the routine file already names the notes.
+- A run gets 20 minutes. The loop turns itself off after two runs in a row that did not end, or when
+  a file that holds the rules (`CLAUDE.md`, `soul.md`, `PATROL-*.md`, `routines/`, `bin/`,
+  `kazami.json`, `.claude/settings*.json`) changed during a run, and tells you why. Turn it off and
+  on in Settings to start it again.
+- `.kazami/self/state.json` keeps the tokens each run used. The material of the last run stays in
+  `.kazami/self/`, readable only by you.
+
 ## Restarting the agents on a new Claude Code
 
 A running `claude` stays on the version it was started with. After an update, ask
@@ -239,7 +268,7 @@ anything. Schedules are `daily HH:MM`, `weekdays HH:MM`, `<mon…sun> HH:MM` or
 | `terminalName` | `"kazami-agent"` | hc terminal name |
 | `agentCommand` | `["claude"]` | Command started in the terminal, e.g. `["claude", "--model", "opus"]`. Kazami appends `--resume <id>` when resuming, or `--session-id <new id>` otherwise. |
 | `design` / `avatar` | `"orb"` / – | Character design, or an image path that replaces it |
-| `heartbeat` | every 45 min, quiet 22:00–08:00 | `enabled`, `intervalMinutes`, `userQuietMinutes`, `quietHours`, `events`, `eventCooldownMinutes`, `longTaskMinutes` (待ちの巡回), `improve.times` (効率化の巡回). Read by `bin/kazami-patrol` on every run. |
+| `heartbeat` | every 45 min, quiet 22:00–08:00 | `enabled`, `intervalMinutes`, `userQuietMinutes`, `quietHours`, `events`, `eventCooldownMinutes`, `longTaskMinutes` (待ちの巡回), `improve.times` (効率化の巡回), `self` (自己改善: `enabled`, `schedule`, `latest`; `since` is written by the switch in Settings). Read by `bin/kazami-patrol` on every run. |
 | `voice` | ⌃⌥W, 90 s silence | `enabled`, `shortcut`, `silenceSeconds`, `locale`, `pause` |
 | `voice.pause` | 1.0 / 4.0 / 2.0 s | When to send an utterance, judged from how the Japanese transcript ends: `closedSeconds` (a finished sentence or request), `openSeconds` (a connective such as けど・から, a comma or a filler), `unclearSeconds`; the word lists `closedEndings`, `openEndings`, `ambiguousEndings` (て・で, closed only when followed by 。), `fillers`, and the punctuation lists `closedPunctuation`, `openPunctuation`, `periods` |
 

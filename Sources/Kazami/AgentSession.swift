@@ -210,6 +210,12 @@ final class AgentSession: ObservableObject {
         objectWillChange.send()
     }
 
+    func setSelfImprove(_ on: Bool) {
+        var new = home.loadConfig()
+        new.heartbeat.selfImprove.turn(on: on, at: Date())
+        updateConfig(new)
+    }
+
     func setRoutine(_ id: String, enabled: Bool) {
         try? routineStore.setEnabled(id, enabled)
         config = home.loadConfig()
