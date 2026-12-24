@@ -34,8 +34,8 @@ Kazami が書くファイル。Kazami が変わると上書きされるので、
 ## 提案の形（見回りをするサブエージェントが守ること）
 吹き出しの「やって」を押す人は、本文を読まずにボタンの上の1文だけを見ることがある。その1文が「やること」。
 - 本文は3行以内で「気づいたこと → 提案」だけを書く。長い説明や調べた経過は journal に書く（ルーチンの手順が行数を決めているときは、その行数まで）。600字、ルーチンは2000字を超えると保存されない
-- 最後の行に必ず `やること: <「やって」と言われたら窓口のエージェントがすること>` を書く。1文、40字くらいまで（60字を超えると保存されない）。例: `やること: シークレットが使われていないか見て、PR をマージする（取り消せない）`
-- 取り消せないこと（マージ・削除・上書きなど）や外に出ること（送信・投稿・公開など）をするなら、必ずその文に入れ、文の終わりに `（取り消せない）`・`（外に出る）`・`（取り消せない・外に出る）` のどれかを付ける。アプリがそこに色を付ける。入りきらなければ、先にする1つだけを提案する
+- 最後の行に必ず `やること: <「やって」と言われたら窓口のエージェントがすること>` を書く。1文、40字くらいまで（終わりの（取り消せない）などを除いて60字を超えると保存されない）。例: `やること: シークレットが使われていないか見て、PR をマージする（取り消せない）`
+- 取り消せないこと（マージ・削除・上書きなど）や外に出ること（送信・投稿・公開など）をするなら、必ずその文に入れ、文の終わりに `（取り消せない）`・`（外に出る）`・`（取り消せない・外に出る）` のどれかを付ける（句点は付けない）。アプリがそこに色を付ける。「マージする」「送信する」などとあるのに付いていないと保存されない。入りきらなければ、先にする1つだけを提案する
 - 「対応する」「進める」のような、何が起きるか分からない書き方はしない
 - 知らせるだけで、してほしいことが無ければ `やること: なし` と書く。「やって」のボタンは出ない
 - 本文の途中に「やること:」で始まる行を書かない
@@ -110,7 +110,11 @@ ACTION = "やること"
 ACTION_LIMIT = 60
 BODY_LIMIT = 600
 ROUTINE_BODY_LIMIT = 2000
+BRIEFING_LIMIT = 4000
 MEND_LIMIT = 2
+NOTE = r"[（(]((?:取り消せない|外に出る)(?:・(?:取り消せない|外に出る))?)[）)][。.]?$"
+# Why only these forms: 「送信の下書きを作る」 or 「マージできるか見る」 does neither.
+RISKY = r"(マージ|削除|上書き|送信|投稿|公開|デプロイ|リリース)\s*(する|して|し、)|(消す|消して|消し、|送る|送って|送り、)|(?<![a-z])(push|merge)\s*(する|して|し、)"
 RUN_LIMIT = datetime.timedelta(minutes=10)
 CATALOG = __CATALOG__
 
@@ -562,10 +566,12 @@ def is_ok(text):
 def action_line(line, before=r"[\s>`*・-]*"):
     """What the line says 「やって」 does, or None when it is another line. `before` is what may stand before the label."""
     line = "".join(c for c in line if c == "\t" or unicodedata.category(c) not in ("Cc", "Cf"))
-    m = re.match(before + r"%s[`*]*\s*[:：]\s*\**(.*)" % ACTION, line)
+    m = re.match(r"(%s)%s([`*]*)\s*[:：]\s*(.*)" % (before, ACTION), line)
     if not m:
         return None
-    action = m.group(1).strip()
+    action = m.group(3).strip()
+    if "**" in m.group(1) and "**" not in m.group(2) and action.startswith("**"):
+        action = action[2:].strip()
     for mark in ("**", "`"):
         # Why not strip the marks at both ends: a sentence may start or end with a command in backticks.
         if action.count(mark) == 1 and action.endswith(mark):
@@ -593,10 +599,18 @@ def split_action(text, limit):
     if re.fullmatch(r"(特に)?(なし|無し)[。.]?", action):
         return body, {"notice": True}
     # Why not take these as a notice too: 「なし、ただし…」 has something to do, and the user would not see it.
-    if re.match(r"(特に)?(なし|無し)[\s。.、，,（(]", action) or re.fullmatch(r"(特に)?(ない|無い|ありません|不要|none|n/a|[-ー―—]+)[。.]?", action, re.I):
+    if re.match(r"(特に)?(なし|無し)[\s。.、，,（(]", action) or re.fullmatch(r"(特に)?((なし|無し)(です|でした)?[！!]?|ない|無い|ありません|不要|none|n/a|[-ー―—]+)[。.]?", action, re.I):
         raise ValueError("知らせるだけなら「%s: なし」とだけ書く。することがあるなら、それだけを書く" % ACTION)
-    if len(action) > ACTION_LIMIT:
-        raise ValueError("「%s」が%d字ある。%d字までの1文にする。取り消せないことと外に出ることは削らない" % (ACTION, len(action), ACTION_LIMIT))
+    note = re.search(NOTE, action)
+    sentence = action[:note.start()].strip() if note else action
+    if not sentence:
+        raise ValueError("「%s」に、することが書いていない" % ACTION)
+    if len(sentence) > ACTION_LIMIT:
+        raise ValueError("「%s」が、終わりの（取り消せない）などを除いて%d字ある。%d字までの1文にする。取り消せないことと外に出ることは削らない" % (ACTION, len(sentence), ACTION_LIMIT))
+    if not note and re.search(RISKY, sentence, re.I):
+        raise ValueError("取り消せないことや外に出ることをするように読める。するなら文の終わりに（取り消せない）か（外に出る）か（取り消せない・外に出る）を付ける。しないなら、しないと分かる言葉に変える")
+    if note:
+        action = "%s（%s）" % (sentence, note.group(1))
     return body, {"action": action}
 
 
@@ -622,6 +636,8 @@ def finding(args, text=None, now=None):
             text, extra = split_action(text, ROUTINE_BODY_LIMIT if args[0] == "routine" else BODY_LIMIT)
         except ValueError as e:
             return mend(e)
+    elif len(text) > BRIEFING_LIMIT:
+        return mend("本文が%d字ある。%d字までにする" % (len(text), BRIEFING_LIMIT))
     return save_finding(args[0], args[1:], text, now or clock(), extra)
 
 
