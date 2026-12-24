@@ -118,6 +118,15 @@ public struct ReplyTarget: Equatable, Sendable {
     }
 }
 
+extension Choices {
+    /// The text above the options, from the line that asks on.
+    public var question: String {
+        let lines = body.split(separator: "\n", omittingEmptySubsequences: false)
+        let asking = ReplyTarget.asking(body)
+        return lines[(lines.lastIndex { ReplyTarget.plain(String($0)) == asking } ?? 0)...].joined(separator: "\n")
+    }
+}
+
 /// Where the options of an agent's reply stand.
 public enum QuestionState: Equatable, Sendable {
     case open

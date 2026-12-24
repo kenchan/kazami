@@ -32,6 +32,7 @@ struct ChatView: View {
     /// The message picked in the list of unanswered ones, for the chat to go to.
     @State private var wanted: String?
     @State private var highlighted: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var agentName: String { session.config.name }
     private var blocked: Bool { session.condition.state == "blocked" }
@@ -81,7 +82,7 @@ struct ChatView: View {
                 Button("端末で開く") { session.openInTerminal() }
                     .disabled(session.address == nil)
             }
-            UnansweredButton(session: session, drafts: Set(replyDrafts.keys)) { wanted = $0 }.equatable()
+            UnansweredButton(session: session) { wanted = $0 }.equatable()
             Button { showingJournal = true } label: { Image(systemName: "book") }
                 .accessibilityLabel("見回りの記録")
                 .help("見回りの記録（journal）")
@@ -119,6 +120,8 @@ struct ChatView: View {
                             }
                         }
                         .environment(\.isHighlighted, m.id == highlighted)
+                        .onAppear { place.drawn.insert(m.id) }
+                        .onDisappear { place.drawn.remove(m.id) }
                     }
                     ForEach(session.conversation.pending) { p in
                         PendingBubble(item: p) { session.dismiss(p.id) }
@@ -206,31 +209,47 @@ struct ChatView: View {
         }
     }
 
-    /// Goes to a message picked in the list and marks it for a moment.
+    /// Goes to a message picked in the list, stops with its question and options in view, and marks
+    /// it for some seconds.
     private func show(_ id: String, _ proxy: ScrollViewProxy) {
         let pick = place.follow.leave()
-        withAnimation(.easeOut(duration: 0.15)) {
-            proxy.scrollTo(id, anchor: .center)
-            highlighted = id
-        }
-        // Why not once: the heights of messages not drawn yet are guesses, so the first move can miss.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            guard place.follow.holds(pick: pick) else { return }
-            proxy.scrollTo(id, anchor: .center)
-            DispatchQueue.main.async {
-                // Why not stay at the middle: a long message can be taller than the window, with
-                // its options out of view.
-                proxy.scrollTo(Bubble.optionsID(id))
-                // Why not at once: the chat may not have moved yet.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    place.follow.reached(pick: pick, toEnd: place.toEnd)
-                    updateUnseen()
-                }
+        highlighted = id
+        approach(id, pick, proxy)
+    }
+
+    /// Goes nearer to a message until it is drawn, then stops at it.
+    private func approach(_ id: String, _ pick: Int, _ proxy: ScrollViewProxy, by approach: ScrollApproach = ScrollApproach()) {
+        guard place.follow.holds(pick: pick) else { return }
+        var next = approach
+        let ids = session.conversation.messages.map(\.id)
+        guard let goal = ids.firstIndex(of: id), let step = next.step(to: goal, drawn: ids.indices.filter { place.drawn.contains(ids[$0]) })
+        else { return stop(at: id, pick, proxy) }
+        proxy.scrollTo(ids[step], anchor: .center)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { self.approach(id, pick, proxy, by: next) }
+    }
+
+    private func stop(at id: String, _ pick: Int, _ proxy: ScrollViewProxy) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { proxy.scrollTo(id, anchor: .center) }
+        // Why not once: the options open only now, and move what is around them.
+        // Why not stay at the middle: a long message can be taller than the window. The question
+        // comes last, to be in view also when its options alone fill the window.
+        let steps: [(TimeInterval, () -> Void)] = [
+            (0.2, { proxy.scrollTo(id, anchor: .center) }),
+            (0.25, { proxy.scrollTo(Bubble.optionsID(id)) }),
+            (0.3, { proxy.scrollTo(Bubble.questionID(id)) }),
+            (0.4, {
+                place.follow.reached(pick: pick, toEnd: place.toEnd)
+                updateUnseen()
+            }),
+        ]
+        for (delay, step) in steps {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                if place.follow.holds(pick: pick) { step() }
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             guard place.follow.isLatest(pick: pick) else { return }
-            withAnimation(.easeOut(duration: 0.4)) { highlighted = nil }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 1.5)) { highlighted = nil }
         }
     }
 
@@ -280,6 +299,8 @@ struct ChatView: View {
 @MainActor
 final class ScrollPlace {
     var follow = ScrollFollow()
+    /// The messages in view or just out of it.
+    var drawn: Set<String> = []
     weak var end: NSView? {
         didSet { if let found = end?.enclosingScrollView { scrollView = found } }
     }
@@ -344,6 +365,7 @@ struct Bubble: View {
     var onExpand: () -> Void = {}
     @Environment(\.openURL) private var openURL
     @Environment(\.terminalWords) private var terminals
+    @Environment(\.isHighlighted) private var isHighlighted
     @State private var expanded = false
 
     var body: some View {
@@ -376,6 +398,8 @@ struct Bubble: View {
 
     /// To scroll to the options alone: a long message can be taller than the window.
     static func optionsID(_ message: String) -> String { "options-" + message }
+    /// To scroll to the line that asks. It is there while the bubble is highlighted.
+    static func questionID(_ message: String) -> String { "question-" + message }
 
     private var textColor: NSColor { message.speaker == .user ? .white : .labelColor }
 
@@ -412,9 +436,16 @@ struct Bubble: View {
             } else if message.speaker == .agent, let onChoose, let reply, let question, let choices = Choices.parse(message.text) {
                 if !choices.body.isEmpty {
                     MessageText(text: choices.body, color: textColor)
+                        .overlay(alignment: .bottomLeading) {
+                            // Why not split the text there: it could not be selected across the split.
+                            if isHighlighted {
+                                MessageText(text: choices.question).hidden()
+                                    .overlay(alignment: .top) { Color.clear.frame(height: 32).id(Self.questionID(message.id)).padding(.top, -12) }
+                            }
+                        }
                 }
                 ChoiceButtons(options: choices.options, state: question, isLatest: isLatest, isSuggestion: choices.isSuggestion, reply: reply, onChoose: onChoose, onClose: onClose, onExpand: onExpand)
-                    .id(Self.optionsID(message.id))
+                    .scrollTarget(Self.optionsID(message.id))
             } else if message.speaker == .user, let target = ReplyTarget.parse(message.text) {
                 Text("\(Image(systemName: "arrowshape.turn.up.left")) \(target.label)")
                     .font(.subheadline).foregroundStyle(foreground)
@@ -460,8 +491,19 @@ struct BubbleGround: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(RoundedRectangle(cornerRadius: 14).fill(fill))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.accentColor, lineWidth: 3).opacity(isHighlighted ? 1 : 0))
+            .background {
+                RoundedRectangle(cornerRadius: 14).fill(fill)
+                RoundedRectangle(cornerRadius: 14).fill(Color.yellow.opacity(isHighlighted ? 0.25 : 0))
+            }
+            // Why not the accent color: it marks what waits for an answer, and the user's own bubbles.
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.yellow, lineWidth: 4).opacity(isHighlighted ? 1 : 0))
+    }
+}
+
+extension View {
+    /// Something to scroll to by this id, with the edge of its bubble.
+    func scrollTarget(_ id: String) -> some View {
+        background(Color.clear.id(id).padding(.vertical, -16))
     }
 }
 
@@ -902,6 +944,7 @@ struct ChoiceButtons: View {
     var onClose: () -> Void = {}
     /// The options came into view again under the line, and may be below the end of the window.
     var onExpand: () -> Void = {}
+    @Environment(\.isHighlighted) private var isHighlighted
     @State private var expanded = false
 
     var body: some View {
@@ -940,6 +983,7 @@ struct ChoiceButtons: View {
                 EmptyView()
             }
         }
+        .onChange(of: isHighlighted, initial: true) { if isHighlighted { expanded = true } }
         .onChange(of: state) { _, new in
             // Why not at every change: a question opened to answer would close under the pointer
             // when the agent takes it back.
@@ -1064,11 +1108,14 @@ struct FindingBubble: View {
                 if let answer {
                     AnsweredLine(answer: answer)
                 } else {
-                    HStack {
-                        Button("やって") { onAnswer(true) }.buttonStyle(.borderedProminent)
-                        Button("今はいい") { onAnswer(false) }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Button("やって") { onAnswer(true) }.buttonStyle(.borderedProminent)
+                            Button("今はいい") { onAnswer(false) }
+                        }
+                        FoldedReplyField(reply: reply, onSend: onReply)
                     }
-                    FoldedReplyField(reply: reply, onSend: onReply)
+                    .scrollTarget(Bubble.optionsID(message.id))
                 }
             }
             .padding(.horizontal, 12)
@@ -1122,6 +1169,7 @@ struct BriefingBubble: View {
                             .disabled(selection.isEmpty)
                         Button("今はいい") { onEnable([]) }
                     }
+                    .scrollTarget(Bubble.optionsID(message.id))
                     FoldedReplyField(reply: reply, onSend: onReply)
                     Text("あとで設定画面からも入れ切りできます").font(.subheadline).foregroundStyle(.secondary)
                 }

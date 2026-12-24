@@ -126,8 +126,8 @@ Some questions fold before that, and still take an answer when opened:
 
 A question that still waits folds to one line once a newer message has options. 「未返信 N」 in
 the header counts every question that waits and the patrols' suggestions, and lists them. Picking one
-goes to it in the chat, and it can be answered in the list too. The list can also close all
-questions older than the picked one, except those with a reply being written.
+goes to its bubble in the chat, opens its options and marks it in yellow for some seconds; it is answered
+there. The list itself only closes a question, or says 「今はいい」 to a suggestion.
 
 The section 「次の一手」 of the home's `CLAUDE.md` asks the agent to end every
 reply with one next step for you, as options when a press or a word is enough.
