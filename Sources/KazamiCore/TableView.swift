@@ -42,14 +42,18 @@ struct TableColumns {
     let narrowest: CGFloat
 
     /// The widths for a table that should take at most `available`. More than that in all when the columns do not fit at their narrowest.
+    /// Wrapped columns take all of `available` but its fraction, so a table given the width it asked for keeps its columns.
     func widths(fitting available: CGFloat) -> [CGFloat] {
+        let available = available.rounded(.down)
         guard natural.reduce(0, +) > available else { return natural }
         let least = natural.map { min($0, narrowest) }
         let room = available - least.reduce(0, +)
         guard room > 0 else { return least }
         let wanted = zip(natural, least).map { $0 - $1 }
         let share = room / wanted.reduce(0, +)
-        return zip(least, wanted).map { ($0 + $1 * share).rounded(.down) }
+        var widths = zip(least, wanted).map { ($0 + $1 * share).rounded(.down) }
+        if let widest = wanted.indices.max(by: { wanted[$0] < wanted[$1] }) { widths[widest] += available - widths.reduce(0, +) }
+        return widths
     }
 }
 
@@ -174,7 +178,7 @@ public final class TableView: NSScrollView {
     // Why not leave it to NSScrollView: it keeps a gesture up or down to itself, and the chat would
     // stop under the pointer at every table.
     public override func scrollWheel(with event: NSEvent) {
-        if event.phase.contains(.began) || event.phase.isEmpty && event.momentumPhase.isEmpty {
+        if !event.phase.isDisjoint(with: [.began, .mayBegin]) || event.phase.isEmpty && event.momentumPhase.isEmpty {
             movesTable = text.frame.width > contentView.bounds.width && abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
         }
         if movesTable { super.scrollWheel(with: event) } else { nextResponder?.scrollWheel(with: event) }

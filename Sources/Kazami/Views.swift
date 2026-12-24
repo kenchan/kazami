@@ -601,8 +601,7 @@ struct MessageText: View {
                 case .text(let part):
                     SelectableText(source: text, rendered: Bubble.render(part, terminals: terminals), color: color)
                 case .table(let table):
-                    SelectableTable(source: text, rendered: table.rendered(parse: Bubble.inline) { Linkify.apply(to: &$0, terminals: terminals) },
-                                    alignments: table.alignments, color: color)
+                    SelectableTable(source: text, table: table, terminals: terminals, color: color)
                 }
             }
         }
@@ -620,12 +619,12 @@ extension MessageTextView {
 
 private struct SelectableTable: NSViewRepresentable {
     let source: String
-    let rendered: [[AttributedString]]
-    let alignments: [MarkdownTable.Alignment]
+    let table: MarkdownTable
+    let terminals: [String: String]
     let color: NSColor
 
     final class Coordinator {
-        var shown: ([[AttributedString]], [MarkdownTable.Alignment], NSColor)?
+        var shown: (MarkdownTable, [String: String], NSColor)?
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -636,11 +635,13 @@ private struct SelectableTable: NSViewRepresentable {
         let openURL = context.environment.openURL
         view.text.onOpen = { openURL($0) }
         view.text.source = source
-        if let shown = context.coordinator.shown, shown == (rendered, alignments, color) { return }
-        context.coordinator.shown = (rendered, alignments, color)
+        // Why not compare the cells once they are read, as with a text: reading them takes most of the time.
+        if let shown = context.coordinator.shown, shown == (table, terminals, color) { return }
+        context.coordinator.shown = (table, terminals, color)
         view.text.suit(color)
         let own = color == .white
-        view.show(rendered, alignments: alignments, color: color, rule: own ? .white.withAlphaComponent(0.5) : ChatPalette.rule.color,
+        let cells = table.rendered(parse: Bubble.inline) { Linkify.apply(to: &$0, terminals: terminals) }
+        view.show(cells, alignments: table.alignments, color: color, rule: own ? .white.withAlphaComponent(0.5) : ChatPalette.rule.color,
                   ground: own ? .white.withAlphaComponent(0.15) : ChatPalette.header.color) { LinkIcons.attachment(for: $0, color: color) }
     }
 

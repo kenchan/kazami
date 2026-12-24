@@ -14,7 +14,9 @@ public struct MarkdownTable: Equatable, Sendable {
     // would stall the app each time it comes into view. What is past it stays plain text.
     static let columnLimit = 40
     /// For all tables of a message together.
-    static let cellLimit = 1000
+    static let cellLimit = 500
+    /// For all tables of a message together, in UTF-16 units.
+    static let textLimit = 20_000
 
     /// The cells between the pipes of a line, nil when it has no pipe but escaped ones.
     static func cells(_ line: String) -> [String]? {
@@ -77,7 +79,8 @@ public enum MessageBlock: Equatable, Sendable {
         var blocks: [MessageBlock] = []
         var fence: Substring?
         var textStart = 0
-        var room = MarkdownTable.cellLimit
+        var room = Room()
+        var inList = false
         func addText(to end: Int) {
             var part = lines[textStart..<end]
             // Why not keep the blank lines around a table: the space between blocks is there already.
@@ -89,13 +92,14 @@ public enum MessageBlock: Equatable, Sendable {
         while at < lines.count {
             if let mark = fenceMark(lines[at], closing: fence) {
                 fence = fence == nil ? mark : nil
-            } else if fence == nil, let (table, end) = table(in: lines, at: at, room: room) {
+            } else if fence == nil, inList || !isIndented(lines[at]), let (table, end) = table(in: lines, at: at, room: &room) {
                 addText(to: at)
                 blocks.append(.table(table))
-                room -= table.rows.count * table.alignments.count
                 at = end
                 textStart = end
                 continue
+            } else if fence == nil, !isBlank(lines[at]), !isIndented(lines[at]) {
+                inList = isListItem(lines[at]) || inList && lines[at].first?.isWhitespace == true
             }
             at += 1
         }
@@ -106,6 +110,32 @@ public enum MessageBlock: Equatable, Sendable {
 
     private static func isBlank(_ line: String) -> Bool { line.allSatisfy(\.isWhitespace) }
 
+    /// Whether the line is as far in as code is that has no ``` around it. In a list, the item's own text can be.
+    private static func isIndented(_ line: String) -> Bool {
+        let margin = line.utf8.prefix(4).prefix { $0 == UInt8(ascii: " ") || $0 == UInt8(ascii: "\t") }
+        return margin.count == 4 || margin.contains(UInt8(ascii: "\t"))
+    }
+
+    private static func isListItem(_ line: String) -> Bool {
+        // Why not the pattern alone: it takes most of the time of a long message without a table.
+        guard let first = line.utf8.first(where: { $0 != UInt8(ascii: " ") }), "-*+0123456789".utf8.contains(first) else { return false }
+        return line.prefixMatch(of: #/\s*(?:[-*+]|\d{1,9}[.)])\s/#) != nil
+    }
+
+    /// How much more of a message can be drawn as tables.
+    private struct Room {
+        var cells = MarkdownTable.cellLimit
+        var text = MarkdownTable.textLimit
+
+        mutating func take(_ line: String, columns: Int) -> Bool {
+            let length = line.utf16.count
+            guard columns <= cells, length <= text else { return false }
+            cells -= columns
+            text -= length
+            return true
+        }
+    }
+
     /// The ``` or ~~~ that opens a code block, or closes the one that `open` opened.
     private static func fenceMark(_ line: String, closing open: Substring?) -> Substring? {
         guard line.contains("```") || line.contains("~~~"),
@@ -115,14 +145,14 @@ public enum MessageBlock: Equatable, Sendable {
         return mark.first == "`" && rest.contains("`") ? nil : mark
     }
 
-    private static func table(in lines: [String], at start: Int, room: Int) -> (MarkdownTable, end: Int)? {
+    private static func table(in lines: [String], at start: Int, room: inout Room) -> (MarkdownTable, end: Int)? {
         guard start + 1 < lines.count, lines[start].contains("|"), let alignments = MarkdownTable.alignments(lines[start + 1]),
-              alignments.count <= MarkdownTable.columnLimit, let header = row(lines[start]), header.count == alignments.count, header.count <= room else { return nil }
+              alignments.count <= MarkdownTable.columnLimit, let header = row(lines[start]), header.count == alignments.count, room.take(lines[start], columns: header.count) else { return nil }
         var rows = [header]
         var end = start + 2
         // Why not take a line without a pipe as a row, as GitHub does: agents go on with a sentence
         // right under a table.
-        while end < lines.count, (rows.count + 1) * header.count <= room, let cells = row(lines[end]) {
+        while end < lines.count, let cells = row(lines[end]), room.take(lines[end], columns: header.count) {
             rows.append(MarkdownTable.fitted(cells, to: header.count))
             end += 1
         }

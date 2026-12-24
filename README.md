@@ -162,10 +162,14 @@ folder that `shared` links to. To turn the rules off, keep the heading and write
 
 A Markdown table (a header, a line like `|---|:-:|`, and rows) is drawn as a table, with the
 styles and links in its cells. Long cells wrap, and a table too wide for its bubble moves
-sideways. Text can be selected across cells, and copies with a tab between them. A selection
-does not go from the text around a table into it; 「テキストをコピー」 in the context menu copies the
-whole message as it was written. In a code block nothing is made a table. A table ends at the first line without a `|`.
-A message shows up to 1000 cells as tables, and the rest as text.
+sideways. Text can be selected across cells, and copies with a tab between them. A cell that a
+spreadsheet would run as a formula, such as `=SUM(A1)`, then copies with a `'` in front; a
+selection inside one cell copies as it is. A selection does not go from the text around a table
+into it; 「テキストをコピー」 in the context menu copies the whole message as it was written.
+
+A table ends at the first line without a `|`, or that starts a quote, a heading, a list item or a
+code block. Tables in a code block or a quote stay as text. A message shows up to 500 cells and
+20,000 characters as tables, and the rest as text.
 
 ## Links in messages
 

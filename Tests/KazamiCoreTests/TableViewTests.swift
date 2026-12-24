@@ -95,6 +95,36 @@ import Testing
         }
     }
 
+    /// The columns at the size the table asked for were narrower than the ones it was measured with, and the last rows were cut off.
+    @Test func allRowsAreInViewAtTheSizeTheTableAskedFor() throws {
+        let rows = (1...12).map { "| 項目\($0) | " + String(repeating: "列の幅で折り返す長さの日本語の文です。", count: 1 + $0 % 3) + " | 状態の説明も少し長い文 \($0) |" }
+        let (view, _) = try view((["| 項目 | 説明 | 状態 |", "|---|---|---|"] + rows).joined(separator: "\n"))
+        for width in stride(from: 250, to: 900, by: 7.5) as StrideTo<CGFloat> {
+            let size = view.size(fitting: width)
+            view.frame = CGRect(origin: .zero, size: size)
+            view.needsLayout = true
+            view.layoutSubtreeIfNeeded()
+            let last = try rect("状態の説明も少し長い文 12", in: view)
+            #expect(last.maxY <= view.text.frame.height && view.text.frame.height <= size.height, "\(width)")
+            // From here on the columns fit, and there is no room for a scroll bar to hide a difference.
+            if width >= 310 { #expect(view.text.frame.size == size, "\(width)") }
+        }
+    }
+
+    @Test func aCellThatIsAFormulaCopiesAsText() throws {
+        let (view, _) = try view("| 式 | 値 |\n|---|---|\n| =SUM(1,1) | -5 |\n| @a | +3.2% |\n| ＝1 | - |\n| x&#9;=1 | -1+1 |")
+        func copy(_ range: NSRange) -> String? {
+            view.text.setSelectedRange(range)
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            board.declareTypes([.string], owner: nil)
+            _ = view.text.writeSelection(to: board, type: .string)
+            return board.string(forType: .string)
+        }
+        #expect(copy(NSRange(location: 0, length: view.text.string.utf16.count)) == "式\t値\n'=SUM(1,1)\t-5\n'@a\t+3.2%\n'＝1\t-\nx\t'=1\t'-1+1\n")
+        #expect(copy((view.text.string as NSString).range(of: "=SUM(1,1)")) == "=SUM(1,1)")
+    }
+
     @Test func theSizeDoesNotDependOnWhatWasAskedBefore() throws {
         let (view, _) = try view(wide)
         let (narrow, broad) = (view.size(fitting: 300), view.size(fitting: 1000))
@@ -108,6 +138,25 @@ import Testing
     private final class Chat: NSView {
         var scrolled = 0
         override func scrollWheel(with event: NSEvent) { scrolled += 1 }
+    }
+
+    @Test func aGestureStaysWithWhatItBeganOn() throws {
+        let (view, _) = try view(wide, width: 260)
+        let chat = Chat(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        view.removeFromSuperview()
+        chat.addSubview(view)
+        /// Whether the chat got the event. 1 begins a gesture, 2 goes on, 4 ends it, 128 is fingers put down.
+        func toChat(x: Int32, y: Int32, phase: Int64 = 0, momentum: Int64 = 0) throws -> Bool {
+            let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0))
+            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+            event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
+            let before = chat.scrolled
+            view.scrollWheel(with: try #require(NSEvent(cgEvent: event)))
+            return chat.scrolled > before
+        }
+        #expect(try !toChat(x: -9, y: 1, phase: 1) && !toChat(x: 0, y: -9, phase: 2) && !toChat(x: 0, y: 0, phase: 4) && !toChat(x: -5, y: 0, momentum: 2))
+        #expect(try toChat(x: 0, y: 0, phase: 128) && toChat(x: 0, y: -9, phase: 2))
+        #expect(try toChat(x: 1, y: -9, phase: 1) && toChat(x: -9, y: 0, phase: 2) && toChat(x: -9, y: 0, momentum: 2))
     }
 
     @Test func scrollingUpAndDownOverATableMovesTheChat() throws {

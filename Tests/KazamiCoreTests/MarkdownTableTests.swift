@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import KazamiCore
 
@@ -46,6 +47,19 @@ import Testing
         if form != "```\n%" { #expect(tables(code + "\n\n|c|d|\n|-|-|\n").count == 1) }
     }
 
+    @Test(arguments: ["%", "例:\n\n%", "- 項目\n\n続きの文\n\n%"])
+    func indentedCodeIsNotATable(_ form: String) {
+        for indent in ["    ", "\t", "  \t"] {
+            let text = form.replacingOccurrences(of: "%", with: "\(indent)| a | b |\n\(indent)|---|---|\n\(indent)| 1 | 2 |")
+            #expect(MessageBlock.split(text) == [.text(text)])
+        }
+    }
+
+    @Test(arguments: ["- 項目\n%", "1. 項目\n\n%", "- 項目\n  - 中の項目\n  続き\n\n%"])
+    func aTableInAListItemIsATable(_ form: String) {
+        #expect(tables(form.replacingOccurrences(of: "%", with: "    | a | b |\n    |---|---|\n    | 1 | 2 |")).first?.rows == [["a", "b"], ["1", "2"]])
+    }
+
     @Test func aTableThatIsStillComingInOnlyGrows() {
         let whole = "予定です。\n\n| 日時 | 予定 | 人 |\n|:--|---|--:|\n| 9:00 | `a \\| b` | 3 |\n| 10:00 | 作業 | 12 |\n\n以上。"
         var rows = 0
@@ -64,8 +78,19 @@ import Testing
         let text = ([row, "|" + String(repeating: "-|", count: 10)] + Array(repeating: row, count: 300)).joined(separator: "\n")
         let found = tables(text + "\n\n" + text)
         #expect(found.count == 1 && found[0].rows.count * 10 == MarkdownTable.cellLimit)
+        let long = "|" + String(repeating: "あ", count: 3000) + "|b|"
+        #expect(tables(([long, "|-|-|"] + Array(repeating: long, count: 9)).joined(separator: "\n")).first?.rows.count == 6)
         let wide = String(repeating: "|a", count: 41) + "\n" + String(repeating: "|-", count: 41)
         #expect(MessageBlock.split(wide) == [.text(wide)])
+    }
+
+    @Test func wrappedColumnsKeepTheirWidthsAtTheWidthTheyTake() {
+        let columns = TableColumns(natural: [37, 311, 523, 208], narrowest: 104)
+        for available in stride(from: 350, to: 1080, by: 0.7) as StrideTo<CGFloat> {
+            let widths = columns.widths(fitting: available)
+            #expect(widths.reduce(0, +) == min(available.rounded(.down), 1079))
+            #expect(columns.widths(fitting: widths.reduce(0, +)) == widths)
+        }
     }
 
     @Test func columnsShareTheRoomAndNeverGetNarrow() {
