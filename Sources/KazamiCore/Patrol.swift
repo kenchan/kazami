@@ -158,6 +158,15 @@ public enum Patrol {
     /// Goes before a finding's `action` wherever it is shown or sent.
     public static let actionLabel = "やること: "
 
+    /// The sentence without the note at its end that says it cannot be undone or that something leaves
+    /// the machine, and that note without its brackets, for the note to stand out.
+    public static func warning(in action: String) -> (sentence: String, note: String?) {
+        guard action.hasSuffix("）"), let open = action.lastIndex(of: "（"), open > action.startIndex else { return (action, nil) }
+        let note = action[action.index(after: open)...].dropLast()
+        guard ["取り消せない", "外に出る"].contains(where: note.contains) else { return (action, nil) }
+        return (String(action[..<open]), String(note))
+    }
+
     static let acceptMarker = "[見回りの提案]"
 
     public static func isAcceptMessage(_ text: String) -> Bool {

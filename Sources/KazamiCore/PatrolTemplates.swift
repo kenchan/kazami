@@ -34,8 +34,8 @@ Kazami が書くファイル。Kazami が変わると上書きされるので、
 ## 提案の形（見回りをするサブエージェントが守ること）
 吹き出しの「やって」を押す人は、本文を読まずにボタンの上の1文だけを見ることがある。その1文が「やること」。
 - 本文は3行以内で「気づいたこと → 提案」だけを書く。長い説明や調べた経過は journal に書く（ルーチンの手順が行数を決めているときは、その行数まで）。600字、ルーチンは2000字を超えると保存されない
-- 最後の行に必ず `やること: <「やって」と言われたら窓口のエージェントがすること>` を書く。1文、40字くらいまで（60字を超えると保存されない）。例: `やること: シークレットが使われていないか見て、PR をマージする`
-- 取り消せないこと（マージ・削除・上書きなど）や外に出ること（送信・投稿・公開など）をするなら、必ずその文に入れる。入りきらなければ、先にする1つだけを提案する
+- 最後の行に必ず `やること: <「やって」と言われたら窓口のエージェントがすること>` を書く。1文、40字くらいまで（60字を超えると保存されない）。例: `やること: シークレットが使われていないか見て、PR をマージする（取り消せない）`
+- 取り消せないこと（マージ・削除・上書きなど）や外に出ること（送信・投稿・公開など）をするなら、必ずその文に入れ、文の終わりに `（取り消せない）`・`（外に出る）`・`（取り消せない・外に出る）` のどれかを付ける。アプリがそこに色を付ける。入りきらなければ、先にする1つだけを提案する
 - 「対応する」「進める」のような、何が起きるか分からない書き方はしない
 - 知らせるだけで、してほしいことが無ければ `やること: なし` と書く。「やって」のボタンは出ない
 - 本文の途中に「やること:」で始まる行を書かない
@@ -483,8 +483,9 @@ def deliver(job, numbered=False):
     shape = ""
     if job != "briefing":
         shape = ("- 文面の最後の行は必ず `%s: <「やって」と言われたら窓口のエージェントがすること>` にする。1文、40字くらいまで。"
-                 "取り消せないこと（マージ・削除など）や外に出ること（送信・投稿など）をするなら、必ずその文に入れる。"
-                 "例: `%s: シークレットが使われていないか見て、PR をマージする`。知らせるだけなら `%s: なし`。"
+                 "取り消せないこと（マージ・削除など）や外に出ること（送信・投稿など）をするなら、必ずその文に入れ、終わりに"
+                 "（取り消せない）・（外に出る）・（取り消せない・外に出る）のどれかを付ける。"
+                 "例: `%s: シークレットが使われていないか見て、PR をマージする（取り消せない）`。知らせるだけなら `%s: なし`。"
                  "ユーザーはボタンの上でこの文を見て押し、窓口はこの文にあることだけをする\n"
                  "- 本文は短くする。3行以内で「気づいたこと → 提案」だけを書く（ルーチンの手順が行数を決めているときは、その行数まで）。経過は journal に書く\n"
                  "- finding が「直して:」と答えたら、まだ保存されていない。言われた所を直して、もう一度渡す。"
@@ -558,10 +559,10 @@ def is_ok(text):
     return OK in text and len(text) <= len(OK) + 40
 
 
-def action_line(line):
-    """What the line says 「やって」 does, or None when it is another line."""
+def action_line(line, before=r"[\s>`*・-]*"):
+    """What the line says 「やって」 does, or None when it is another line. `before` is what may stand before the label."""
     line = "".join(c for c in line if c == "\t" or unicodedata.category(c) not in ("Cc", "Cf"))
-    m = re.match(r"[\W_]*%s[`*]*\s*[:：](.*)" % ACTION, line)
+    m = re.match(before + r"%s[`*]*\s*[:：]\s*\**(.*)" % ACTION, line)
     if not m:
         return None
     action = m.group(1).strip()
@@ -585,14 +586,14 @@ def split_action(text, limit):
         raise ValueError("本文が無い。「%s」の行の前に、気づいたことを書く" % ACTION)
     if len(body) > limit:
         raise ValueError("本文が%d字ある。%d字までにする。経過は journal に書く" % (len(body), limit))
-    if any(action_line(l) is not None for l in body.splitlines()):
+    if any(action_line(l, r"[\W_]*") is not None for l in body.splitlines()):
         raise ValueError("「%s:」の行が2つ以上ある。最後の行の1つだけにする" % ACTION)
     if not any(c.isalnum() for c in action) and not re.fullmatch(r"[-ー―—]+", action):
         raise ValueError("「%s:」のあとが空" % ACTION)
     if re.fullmatch(r"(特に)?(なし|無し)[。.]?", action):
         return body, {"notice": True}
     # Why not take these as a notice too: 「なし、ただし…」 has something to do, and the user would not see it.
-    if re.match(r"(特に)?(なし|無し)", action) or re.fullmatch(r"(特に)?(ない|無い|ありません|不要|none|n/a|[-ー―—]+)[。.]?", action, re.I):
+    if re.match(r"(特に)?(なし|無し)[\s。.、，,（(]", action) or re.fullmatch(r"(特に)?(ない|無い|ありません|不要|none|n/a|[-ー―—]+)[。.]?", action, re.I):
         raise ValueError("知らせるだけなら「%s: なし」とだけ書く。することがあるなら、それだけを書く" % ACTION)
     if len(action) > ACTION_LIMIT:
         raise ValueError("「%s」が%d字ある。%d字までの1文にする。取り消せないことと外に出ることは削らない" % (ACTION, len(action), ACTION_LIMIT))
@@ -677,7 +678,9 @@ def save_finding(kind, rest, text, now, extra):
         if picked:
             line = lines.pop(picked[-1]).strip(" `")
             ids = [x.strip(" `") for x in line[len("ROUTINES:"):].split(",") if x.strip(" `")]
-        text = "\n".join(l for l in lines if action_line(l) is None).strip()
+        while lines and (not lines[-1].strip() or action_line(lines[-1]) is not None):
+            lines.pop()
+        text = "\n".join(lines).strip()
         record = {"kind": "actions", "reasons": ["初回"], "title": "初回のブリーフィング", "logPath": "patrol-log/routines.md", "routines": ids}
     key = kind if kind != "routine" or not rest else "routine-" + rest[0]
     record["id"] = now.strftime("%Y%m%d-%H%M%S") + "-" + key

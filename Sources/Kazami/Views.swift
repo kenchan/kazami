@@ -1162,7 +1162,7 @@ struct FindingBubble: View {
                     VStack(alignment: .leading, spacing: 6) {
                         if finding?.isNotice != true {
                             HStack {
-                                Button(Patrol.acceptReply) { onAnswer(true) }.buttonStyle(.borderedProminent)
+                                Button(Patrol.acceptReply) { onAnswer(true) }.buttonStyle(AcceptButtonStyle())
                                     .accessibilityHint(finding?.action ?? "")
                                 DeclineButton(finding: finding) { onAnswer(false) }
                             }
@@ -1185,9 +1185,35 @@ struct ActionLine: View {
     let action: String
 
     var body: some View {
-        (Text(Patrol.actionLabel).foregroundStyle(.secondary) + Text(action).bold())
+        (Text(Patrol.actionLabel).foregroundStyle(.secondary) + Self.words(action).bold())
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The sentence, with what cannot be undone or leaves the machine marked by a sign and a color.
+    static func words(_ action: String) -> Text {
+        let (sentence, note) = Patrol.warning(in: action)
+        guard let note else { return Text(sentence) }
+        return Text(sentence) + Text(" \(Image(systemName: "exclamationmark.triangle.fill")) \(note)").foregroundStyle(warningColor)
+    }
+
+    // Why not .orange: on a white bubble it is too light to read.
+    private static let warningColor = Color(nsColor: NSColor(name: nil) {
+        $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 1, green: 0.7, blue: 0.25, alpha: 1) : NSColor(srgbRed: 0.66, green: 0.26, blue: 0, alpha: 1)
+    })
+}
+
+// Why not .borderedProminent: it turns gray while another app is in front, which is when a suggestion mostly comes.
+struct AcceptButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.bold().foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 3)
+            // Why darker than the accent color: white on it is hard to read at this size.
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor)
+                .overlay(RoundedRectangle(cornerRadius: 6).fill(.black.opacity(configuration.isPressed ? 0.35 : 0.15))))
+            .contentShape(RoundedRectangle(cornerRadius: 6))
     }
 }
 

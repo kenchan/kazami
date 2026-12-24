@@ -103,7 +103,7 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         #expect(found.isNotice && found.action == nil && found.text == "今日の会議は2件。")
     }
 
-    @Test(arguments: [("本文だけ", "最後の行に"), ("やること: 消す", "本文が無い"), ("本文\nやること:", "空"), ("本文\nやること: \u{200B}", "空"), ("本文\nやること: \u{2800}", "空"),
+    @Test(arguments: [("本文だけ", "最後の行に"), ("やること: 消す", "本文が無い"), ("本文\nやること:", "空"), ("本文\n「やること: 消す」", "最後の行に"), ("「やること: 消す」\nやること: 見る", "2つ以上"), ("本文\nやること: \u{200B}", "空"), ("本文\nやること: \u{2800}", "空"),
                       ("> や\u{200B}ること: 消す\nやること: 見る", "2つ以上"), (String(repeating: "あ", count: 2001) + "\nやること: 見る", "2001字"), ("本文\nやること: なし、ただし PR をマージする", "なし」とだけ"),
                       ("本文\nやること: なし（PR をマージする）", "なし」とだけ"), ("本文\nやること: ありません。", "なし」とだけ"), ("本文\nやること: None", "なし」とだけ"),
                      
@@ -118,7 +118,7 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
     }
 
     @Test(arguments: [("やること: `a b` を実行する", "`a b` を実行する"), ("やること: 次を実行する: `a b`", "次を実行する: `a b`"),
-                      ("**やること: 消す**", "消す"), ("`やること: 消す`", "消す"), ("- **やること**: 消す", "消す"), ("やること: 不要な枝を消す", "不要な枝を消す")])
+                      ("**やること: 消す**", "消す"), ("**やること:** 消す", "消す"), ("やること: **消す**", "消す"), ("**やること：** `消す`", "消す"), ("やること: なし崩しの予定を消す", "なし崩しの予定を消す"), ("`やること: 消す`", "消す"), ("- **やること**: 消す", "消す"), ("やること: 不要な枝を消す", "不要な枝を消す")])
     func onlyMarksAroundTheWholeLineAreTakenOff(line: String, action: String) throws {
         let h = try tempHome()
         defer { try? FileManager.default.removeItem(at: h.url) }
@@ -137,9 +137,9 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
     @Test func theBriefingKeepsNoSuchLine() throws {
         let h = try tempHome()
         defer { try? FileManager.default.removeItem(at: h.url) }
-        _ = try patrol(h, ["finding", "briefing"], stdin: "はじめまして\nやること: なし\nROUTINES: meeting-prep")
+        _ = try patrol(h, ["finding", "briefing"], stdin: "はじめまして\n- やること: 予定を見る\nどれを有効にする？\nやること: なし\nROUTINES: meeting-prep")
         let found = try #require(PatrolStore(home: h).findings(since: .distantPast).first)
-        #expect(found.text == "はじめまして" && found.routines == ["meeting-prep"] && found.action == nil && !found.isNotice)
+        #expect(found.text == "はじめまして\n- やること: 予定を見る\nどれを有効にする？" && found.routines == ["meeting-prep"] && found.action == nil && !found.isNotice)
     }
 
     @Test func aWaitingPatrolThatCannotMendItsTextEndsItsRun() throws {

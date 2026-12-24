@@ -156,6 +156,14 @@ private func home() throws -> AgentHome {
         #expect(read.isNotice && read.action == nil)
     }
 
+    @Test(arguments: [("PR をマージする（取り消せない）", "PR をマージする", "取り消せない"), ("枝を消して送る（取り消せない・外に出る）", "枝を消して送る", "取り消せない・外に出る"),
+                      ("下書きを作る", "下書きを作る", nil), ("下書きを作る（送らない）", "下書きを作る（送らない）", nil),
+                      ("（取り消せない）", "（取り消せない）", nil), ("取り消せない操作を調べる", "取り消せない操作を調べる", nil)] as [(String, String, String?)])
+    func theNoteAtTheEndIsTheWarning(action: String, sentence: String, note: String?) {
+        let found = Patrol.warning(in: action)
+        #expect(found.sentence == sentence && found.note == note)
+    }
+
     @Test func aNoticeIsCalledOne() {
         let f = PatrolFinding(id: "x", at: Date(), reasons: ["定期"], text: "会議は2件。", notice: true)
         #expect(Patrol.replyMessage(f, reply: "了解").contains("待ちの巡回の知らせに、"))
