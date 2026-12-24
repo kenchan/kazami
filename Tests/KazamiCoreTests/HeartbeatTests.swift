@@ -86,9 +86,46 @@ private func at(_ hour: Int, _ minute: Int = 0) -> Date {
         #expect(c.messages.map(\.id) == ["a2"])
         #expect(c.findings == ["a2"])
         #expect(c.apply([.turnEnded]).isEmpty)
-        #expect(c.replyAfter("a2") == nil)
-        c.apply([user("u", "今はいい")])
-        #expect(c.replyAfter("a2") == "今はいい")
+    }
+
+    private func suggestion(_ id: String) -> [TranscriptEntry] { [user("h\(id)", "[kazami heartbeat] 14:00"), agent(id, "\(id) が止まってる。見てくる？"), .turnEnded] }
+    private func question(_ id: String) -> TranscriptEntry { agent(id, "\(id)？\n【選択肢】\n- やって\n- はい") }
+    private func waiting(_ c: Conversation, _ records: QuestionRecords = QuestionRecords()) -> [String] {
+        c.unanswered(records: records, now: at(14)) { c.suggestionAnswer(to: $0.id, records: records) != nil }.suggestions.map(\.id)
+    }
+
+    @Test func onlyAnAnswerToASuggestionTakesItOffTheList() {
+        var c = Conversation()
+        c.apply(suggestion("s1") + suggestion("s2") + [user("u0", "テステス"), question("q"), user("u1", "やって")])
+        let answered = QuestionRecords(answers: ["q": .init(answer: "やって", sent: "やって")])
+        #expect(waiting(c, answered) == ["s2", "s1"])
+        let s1 = c.messages.first { $0.id == "s1" }!
+        c.apply([user("u2", ReplyTarget.message(question: s1, answer: "やって", time: "14:00"))])
+        #expect(waiting(c, answered) == ["s2"])
+        #expect(c.suggestionAnswer(to: "s1") == "やって")
+    }
+
+    @Test func aRecordedAnswerToASuggestionStaysAnsweredAfterARestart() {
+        let records = QuestionRecords(answers: ["s1": .init(answer: "あとで見る", sent: "あとで見る")])
+        var c = Conversation()
+        c.apply(suggestion("s1"))
+        #expect(waiting(c, records) == ["s1"])
+        let id = c.addPending("あとで見る")
+        #expect(waiting(c, records) == [])
+        c.markFailed(id, reason: "")
+        #expect(waiting(c, records) == ["s1"])
+        var restarted = Conversation()
+        restarted.apply(suggestion("s1") + [user("u", "あとで見る"), agent("a", "はい"), user("u2", "ほかの話")])
+        #expect(waiting(restarted, records) == [])
+    }
+
+    @Test func aButtonsWordsRightAfterASuggestionAnswerItWithoutARecord() {
+        for reply in [Patrol.acceptReply, Patrol.declineReply] {
+            var c = Conversation()
+            c.apply(suggestion("s1") + suggestion("s2") + [user("u", reply)])
+            #expect(waiting(c) == ["s1"])
+            #expect(c.suggestionAnswer(to: "s2") == reply)
+        }
     }
 
     @Test func userInterruptionDropsTheHeartbeatTurn() {

@@ -24,6 +24,11 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
 }
 
 extension ChatMessage {
+    static let localNotePrefix = "local-"
+
+    /// A note Kazami wrote itself, such as why something was not sent, and not one made from the transcript.
+    public var isLocalNote: Bool { speaker == .note && id.hasPrefix(Self.localNotePrefix) }
+
     /// The first line to show while the message is folded, or nil when it is short enough
     /// to show whole.
     public func foldedPreview(maxCharacters: Int = 80) -> String? {

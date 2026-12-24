@@ -154,10 +154,15 @@ public enum Patrol {
         finding.text.split(separator: "\n").first.map(String.init) ?? finding.text
     }
 
+    /// The answer on one line, so a line of it is not read as a journal or log entry of its own.
+    private static func oneLine(_ answer: String) -> String {
+        answer.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
     public static func journalLine(_ finding: PatrolFinding, answer: String, at date: Date, user: String = AgentConfig.defaultCallName) -> String {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
-        return "- \(f.string(from: date)) \(user)の返事（\(finding.displayTitle)）: \(answer)（\(f.string(from: finding.at)) の提案「\(summary(finding))」）"
+        return "- \(f.string(from: date)) \(user)の返事（\(finding.displayTitle)）: \(oneLine(answer))（\(f.string(from: finding.at)) の提案「\(summary(finding))」）"
             + (answer == declineReply ? " → 却下。同じ提案を繰り返さない" : "")
     }
 
@@ -174,7 +179,7 @@ public enum Patrol {
     }
 
     public static func logLine(answered finding: PatrolFinding, answer: String, at date: Date) -> String {
-        "- \(stamp.string(from: date)) 返事「\(answer)」: \(stamp.string(from: finding.at)) の提案「\(summary(finding))」"
+        "- \(stamp.string(from: date)) 返事「\(oneLine(answer))」: \(stamp.string(from: finding.at)) の提案「\(summary(finding))」"
             + (answer == declineReply ? " → 却下。同じ提案を繰り返さない" : "")
     }
 }
