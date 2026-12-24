@@ -145,7 +145,8 @@ v0.3 bundle. The section 「文書（shared/）」 of the home's `CLAUDE.md` has
 Kazami adds the section and `shared/index.md` at launch to a home whose
 `CLAUDE.md` does not mention `shared/`. If yours does, Kazami takes that as your
 own rules and adds neither. Documents and an `index.md` that are already there
-are not changed. Kazami makes the index only when it adds the section, and also in a
+are not changed. Files the agent keeps for its own use go in `~/kazami/.kazami/<purpose>/`,
+not in `shared/`. Kazami makes the index only when it adds the section, and also in a
 folder that `shared` links to. To turn the rules off, keep the heading and write your own under it.
 
 ## Links in messages

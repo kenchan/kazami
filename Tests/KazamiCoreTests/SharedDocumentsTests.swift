@@ -118,7 +118,7 @@ import Testing
     @Test(arguments: ["作ったときは draft。verified を付けるとき、draft なら stable にする",
                       "その後に中身を直しても stable のまま",
                       "書きかけに戻るほど書き直すときだけ draft に戻す",
-                      "誤字・書式・リンク切れだけの直しや、status・verified だけの変更では変えない",
+                      "意味の変わらない誤字・書式・リンク切れだけの直しや、status・verified だけの変更では変えない",
                       "もう一度 OK をもらったら、前のものを残して足す",
                       "先に verified を付けてから直し、generated の at を verified の at より後にする",
                       "用が済んだ文書は、頼まれなければ消さずに、status を deprecated にする"])
@@ -126,8 +126,13 @@ import Testing
         #expect(Templates.sharedRules.contains(rule))
     }
 
+    @Test func filesTheRulesDidNotMakeAreLeftAlone() {
+        #expect(Templates.sharedRules.contains("shared/ にあるそれ以外のファイルは、頼まれなければ変えない・消さない（frontmatter も足さない）"))
+    }
+
     @Test func filesTheAgentKeepsForItselfGoOutsideShared() {
-        #expect(Templates.sharedRules.contains("はこのホームの .kazami/<用途の名前>/ に置く（patrol と sessions はアプリが使うので避ける）。見回り役が書ける場所は、見回りの決まりのまま変わらない"))
+        #expect(Templates.sharedRules.contains("はこのホームの .kazami/<用途の名前>/ に置く（patrol と sessions はアプリが使うので避ける）"))
+        #expect(Templates.sharedRules.contains("見回りの係と見回り役が書ける場所は、見回りの決まりのまま変わらない"))
     }
 
     @Test func theRulesHoldForAnyHome() {
