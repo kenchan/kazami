@@ -158,6 +158,15 @@ are not changed. Files the agent keeps for its own use go in `~/kazami/.kazami/<
 not in `shared/`. Kazami makes the index only when it adds the section, and also in a
 folder that `shared` links to. To turn the rules off, keep the heading and write your own under it.
 
+## Tables in messages
+
+A Markdown table (a header, a line like `|---|:-:|`, and rows) is drawn as a table, with the
+styles and links in its cells. Long cells wrap, and a table too wide for its bubble moves
+sideways. Text can be selected across cells, and copies with a tab between them. A selection
+does not go from the text around a table into it; 「テキストをコピー」 in the context menu copies the
+whole message as it was written. In a code block nothing is made a table. A table ends at the first line without a `|`.
+A message shows up to 1000 cells as tables, and the rest as text.
+
 ## Links in messages
 
 Messages can carry text from outside, so Kazami opens only web (`http`, `https`), mail,

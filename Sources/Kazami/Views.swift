@@ -501,9 +501,12 @@ struct Bubble: View {
         .modifier(BubbleGround(fill: fill))
     }
 
+    static func inline(_ text: String) -> AttributedString {
+        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+    }
+
     static func render(_ text: String, terminals: [String: String] = [:]) -> AttributedString {
-        var attributed = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
+        var attributed = inline(text)
         Linkify.apply(to: &attributed, terminals: terminals)
         return attributed
     }
@@ -584,14 +587,65 @@ extension EnvironmentValues {
     }
 }
 
-/// A message body, selectable across its paragraphs, with links that open on a click.
+/// A message body, selectable across its paragraphs, with links that open on a click. A selection
+/// ends where a table begins or ends.
 struct MessageText: View {
     let text: String
     var color: NSColor = .labelColor
     @Environment(\.terminalWords) private var terminals
 
     var body: some View {
-        SelectableText(source: text, rendered: Bubble.render(text, terminals: terminals), color: color)
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(MessageBlock.split(text).enumerated()), id: \.offset) { _, block in
+                switch block {
+                case .text(let part):
+                    SelectableText(source: text, rendered: Bubble.render(part, terminals: terminals), color: color)
+                case .table(let table):
+                    SelectableTable(source: text, rendered: table.rendered(parse: Bubble.inline) { Linkify.apply(to: &$0, terminals: terminals) },
+                                    alignments: table.alignments, color: color)
+                }
+            }
+        }
+    }
+}
+
+extension MessageTextView {
+    /// Links and selections that show on the user's own bubble, whose text is white.
+    func suit(_ color: NSColor) {
+        guard color == .white else { return }
+        selectedTextAttributes = [.backgroundColor: NSColor.white.withAlphaComponent(0.35)]
+        linkTextAttributes = [.foregroundColor: color, .underlineStyle: NSUnderlineStyle.single.rawValue, .cursor: NSCursor.pointingHand]
+    }
+}
+
+private struct SelectableTable: NSViewRepresentable {
+    let source: String
+    let rendered: [[AttributedString]]
+    let alignments: [MarkdownTable.Alignment]
+    let color: NSColor
+
+    final class Coordinator {
+        var shown: ([[AttributedString]], [MarkdownTable.Alignment], NSColor)?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> TableView { TableView() }
+
+    func updateNSView(_ view: TableView, context: Context) {
+        let openURL = context.environment.openURL
+        view.text.onOpen = { openURL($0) }
+        view.text.source = source
+        if let shown = context.coordinator.shown, shown == (rendered, alignments, color) { return }
+        context.coordinator.shown = (rendered, alignments, color)
+        view.text.suit(color)
+        let own = color == .white
+        view.show(rendered, alignments: alignments, color: color, rule: own ? .white.withAlphaComponent(0.5) : ChatPalette.rule.color,
+                  ground: own ? .white.withAlphaComponent(0.15) : ChatPalette.header.color) { LinkIcons.attachment(for: $0, color: color) }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: TableView, context: Context) -> CGSize? {
+        nsView.size(fitting: proposal.width ?? .infinity)
     }
 }
 
@@ -614,10 +668,7 @@ private struct SelectableText: NSViewRepresentable {
         view.source = source
         if let shown = context.coordinator.shown, shown == (rendered, color) { return }
         context.coordinator.shown = (rendered, color)
-        if color == .white {
-            view.selectedTextAttributes = [.backgroundColor: NSColor.white.withAlphaComponent(0.35)]
-            view.linkTextAttributes = [.foregroundColor: color, .underlineStyle: NSUnderlineStyle.single.rawValue, .cursor: NSCursor.pointingHand]
-        }
+        view.suit(color)
         view.show(MessageBody.attributed(rendered, color: color) { LinkIcons.attachment(for: $0, color: color) })
     }
 

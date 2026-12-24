@@ -3,6 +3,7 @@ import AppKit
 /// A message's text in the form the text view shows, and back to plain text.
 public enum MessageBody {
     private static let iconMark = NSAttributedString.Key("KazamiLinkIcon")
+    private static let cellMark = NSAttributedString.Key("KazamiCellEnd")
 
     /// The text with its Markdown styles as fonts, and an icon before each link that says where it leads.
     public static func attributed(_ source: AttributedString, color: NSColor, icon: (LinkKind) -> NSTextAttachment?) -> NSAttributedString {
@@ -30,11 +31,22 @@ public enum MessageBody {
         return result
     }
 
-    /// The text of a range, without the link icons.
+    /// The line break that ends a table's cell in the text view.
+    static func cellEnd(isLast: Bool, color: NSColor) -> NSAttributedString {
+        var attributes: [NSAttributedString.Key: Any] = [.font: font(for: []), .foregroundColor: color]
+        if !isLast { attributes[cellMark] = true }
+        return NSAttributedString(string: "\n", attributes: attributes)
+    }
+
+    /// The text of a range, without the link icons, and with a tab between the cells of a table's row.
     public static func plain(_ text: NSAttributedString, in range: NSRange) -> String {
         var result = ""
-        text.enumerateAttribute(iconMark, in: range) { mark, part, _ in
-            if mark == nil { result += (text.string as NSString).substring(with: part) }
+        text.enumerateAttributes(in: range) { attributes, part, _ in
+            if attributes[cellMark] != nil {
+                result += String(repeating: "\t", count: part.length)
+            } else if attributes[iconMark] == nil {
+                result += (text.string as NSString).substring(with: part)
+            }
         }
         return result
     }

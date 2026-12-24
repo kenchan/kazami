@@ -41,6 +41,10 @@ public enum ChatPalette {
     // Why not the accent color: the user may choose any, and the default blue is too dark on a dark bubble.
     public static let link = Shade(light: 0x0058C4, dark: 0x8CCBFF)
 
+    /// The lines between the rows of a table, and what is behind its header.
+    public static let rule = Shade(light: 0xB8B8BD, dark: 0x707076)
+    public static let header = Shade(light: 0xF0F0F2, dark: 0x4A4A50)
+
     public static let actions = Shade(light: 0x006C7A, dark: 0x6FD6E4)
     public static let improve = Shade(light: 0x7A35A8, dark: 0xDFB3F7)
     public static let routine = Shade(light: 0x1E6E34, dark: 0x7FDC95)
