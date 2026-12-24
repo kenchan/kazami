@@ -155,11 +155,15 @@ final class AgentSession: ObservableObject {
     }
 
     @Published private(set) var questionRecords = QuestionRecords()
+    /// The time that says which questions are too old. It moves on when one gets so.
+    // Why not the time of each drawing: the list and the bubbles are drawn at different times, and
+    // would not show the same questions.
+    @Published private var questionTime = Date()
     private var questionStore: QuestionStore { QuestionStore(home: home) }
 
     /// nil when the message offers no options.
     func questionState(of message: ChatMessage) -> QuestionState? {
-        conversation.questionState(of: message, records: questionRecords)
+        conversation.questionState(of: message, records: questionRecords, now: questionTime)
     }
 
     /// An answer from a question's own bubble. Only the latest question gets the bare answer.
@@ -185,7 +189,7 @@ final class AgentSession: ObservableObject {
     }
 
     var unanswered: Unanswered {
-        conversation.unanswered(records: questionRecords, finding: finding(of:)) { answer(for: $0) != nil }
+        conversation.unanswered(records: questionRecords, now: questionTime, finding: finding(of:)) { answer(for: $0) != nil }
     }
 
     func closeQuestions(_ ids: [String]) {
@@ -537,6 +541,10 @@ final class AgentSession: ObservableObject {
         if ticks % 10 == 0 { resolveTranscript() }
         if ticks % 50 == 1 { refreshTerminals() }
         if reload != nil, ticks % 5 == 0 { stepReload() }
+        if ticks % 5 == 0 {
+            let now = Date()
+            if conversation.questionExpires(after: questionTime, by: now) { questionTime = now }
+        }
         guard let tail else { return }
         var entries = tail.poll()
         let quiet = status?.state == "idle" || status?.state == "done"
