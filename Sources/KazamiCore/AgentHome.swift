@@ -255,6 +255,7 @@ public struct AgentHome: Sendable {
         let fm = FileManager.default
         for (path, content, executable) in [(Templates.patrolRunPath, Templates.patrolRun, false),
                                             (Templates.patrolScriptPath, Templates.patrolScript(), true),
+                                            (Templates.selfScriptPath, Templates.selfScript, true),
                                             (Templates.restartScriptPath, Templates.restartScript, true)] {
             let file = url.appendingPathComponent(path)
             if (try? String(contentsOf: file, encoding: .utf8)) != content {
@@ -607,7 +608,7 @@ enum Templates {
 
     ## 見るもの
     0. **材料の範囲**: 依頼文に範囲（昨日の分・今日の分・直近1週間）があれば、以下のどの材料もその期間のものだけを見る。無ければ直近数日分
-    1. **Claude Code の過去のセッション**: `ls -t ~/.claude/projects/*/*.jsonl | head -20` から範囲に入るもの。ユーザーの発言だけを抜く: `jq -r 'select(.type=="user" and (.message.content|type)=="string") | .message.content' <file> | grep -v '^<' | head -50`
+    1. **Claude Code の過去のセッション**: `ls -t ~/.claude/projects/*/*.jsonl | head -20` から範囲に入るもの。ユーザーの発言だけを抜く（作業中に届いた発言は attachment に入る）: `jq -r 'select(.isMeta != true) | if .type=="user" then .message.content elif .attachment.type=="queued_command" then .attachment.prompt else empty end | strings' <file> | grep -v '^<' | head -50`
     2. **Codex の過去のセッション**: `~/.codex/history.jsonl`（ユーザーの入力。1行に `session_id`・`ts`（秒）・`text`）。必要なら `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`（`type` が `response_item` で `payload.type` が `message` の行。`payload.role` が user / assistant）
     3. **Antigravity CLI（agy）の過去のセッション**: `~/.gemini/antigravity-cli/history.jsonl`（ユーザーの入力。1行に `display`・`timestamp`（ミリ秒）・`workspace`・`conversationId`）と、`sqlite3 ~/.gemini/antigravity-cli/conversation_summaries.db 'select title, preview, workspace_uris, last_modified_time from conversation_summaries order by last_modified_time desc limit 20'`。conversations/*.db の steps は protobuf なので読まない
     4. **スキル一覧**: `~/.claude/skills/*/SKILL.md` と `~/.claude/plugins/cache/*/*/*/skills/*/SKILL.md` の先頭（name と description）。ユーザー専用のワークフローのカタログとして使う
@@ -619,6 +620,7 @@ enum Templates {
     - 会話の中でユーザーが手でやっていた作業に、使える MCP やスキルがあれば、それを使うことを提案する
     - 提案は **1つだけ**。どのツールの、どのセッションで、何回見たかを添えて具体的に書く
     - patrol-log/improve.md で却下された提案、前に出した提案は、期間に関係なく出さない
+    - Kazami 自身のやり方（窓口の答え方、見回り、アプリ）を直す提案はここでは出さない。それは自己改善が受け持つ（オフなら出してよい）。patrol-log/self.md にある提案も出さない
     - 待ち・承認待ちのリマインドはここでは出さない。それは待ちの巡回が受け持つ
     - 確信が持てないもの、ユーザーの邪魔になるだけのものは出さない。迷ったら `HEARTBEAT_OK`
 

@@ -222,6 +222,17 @@ final class AgentSession: ObservableObject {
     /// Why the last switch in the settings was refused.
     @Published var routineError: String?
 
+    func setSelfImprove(_ on: Bool) {
+        var new = home.loadConfig()
+        new.heartbeat.selfImprove.turn(on: on, at: Date())
+        do {
+            try updateConfig(new)
+            routineError = nil
+        } catch {
+            routineError = error.localizedDescription
+        }
+    }
+
     func setRoutine(_ id: String, enabled: Bool) {
         do {
             try routineStore.setEnabled(id, enabled)

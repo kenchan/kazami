@@ -845,6 +845,7 @@ struct SettingsSheet: View {
             if let note = session.heartbeatNote {
                 Text(note).font(.caption).foregroundStyle(.secondary)
             }
+            SelfImproveRow(session: session)
             RoutineSettings(session: session)
             HStack {
                 Button(session.reload == nil ? "人格と記憶を読み直す" : "読み直し中…") {
@@ -868,6 +869,8 @@ struct SettingsSheet: View {
                 Button("キャンセル") { dismiss() }
                 Button("保存") {
                     do {
+                        // Why: the switches in this sheet save at once, so the draft's copy is older than what they set.
+                        draft.heartbeat = session.config.heartbeat
                         try session.updateConfig(draft)
                         dismiss()
                     } catch {
@@ -1320,6 +1323,35 @@ struct BriefingBubble: View {
     }
 
     private var selection: Set<String> { touched ? chosen : Set(recommended) }
+}
+
+struct SelfImproveRow: View {
+    @ObservedObject var session: AgentSession
+
+    var body: some View {
+        let settings = session.config.heartbeat.selfImprove
+        let status = SelfImproveStatus.load(home: session.home, settings: settings)
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Toggle(isOn: Binding(get: { settings.enabled }, set: { session.setSelfImprove($0) })) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("自己改善（提案だけ）")
+                        Text("\(settings.schedule) — Kazami の働きを振り返り、直すものを最大3つ提案する。自分では直さない")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if settings.enabled, status.stopped == nil {
+                    Button("今すぐ") { session.requestPatrol?(.selfImprove) }.controlSize(.small)
+                }
+            }
+            if settings.enabled, let why = status.stopped {
+                Text("止まっています: \(why)").font(.caption).foregroundStyle(.red)
+            } else if settings.enabled, let last = status.lastRun {
+                Text("最後に動いた時刻: \(last.formatted(date: .numeric, time: .shortened))").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
 }
 
 struct RoutineSettings: View {

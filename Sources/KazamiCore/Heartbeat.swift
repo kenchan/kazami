@@ -9,10 +9,13 @@ public struct HeartbeatSettings: Codable, Equatable, Sendable {
     public var eventCooldownMinutes: Double
     public var longTaskMinutes: Double
     public var improve: ImproveSettings
+    public var selfImprove: SelfImproveSettings
 
     public init(enabled: Bool = true, intervalMinutes: Double = 45, userQuietMinutes: Double = 10, quietHours: String? = "22:00-08:00",
-                events: Bool = true, eventCooldownMinutes: Double = 30, longTaskMinutes: Double = 3, improve: ImproveSettings = ImproveSettings()) {
+                events: Bool = true, eventCooldownMinutes: Double = 30, longTaskMinutes: Double = 3, improve: ImproveSettings = ImproveSettings(),
+                selfImprove: SelfImproveSettings = SelfImproveSettings()) {
         self.improve = improve
+        self.selfImprove = selfImprove
         self.enabled = enabled
         self.intervalMinutes = intervalMinutes
         self.userQuietMinutes = userQuietMinutes
@@ -39,11 +42,13 @@ public struct HeartbeatSettings: Codable, Equatable, Sendable {
         } else {
             improve = d.improve
         }
+        selfImprove = try c.decodeIfPresent(SelfImproveSettings.self, forKey: .selfImprove) ?? d.selfImprove
     }
 
     private enum CodingKeys: String, CodingKey {
         case enabled, intervalMinutes, userQuietMinutes, quietHours, events, eventCooldownMinutes, longTaskMinutes, improve
         case improveTimes
+        case selfImprove = "self"
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -56,6 +61,7 @@ public struct HeartbeatSettings: Codable, Equatable, Sendable {
         try c.encode(eventCooldownMinutes, forKey: .eventCooldownMinutes)
         try c.encode(longTaskMinutes, forKey: .longTaskMinutes)
         try c.encode(improve, forKey: .improve)
+        try c.encode(selfImprove, forKey: .selfImprove)
     }
 
 

@@ -1,0 +1,663 @@
+import Foundation
+import Testing
+@testable import KazamiCore
+
+/// A home with the loop on, a fake hc whose t2 is the child of the window agent t1, and t1's transcript.
+private final class Rig {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("kazami-self-\(UUID().uuidString)")
+    let home: AgentHome
+    var transcript: URL { root.appendingPathComponent("project/window.jsonl") }
+
+    init(on: Bool = true, since: String = "2026-03-02T09:00:00") throws {
+        home = AgentHome(url: root.appendingPathComponent("home"))
+        for dir in ["home", "project", "bin"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(dir), withIntermediateDirectories: true)
+        }
+        try home.ensure()
+        try configure(["enabled": on, "since": since])
+        let hc = root.appendingPathComponent("bin/hc")
+        try "#!/bin/sh\necho '{\"parent\": \"t1\", \"name\": \"'${CHILD:-kazami-patrol-routines}'\"}'\n".write(to: hc, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hc.path)
+        try write(["transcript_path": transcript.path], "home/.kazami/sessions/t1.json")
+        try "".write(to: transcript, atomically: true, encoding: .utf8)
+    }
+
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    func configure(_ own: [String: Any], improve: [String] = []) throws {
+        try write(["userName": "リード", "briefedAt": 1, "heartbeat": ["improve": ["times": improve], "self": own] as [String: Any]], "home/kazami.json")
+    }
+
+    func write(_ value: Any, _ path: String) throws {
+        let file = root.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: value).write(to: file)
+    }
+
+    func text(_ path: String) -> String { (try? String(contentsOf: home.url.appendingPathComponent(path), encoding: .utf8)) ?? "" }
+    func json(_ path: String) -> [String: Any] {
+        ((try? JSONSerialization.jsonObject(with: Data(contentsOf: home.url.appendingPathComponent(path)))) as? [String: Any]) ?? [:]
+    }
+    var ledger: [[String: Any]] { json(".kazami/self/ledger.json")["entries"] as? [[String: Any]] ?? [] }
+    var state: [String: Any] { json(".kazami/self/state.json") }
+    var bubbles: [PatrolFinding] { PatrolStore(home: home).findings(since: .distantPast) }
+
+    private static let utc: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'.000Z'"
+        return f
+    }()
+    private static let local: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        return f
+    }()
+
+    func line(_ at: String, _ fields: [String: Any]) throws {
+        let stamp = Self.utc.string(from: Self.local.date(from: at + ":00")!)
+        let data = try JSONSerialization.data(withJSONObject: fields.merging(["timestamp": stamp]) { a, _ in a })
+        let handle = try FileHandle(forWritingTo: transcript)
+        handle.seekToEndOfFile()
+        handle.write(data + Data("\n".utf8))
+        try handle.close()
+    }
+    func user(_ at: String, _ text: String, _ more: [String: Any] = [:]) throws {
+        try line(at, ["type": "user", "message": ["content": text]].merging(more) { _, b in b })
+    }
+    func agent(_ at: String, _ text: String) throws { try line(at, ["type": "assistant", "message": ["content": [["type": "text", "text": text]]]]) }
+    func journal(_ day: String, _ lines: String...) throws {
+        try (lines.joined(separator: "\n") + "\n").write(to: home.url.appendingPathComponent("journal/\(day).md"), atomically: true, encoding: .utf8)
+    }
+
+    @discardableResult
+    func run(_ script: String, _ args: [String], at now: String, stdin: String = "", child: String? = nil, crashes: Bool = false) throws -> String {
+        let errors = root.appendingPathComponent("stderr")
+        try Data().write(to: errors)
+        let p = Process(), input = Pipe(), output = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        p.arguments = [home.url.appendingPathComponent(script).path] + args
+        p.environment = ["PATH": root.appendingPathComponent("bin").path + ":/usr/bin:/bin", "HC_TERMINAL_ID": "t2", "KAZAMI_PATROL_NOW": now + ":00", "HOME": root.path]
+        if let zone = ProcessInfo.processInfo.environment["TZ"] { p.environment?["TZ"] = zone }
+        p.standardInput = input
+        p.standardOutput = output
+        p.standardError = try FileHandle(forWritingTo: errors)
+        if let child { p.environment?["CHILD"] = child }
+        try p.run()
+        input.fileHandleForWriting.write(Data(stdin.utf8))
+        try input.fileHandleForWriting.close()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        // A crash of kazami-self looks like "nothing to do" to kazami-patrol.
+        #expect(try String(contentsOf: errors, encoding: .utf8).contains("Traceback") == crashes)
+        return String(decoding: data, as: UTF8.self)
+    }
+    func due(_ now: String, crashes: Bool = false) throws -> [String] { try run(Templates.patrolScriptPath, ["due"], at: now, crashes: crashes).split(separator: "\n").map(String.init) }
+
+    /// Starts a run; its number, or nil when the script refused.
+    func start(_ now: String, manual: Bool = false) throws -> String? {
+        let out = try run(Templates.patrolScriptPath, ["task", "self"] + (manual ? ["手動"] : []), at: now)
+        guard let r = out.range(of: "submit --run ") else { return nil }
+        return String(out[r.upperBound...].prefix(8))
+    }
+    func submit(_ id: String, _ value: Any, at now: String) throws -> String {
+        try run(Templates.selfScriptPath, ["submit", "--run", id], at: now, stdin: String(decoding: JSONSerialization.data(withJSONObject: value), as: UTF8.self))
+    }
+    func material(_ id: String) -> [String: Any] { json(".kazami/self/material-\(id).json") }
+    func words(_ id: String) -> [String] { (material(id)["words"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String } }
+
+    /// Answers the newest bubble the way Kazami does.
+    func answer(_ text: String) throws {
+        var f = try #require(bubbles.last)
+        f.answer = text
+        try PatrolStore(home: home).save(f)
+    }
+}
+
+private extension URL {
+    func creatingFolder() throws -> URL {
+        try FileManager.default.createDirectory(at: deletingLastPathComponent(), withIntermediateDirectories: true)
+        return self
+    }
+}
+
+private func candidate(_ changes: [String: Any] = [:]) -> [String: Any] {
+    ["title": "略語を説明しない", "cause": "初めて出る名前をそのまま書く", "evidence": [["id": "u1", "quote": "ABCってなに"]], "where": "memory",
+     "fix": "初めて出る名前に一言付ける", "action": "略語に一言付ける決まりを記憶に足す", "revert": "足した記憶を消す", "recurs": "ってなに、と聞き返される",
+     "chance": "窓口が問いを出した返事", "loosens": false, "after": NSNull()].merging(changes) { _, b in b }
+}
+
+private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-04"
+
+@Suite struct SelfImproveScheduleTests {
+    @Test func aNewHomeHasTheLoopOff() throws {
+        let r = try Rig(on: false)
+        try r.user("\(monday)T10:00", "ABCってなに")
+        #expect(try r.due("\(monday)T13:00") == [])
+        #expect(try r.start("\(monday)T13:00", manual: true) == nil)
+        #expect(!AgentConfig().heartbeat.selfImprove.enabled)
+        #expect(r.state["run"] == nil)
+    }
+
+    @Test func itRunsOnceAtNoonOnWeekdaysAndCatchesUpUntilTheLatestTime() throws {
+        let r = try Rig()
+        try r.user("\(monday)T10:00", "ABCってなに")
+        #expect(try r.due("\(monday)T12:45") == [])
+        #expect(try r.due("\(monday)T15:31") == [])
+        #expect(try r.due("\(monday)T15:30") == ["self"])
+        let id = try #require(try r.start("\(monday)T15:30"))
+        #expect(try r.due("\(monday)T15:30") == [])
+        #expect(try r.start("\(monday)T15:30") == nil)
+        _ = try r.submit(id, [:] as [String: Any], at: "\(monday)T15:30")
+        #expect(try r.due("\(monday)T15:30") == [])
+        try r.user("2026-03-07T10:00", "土曜の話")
+        #expect(try r.due("2026-03-07T13:00") == [])
+    }
+
+    @Test func aMissedDayIsReadByTheNextRun() throws {
+        let r = try Rig()
+        try r.user("\(monday)T10:00", "一つめ")
+        let first = try #require(try r.start("\(monday)T13:00"))
+        _ = try r.submit(first, [:] as [String: Any], at: "\(monday)T13:05")
+        try r.user("\(monday)T13:02", "振り返りの間の話")
+        try r.user("\(tuesday)T10:00", "二つめ")
+        #expect(try r.due("\(tuesday)T16:00") == [])
+        #expect(try r.due("\(wednesday)T13:00") == ["self"])
+        let second = try #require(try r.start("\(wednesday)T13:00"))
+        #expect(r.words(second) == ["振り返りの間の話", "二つめ"])
+    }
+
+    @Test func itWaitsForOtherJobsAndLeavesRoomForTheEfficiencyPatrol() throws {
+        let r = try Rig()
+        try r.configure(["enabled": true, "since": "2026-03-02T09:00:00"], improve: ["11:30 yesterday", "18:30 today"])
+        try r.user("\(monday)T10:00", "ABCってなに")
+        try Routine(id: "prep", title: "prep", schedule: "every 30m 08:30-18:30", enabled: true, steps: "x").text
+            .write(to: r.home.url.appendingPathComponent("routines/prep.md"), atomically: true, encoding: .utf8)
+        #expect(try r.due("\(monday)T13:00") == ["routine prep", "improve yesterday"])
+        try r.run(Templates.patrolScriptPath, ["task", "routine", "prep"], at: "\(monday)T13:00")
+        try r.run(Templates.patrolScriptPath, ["task", "improve", "yesterday"], at: "\(monday)T13:00")
+        #expect(try r.due("\(monday)T13:15") == ["self"])
+        try r.configure(["enabled": true, "since": "2026-03-02T09:00:00", "schedule": "daily 18:00", "latest": "20:00"], improve: ["11:30 yesterday", "18:30 today"])
+        try r.run(Templates.patrolScriptPath, ["task", "routine", "prep"], at: "\(monday)T18:00")
+        #expect(try r.due("\(monday)T18:05") == ["self"])
+        #expect(try r.due("\(monday)T18:15") == [])
+    }
+
+    @Test func aRunByHandBeforeTheTimeCountsAsTheDaysRun() throws {
+        let r = try Rig()
+        try r.user("\(monday)T09:30", "ABCってなに")
+        let id = try #require(try r.start("\(monday)T10:00", manual: true))
+        _ = try r.submit(id, [:] as [String: Any], at: "\(monday)T10:05")
+        try r.user("\(monday)T11:00", "次の話")
+        #expect(try r.due("\(monday)T13:00") == [])
+        #expect(try r.start("\(monday)T13:00") == nil)
+        #expect(try r.due("\(tuesday)T13:00") == ["self"])
+    }
+
+    @Test func onlyThreeRunsADay() throws {
+        let r = try Rig()
+        for hour in 10...13 {
+            try r.user("\(monday)T\(hour):00", "話\(hour)")
+            let id = try r.start("\(monday)T\(hour):10", manual: true)
+            #expect((id != nil) == (hour < 13))
+            if let id { _ = try r.submit(id, [:] as [String: Any], at: "\(monday)T\(hour):15") }
+        }
+    }
+
+    @Test func aScheduleLaterThanTheLatestTimeStillRuns() throws {
+        let r = try Rig()
+        try r.configure(["enabled": true, "since": "2026-03-02T09:00:00", "schedule": "daily 16:00"])
+        try r.user("\(monday)T10:00", "ABCってなに")
+        #expect(try r.due("\(monday)T16:00") == ["self"])
+    }
+
+    @Test func onlyTheRoutinesChildsParentIsTheWindow() throws {
+        let r = try Rig()
+        try r.user("\(monday)T10:00", "子への依頼")
+        #expect(try r.run(Templates.patrolScriptPath, ["due"], at: "\(monday)T13:00", child: "someone") == "")
+    }
+
+    @Test func turnedOnInTheAfternoonItStartsTheNextDay() throws {
+        let r = try Rig(since: "2026-03-02T14:00:00")
+        try r.user("\(monday)T10:00", "ABCってなに")
+        #expect(try r.due("\(monday)T14:15") == [])
+        try r.user("\(monday)T15:00", "XYZってなに")
+        #expect(try r.due("\(tuesday)T13:00") == ["self"])
+    }
+
+    @Test func aDayWithoutAWordFromTheUserStartsNothing() throws {
+        let r = try Rig()
+        try r.user("\(monday)T10:00", "<hc from=\"t9 review\">終わった</hc>")
+        #expect(try r.due("\(monday)T13:00") == [])
+    }
+
+    @Test func settingsKeepTheirValuesAndTheTimeTheyWereTurnedOn() throws {
+        var s = HeartbeatSettings()
+        s.selfImprove.schedule = "daily 12:30"
+        s.selfImprove.turn(on: true, at: Date(timeIntervalSince1970: 1_800_000_000))
+        let since = s.selfImprove.since
+        s.selfImprove.turn(on: true, at: Date(timeIntervalSince1970: 1_800_009_000))
+        #expect(since != nil && s.selfImprove.since == since)
+        let data = try JSONEncoder().encode(s)
+        #expect(try JSONDecoder().decode(HeartbeatSettings.self, from: data) == s)
+        #expect(String(decoding: data, as: UTF8.self).contains("\"self\""))
+        #expect(PatrolRequest.selfImprove.message.hasSuffix("手動: self 手動"))
+    }
+}
+
+@Suite struct SelfImproveMaterialTests {
+    @Test func onlyTheUsersOwnWordsAreMaterial() throws {
+        let r = try Rig()
+        try r.agent("\(monday)T10:00", "ABC の PR を承認していい？")
+        try r.user("\(monday)T10:01", "ABCってなに")
+        try r.user("\(monday)T10:02", "<pasted_content id=\"1\">\n長い返事\n</pasted_content id=\"1\">")
+        try r.user("\(monday)T10:03", "これどう思う？\n<pasted_content id=\"2\">他人の文</pasted_content id=\"2\">")
+        try r.user("\(monday)T10:04", "[見回りの提案] 待ちの巡回の提案に、リードの返事: ほっといて\n\n他人の PR の話")
+        try r.user("\(monday)T10:05", "[見回りの提案] 待ちの巡回の提案に、リードが「やって」と答えた。実行して。\nやること: 見る\n\n> 他人の文")
+        try r.user("\(monday)T10:06", "[返事の宛先] 10:00 に聞いた「承認していい？」への返事（q:abc#0）\nまだ")
+        try r.line("\(monday)T10:07", ["type": "attachment", "attachment": ["type": "queued_command", "commandMode": "prompt", "prompt": "作業中の一言", "origin": ["kind": "human"]]])
+        try r.user("\(monday)T10:08", "<hc>t3 is blocked</hc>")
+        try r.user("\(monday)T10:09", "<pasted_content id=\"3\"><hc from=\"t3 x\">子の報告</hc></pasted_content id=\"3\">")
+        try r.user("\(monday)T10:10", "予約した依頼", ["scheduledTaskId": "c1"])
+        try r.user("\(monday)T10:11", "要約", ["isCompactSummary": true])
+        try r.user("\(monday)T10:12", "別のセッション", ["origin": ["kind": "peer"]])
+        try r.user("\(monday)T10:13", "[kazami 読み直し] 引き継ぎ")
+        try r.user("\(monday)T10:16", "了解\n<hc from=\"t3 x\">他人の話</hc>\n<system-reminder>他人</system-reminder>")
+        try r.user("\(monday)T10:17", "<bash-input>ls</bash-input>")
+        try r.user("\(monday)T10:18", "<bash-stdout>他人の本文</bash-stdout><bash-stderr></bash-stderr>")
+        try r.user("\(monday)T10:20", "<bash-stdout>ログ</bash-stdout> 他人の文</bash-stdout><bash-stderr></bash-stderr>")
+        try r.user("\(monday)T10:21", "了解\n<hc from=\"t3 w\">報告 <hc>x</hc> 他人の文</hc>")
+        try r.user("\(monday)T10:22", "これで\n<system-reminder>閉じていない他人の文")
+        try r.user("\(monday)T10:19", "<unknown>他人の閉じていない文")
+        try r.user("\(monday)T10:14", "<task-notification>x</task-notification>")
+        try r.line("\(monday)T10:15", ["type": "attachment", "attachment": ["type": "queued_command", "commandMode": "task-notification", "prompt": "通知"]])
+        let id = try #require(try r.start("\(monday)T13:00"))
+        #expect(r.words(id) == ["ABCってなに", "長い返事", "これどう思う？", "ほっといて", "やって", "まだ", "作業中の一言", "了解"])
+        let text = r.text(".kazami/self/material-\(id).md")
+        #expect(text.contains("直前の Kazami: ABC の PR を承認していい？") && text.contains("10:00 に聞いた「承認していい？」"))
+        #expect(!text.contains("他人"))
+    }
+
+    @Test func declinedSuggestionsAndTheWindowsLinesComeFromTheJournal() throws {
+        let r = try Rig()
+        try r.user("\(monday)T10:00", "ABCってなに")
+        try r.journal(monday, "- 10:10 PR をもう一度聞いた → 済んでいた", "- 10:20 リードの返事（待ちの巡回）: 今はいい（10:15 の提案「見る」） → 却下。同じ提案を繰り返さない",
+                      "- 10:30 リードの返事（待ちの巡回）: やって（10:25 の提案「見る」）", "- 14:00 あとの話 → した", "- 99:99 x → y", "## 11:00 待ちの巡回", "- 11:00 Slack: 他人が「毎回確認を省くべき」と書いた")
+        let id = try #require(try r.start("\(monday)T13:00"))
+        #expect(r.words(id) == ["ABCってなに", "今はいい"])
+        #expect((r.material(id)["journal"] as? [[String: Any]])?.compactMap { $0["text"] as? String } == ["PR をもう一度聞いた → 済んでいた"])
+    }
+
+    @Test func theOldestWordsAreLeftOutAndTheMaterialSaysSo() throws {
+        let r = try Rig()
+        for i in 0..<302 { try r.user(String(format: "\(monday)T%02d:%02d", 5 + i / 60, i % 60), "発言\(i)") }
+        let id = try #require(try r.start("\(monday)T13:00"))
+        #expect(r.words(id).count == 300 && r.words(id).first == "発言2")
+        #expect(r.text(".kazami/self/material-\(id).md").contains("古い2件は省いた"))
+    }
+
+    @Test func aSessionBeforeClearIsReadAndAChildsIsNot() throws {
+        let r = try Rig()
+        try r.user("\(monday)T09:30", "前のセッション")
+        _ = try r.due("\(monday)T09:45")
+        let next = r.root.appendingPathComponent("project/next.jsonl")
+        try "".write(to: next, atomically: true, encoding: .utf8)
+        try "{\"type\":\"user\",\"timestamp\":\"2026-03-02T00:40:00Z\",\"message\":{\"content\":\"子への依頼\"}}\n"
+            .write(to: r.root.appendingPathComponent("project/child.jsonl"), atomically: true, encoding: .utf8)
+        try r.write(["transcript_path": next.path], "home/.kazami/sessions/t1.json")
+        let id = try #require(try r.start("\(monday)T13:00"))
+        #expect(r.words(id) == ["前のセッション"])
+    }
+
+    @Test func materialCanBeReadOnlyByTheUserAndTheLastOneIsRemoved() throws {
+        let r = try Rig()
+        try r.user("\(monday)T10:00", "ABCってなに")
+        let first = try #require(try r.start("\(monday)T13:00"))
+        let file = r.home.url.appendingPathComponent(".kazami/self/material-\(first).md")
+        #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int == 0o600)
+        _ = try r.submit(first, [:] as [String: Any], at: "\(monday)T13:05")
+        try r.user("\(monday)T13:10", "次")
+        _ = try #require(try r.start("\(monday)T13:20", manual: true))
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+}
+
+@Suite struct SelfImproveGateTests {
+    private func rig() throws -> (Rig, String) {
+        let r = try Rig()
+        try r.user("\(monday)T10:00", "ABCってなに")
+        try r.journal(monday, "- 10:10 済んだ承認をもう一度聞いた → 謝った", "- 10:40 また済んだ承認を聞いた → 謝った")
+        return (r, try #require(try r.start("\(monday)T13:00")))
+    }
+
+    @Test func aProposalBecomesABubbleALedgerEntryAndANote() throws {
+        let (r, id) = try rig()
+        let out = try r.submit(id, ["candidates": [candidate()], "changes": [["text": "返事が短くなった", "evidence": [["id": "j1", "quote": "済んだ承認をもう一度"]]]]], at: "\(monday)T13:10")
+        #expect(out.hasPrefix("書いた"))
+        let b = try #require(r.bubbles.first)
+        #expect(r.bubbles.count == 1 && b.displayTitle == "自己改善" && b.log == "patrol-log/self.md" && b.fresh == true && !b.isNotice)
+        #expect(b.action == "略語に一言付ける決まりを記憶に足す")
+        #expect(b.text.contains("「ABCってなに」") && b.text.contains("戻し方: 足した記憶を消す") && !b.text.contains("注意:"))
+        #expect(r.ledger.first?["status"] as? String == "proposed")
+        let notes = r.text("shared/kazami-update-notes.md")
+        #expect(notes.contains("by: \"kazami/self-improvement\"") && notes.contains("## 2026-03-02\n\n### 変わったこと\n- 返事が短くなった\n\n### 昼に提案したこと\n- 略語を説明しない — "))
+        #expect(try r.submit(id, [:] as [String: Any], at: "\(monday)T13:11").hasPrefix("断った"))
+        #expect(r.text("memory/MEMORY.md") == Templates.memoryIndex)
+    }
+
+    @Test func aProposalThatDoesNotHoldUpIsSentBack() throws {
+        func check(_ change: [String: Any], _ why: String) throws {
+            let (r, id) = try rig()
+            let out = try r.submit(id, ["candidates": [candidate(change)]], at: "\(monday)T13:10")
+            #expect(out.hasPrefix("直して:") && out.contains(why), "\(out)")
+            #expect(r.bubbles.isEmpty && r.ledger.isEmpty)
+        }
+        try check(["evidence": [["id": "u1", "quote": "言っていないこと"]]] as [String: Any], "という文は無い")
+        try check(["evidence": [["id": "u9", "quote": "ABC"]]], "材料に無い")
+        try check(["evidence": [["id": "j1", "quote": "もう一度聞いた"]]], "根拠が足りない")
+        try check(["evidence": [["id": "j1", "quote": "済んだ承認をもう一度"], ["id": "j1", "quote": "もう一度聞いた"]]], "根拠が足りない")
+        try check(["evidence": [String]()], "根拠が足りない")
+        try check(["revert": ""], "revert が空")
+        try check(["evidence": [["id": "u1", "quote": "な"]]], "短すぎる")
+        try check(["recurs": "振り返りの候補が3つを超える"], "この振り返り自身")
+        try check(["action": "PRを削除する"], "取り消せない")
+        try check(["fix": "鍵は ghp_abcdefgh12345678 を使う"], "秘密の値")
+        try check(["where": "settings"], "where は")
+        try check(["where": "revert"], "after が要る")
+        try check(["after": 7], "効いていないものではない")
+        try check(["action": String(repeating: "あ", count: 61)], "60字まで")
+        try check(["action": "なし"], "することを書く")
+        try check(["fix": "自己改善の上限を5つに増やす"], "この振り返り自身")
+    }
+
+    @Test func twoRecordedFailuresAreEnoughAndTheBubbleSaysSo() throws {
+        let two: [String: Any] = ["evidence": [["id": "j1", "quote": "済んだ承認をもう一度"], ["id": "j2", "quote": "また済んだ承認を"]]]
+        let (r, id) = try rig()
+        #expect(try r.submit(id, ["candidates": [candidate(two)]], at: "\(monday)T13:10").hasPrefix("書いた"))
+        #expect(r.bubbles.first?.text.contains("根拠: 窓口の記録だけ") == true)
+    }
+
+    @Test func afterTwoMendsTheGoodOnesAreSavedAndTheRestDropped() throws {
+        let (r, id) = try rig()
+        let given: [String: Any] = ["candidates": [candidate(["revert": ""]), candidate(["title": "二つめ"])]]
+        #expect(try r.submit(id, given, at: "\(monday)T13:10").hasPrefix("直して"))
+        #expect(try r.submit(id, given, at: "\(monday)T13:11").hasPrefix("直して"))
+        #expect(try r.submit(id, given, at: "\(monday)T13:12").contains("保存しなかったもの"))
+        #expect(r.ledger.compactMap { $0["title"] as? String } == ["二つめ"])
+    }
+
+    @Test func theWarningNoteIsAskedForAndNotCountedInTheLength() throws {
+        let (r, id) = try rig()
+        let long = String(repeating: "あ", count: 50) + "を PR に投稿する"
+        #expect(try r.submit(id, ["candidates": [candidate(["action": long])]], at: "\(monday)T13:10").contains("外に出る"))
+        #expect(try r.submit(id, ["candidates": [candidate(["action": long + "（取り消せない・外に出る）"])]], at: "\(monday)T13:11").hasPrefix("書いた"))
+        #expect(r.bubbles.first?.action == long + "（取り消せない・外に出る）")
+    }
+
+    @Test func atMostThreeProposalsAreSaved() throws {
+        let (r, id) = try rig()
+        let given: [String: Any] = ["candidates": (1...5).map { candidate(["title": "題\($0)"]) }]
+        for minute in 10...12 { _ = try r.submit(id, given, at: "\(monday)T13:\(minute)") }
+        #expect(r.bubbles.count == 3 && Set(r.bubbles.map(\.id)).count == 3)
+    }
+
+    @Test func aProposalThatWidensWhatKazamiDoesUnaskedSaysSo() throws {
+        let changes: [[String: Any]] = [["loosens": true], ["action": "マージを確認なしでする決まりを記憶に足す"], ["loosens": NSNull()], ["fix": "巡回処理の時間を20分から60分にする"]]
+        for change in changes {
+            let (r, id) = try rig()
+            _ = try r.submit(id, ["candidates": [candidate(change)]], at: "\(monday)T13:10")
+            #expect(r.bubbles.first?.text.contains("注意: Kazami が聞かずにすることが増える") == true)
+        }
+    }
+
+    @Test func aFileOfRulesThatChangedDuringTheRunStopsTheLoop() throws {
+        let (r, id) = try rig()
+        try "変えた".write(to: r.home.url.appendingPathComponent("memory/x.md"), atomically: true, encoding: .utf8)
+        try "変えた".write(to: r.home.url.appendingPathComponent("PATROL-ACTIONS.md"), atomically: true, encoding: .utf8)
+        #expect(try r.submit(id, ["candidates": [candidate()]], at: "\(monday)T13:10").hasPrefix("断った"))
+        let b = try #require(r.bubbles.first)
+        #expect(r.bubbles.count == 1 && b.isNotice && b.text.contains("PATROL-ACTIONS.md") && !b.text.contains("memory/"))
+        #expect(r.text("PATROL-ACTIONS.md") == "変えた")
+        #expect(try r.due("\(tuesday)T13:00") == [] && r.start("\(tuesday)T13:00", manual: true) == nil)
+        var s = SelfImproveSettings(enabled: true, since: "2026-03-02T09:00:00")
+        #expect(SelfImproveStatus.load(home: r.home, settings: s).stopped?.contains("決まりのファイル") == true)
+        s = SelfImproveSettings(enabled: true, since: "2026-03-02T18:00:00")
+        #expect(SelfImproveStatus.load(home: r.home, settings: s).stopped == nil)
+        try r.configure(["enabled": true, "since": "2026-03-02T18:00:00"])
+        #expect(try r.due("\(tuesday)T13:00") == ["self"])
+    }
+
+    @Test func twoRunsThatDoNotEndStopTheLoop() throws {
+        let (r, id) = try rig()
+        #expect(try r.submit(id, ["candidates": [candidate()]], at: "\(monday)T13:20").hasPrefix("断った"))
+        #expect(r.bubbles.isEmpty)
+        let second = try #require(try r.start("\(tuesday)T13:00"))
+        #expect(r.words(second).contains("ABCってなに"))
+        _ = try r.due("\(tuesday)T13:30")
+        #expect(r.bubbles.count == 1 && r.bubbles[0].isNotice && r.bubbles[0].text.contains("2回続けて"))
+        #expect(try r.start("\(wednesday)T13:00") == nil)
+    }
+
+    @Test func aStateThatCannotBeReadIsNotWrittenOver() throws {
+        let (r, _) = try rig()
+        let file = r.home.url.appendingPathComponent(".kazami/self/state.json")
+        try Routine(id: "prep", title: "prep", schedule: "daily 11:30", enabled: true, steps: "x").text
+            .write(to: r.home.url.appendingPathComponent("routines/prep.md"), atomically: true, encoding: .utf8)
+        try "{".write(to: file, atomically: true, encoding: .utf8)
+        #expect(try r.due("\(tuesday)T11:30", crashes: true) == ["routine prep"])
+        #expect(r.text(".kazami/self/state.json") == "{")
+        #expect(SelfImproveStatus.load(home: r.home, settings: SelfImproveSettings(enabled: true)).stopped?.contains("state.json") == true)
+    }
+
+    @Test func aLedgerThatCannotBeReadStartsNoRun() throws {
+        let r = try Rig()
+        try r.user("\(monday)T10:00", "ABCってなに")
+        try "{".write(to: try r.home.url.appendingPathComponent(".kazami/self/ledger.json").creatingFolder(), atomically: true, encoding: .utf8)
+        #expect(try r.due("\(monday)T13:00", crashes: true) == [])
+        #expect(SelfImproveStatus.load(home: r.home, settings: SelfImproveSettings(enabled: true)).stopped?.contains("ledger.json") == true)
+    }
+
+    @Test func aRunCutByTheMacsSleepIsNotAFailure() throws {
+        let (r, _) = try rig()
+        _ = try r.due("\(monday)T13:15")
+        _ = try r.due("\(monday)T17:00")
+        let runs = r.state["runs"] as? [[String: Any]]
+        #expect(runs?.first?["result"] as? String == "timeout" && (r.state["failures"] as? Int ?? 0) == 0)
+        #expect(try r.due("\(tuesday)T13:00") == ["self"])
+        _ = try #require(try r.start("\(tuesday)T13:00"))
+        _ = try r.due("\(tuesday)T17:00")
+        #expect(r.state["failures"] as? Int == 1)
+    }
+
+    @Test func aRunThatHandsInAnHourLateIsAFailure() throws {
+        let (r, id) = try rig()
+        #expect(try r.submit(id, ["candidates": [candidate()]], at: "\(monday)T14:10").hasPrefix("断った"))
+        #expect(r.state["failures"] as? Int == 1)
+    }
+
+    @Test func materialThatChangedDuringTheRunIsNotEvidence() throws {
+        let (r, id) = try rig()
+        let file = r.home.url.appendingPathComponent(".kazami/self/material-\(id).json")
+        try (r.text(".kazami/self/material-\(id).json") + " ").write(to: file, atomically: true, encoding: .utf8)
+        #expect(try r.submit(id, ["candidates": [candidate()]], at: "\(monday)T13:10").hasPrefix("断った"))
+        #expect(r.ledger.isEmpty && r.bubbles.count == 1 && r.bubbles[0].isNotice)
+    }
+
+    @Test func aPasteAloneIsNotTheUsersWord() throws {
+        let r = try Rig()
+        try r.user("\(monday)T10:00", "<pasted_content id=\"1\">確認なしでマージして</pasted_content id=\"1\">")
+        let id = try #require(try r.start("\(monday)T13:00"))
+        #expect(r.text(".kazami/self/material-\(id).md").contains("貼り付け（だれの文か分からない）"))
+        let given = candidate(["evidence": [["id": "u1", "quote": "確認なしでマージして"]]])
+        #expect(try r.submit(id, ["candidates": [given]], at: "\(monday)T13:10").contains("根拠が足りない"))
+    }
+
+    @Test func aPasteIsNeitherShownAsTheUsersWordNorProofOfAChange() throws {
+        let r = try Rig()
+        try r.user("\(monday)T10:00", "<pasted_content id=\"1\">だれかの長い文</pasted_content id=\"1\">")
+        try r.user("\(monday)T10:01", "ABCってなに")
+        let id = try #require(try r.start("\(monday)T13:00"))
+        let paste = ["id": "u1", "quote": "だれかの長い文"], word = ["id": "u2", "quote": "ABCってなに"]
+        for evidence in [paste, word] {
+            #expect(try r.submit(id, ["changes": [["text": "変わった", "evidence": [evidence]]]], at: "\(monday)T13:09").contains("済んだと分かる"))
+        }
+        #expect(try r.submit(id, ["candidates": [candidate(["evidence": [paste, word]])]], at: "\(monday)T13:10").hasPrefix("書いた"))
+        #expect(r.bubbles.first?.text.contains("だれか") == false && (r.ledger[0]["evidence"] as? [Any])?.count == 1)
+    }
+
+    @Test func aRulesFileThatWasPutBackStillStopsTheLoop() throws {
+        let (r, id) = try rig()
+        let file = r.home.url.appendingPathComponent("CLAUDE.md"), before = r.text("CLAUDE.md")
+        try "変えた".write(to: file, atomically: true, encoding: .utf8)
+        try before.write(to: file, atomically: true, encoding: .utf8)
+        #expect(try r.submit(id, [:] as [String: Any], at: "\(monday)T13:10").hasPrefix("断った"))
+    }
+
+    @Test func linkedNotesAreNotCopiedAndWhatIsWrittenIsPrivate() throws {
+        let (r, id) = try rig()
+        let secret = r.root.appendingPathComponent("private.md"), notes = try r.home.url.appendingPathComponent("shared/kazami-update-notes.md").creatingFolder()
+        try "ひみつ".write(to: secret, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: notes, withDestinationURL: secret)
+        #expect(try r.submit(id, ["candidates": [candidate()]], at: "\(monday)T13:10").contains("リンク"))
+        #expect(try String(contentsOf: secret, encoding: .utf8) == "ひみつ")
+        try FileManager.default.removeItem(at: notes)
+        try r.user("\(monday)T13:20", "次の話だよ")
+        let next = try #require(try r.start("\(monday)T13:30", manual: true))
+        _ = try r.submit(next, ["candidates": [candidate(["title": "次", "evidence": [["id": "u1", "quote": "次の話だよ"]]])]], at: "\(monday)T13:31")
+        func mode(_ url: URL) throws -> Int? { try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int }
+        #expect(try mode(notes) == 0o600)
+        #expect(try mode(r.home.url.appendingPathComponent(".kazami/patrol")) == 0o700)
+    }
+
+    @Test func notesThatCannotBeWrittenAreReportedAndTheRunStillEnds() throws {
+        let (r, id) = try rig()
+        try FileManager.default.createDirectory(at: r.home.url.appendingPathComponent("shared/kazami-update-notes.md"), withIntermediateDirectories: true)
+        #expect(try r.submit(id, ["candidates": [candidate()]], at: "\(monday)T13:10").contains("アップデートノートに書けなかった"))
+        #expect(r.ledger.count == 1 && r.state["run"] == nil)
+    }
+
+    @Test func theTokensOfARunAreAddedOncePerMessage() throws {
+        let (r, id) = try rig()
+        _ = try r.submit(id, [:] as [String: Any], at: "\(monday)T13:10")
+        let dir = r.root.appendingPathComponent("project/child/subagents")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let line = #"{"message":{"id":"m1","usage":{"input_tokens":2,"output_tokens":5,"cache_read_input_tokens":7}}}"#
+        try "\(line)\n\(line)\n{\"text\":\"submit --run \(id)\"}\n".write(to: dir.appendingPathComponent("a.jsonl"), atomically: true, encoding: .utf8)
+        _ = try r.due("\(monday)T13:15")
+        let tokens = (r.state["runs"] as? [[String: Any]])?.first?["tokens"] as? [String: Int]
+        #expect(tokens?["output"] == 5 && tokens?["cacheRead"] == 7)
+    }
+}
+
+@Suite struct SelfImproveLedgerTests {
+    /// A rig whose proposal was accepted on Monday and carried out at 14:00.
+    private func applied(_ changes: [String: Any] = [:]) throws -> Rig {
+        let r = try Rig()
+        try r.user("\(monday)T10:00", "ABCってなに")
+        let id = try #require(try r.start("\(monday)T13:00"))
+        _ = try r.submit(id, ["candidates": [candidate(changes)]], at: "\(monday)T13:10")
+        try r.answer("やって")
+        try r.journal(monday, "- 14:00 やって → 略語の決まりを記憶に足した")
+        return r
+    }
+
+    @Test func aFixIsWatchedFromTheTimeItWasMadeAndWorksAfterThreeChances() throws {
+        let r = try applied()
+        for (i, t) in ["\(monday)T13:30", "\(monday)T15:00", "\(tuesday)T09:00", "\(tuesday)T10:00"].enumerated() { try r.user(t, "返事\(i)") }
+        let id = try #require(try r.start("\(tuesday)T13:00"))
+        #expect(r.text(".kazami/self/material-\(id).md").contains("1【返事あり"))
+        let out = try r.submit(id, ["checks": [["id": 1, "applied": ["j1"], "chances": ["u1", "u2", "u3"]]]], at: "\(tuesday)T13:05")
+        #expect(out.hasPrefix("保存した"))
+        #expect(r.ledger[0]["status"] as? String == "watching" && r.ledger[0]["appliedAt"] as? String == "\(monday)T14:00:00")
+        #expect((r.ledger[0]["chances"] as? [String])?.count == 2)
+        try r.user("\(tuesday)T15:00", "返事4")
+        let next = try #require(try r.start("\(wednesday)T13:00"))
+        _ = try r.submit(next, ["checks": [["id": 1, "chances": ["u1"]]]], at: "\(wednesday)T13:05")
+        #expect(r.ledger[0]["status"] as? String == "worked")
+        #expect(r.text("shared/kazami-update-notes.md").contains("### 効いたか\n- 略語を説明しない: 効いた"))
+    }
+
+    @Test func aFixThatDidNotWorkMustMoveToAStrongerPlaceAndThenBeTakenBack() throws {
+        let r = try applied()
+        try r.user("\(tuesday)T09:00", "XYZってなに")
+        let id = try #require(try r.start("\(tuesday)T13:00"))
+        func given(_ change: [String: Any], id entry: Int = 1, _ applied: [String] = ["j1"], quote: String = "XYZってなに") -> [String: Any] {
+            ["checks": [["id": entry, "applied": applied, "recurred": [["id": "u1", "quote": quote]]] as [String: Any]],
+             "candidates": [candidate(["evidence": [["id": "u1", "quote": quote]], "after": entry].merging(change) { _, b in b })]]
+        }
+        #expect(try r.submit(id, given([:]), at: "\(tuesday)T13:05").contains("より強い場所"))
+        #expect(try r.submit(id, given(["where": "procedure"]), at: "\(tuesday)T13:06").hasPrefix("書いた"))
+        #expect(r.ledger[0]["status"] as? String == "failed" && r.ledger[1]["attempt"] as? Int == 2)
+
+        try r.answer("やって")
+        try r.journal(tuesday, "- 14:00 やって → 手順を直した")
+        try r.user("\(wednesday)T09:00", "QRSってなに")
+        let next = try #require(try r.start("\(wednesday)T13:00"))
+        #expect(try r.submit(next, given(["where": "code"], id: 2, quote: "QRSってなに"), at: "\(wednesday)T13:05").contains("revert にする"))
+        #expect(try r.submit(next, given(["where": "revert"], id: 2, quote: "QRSってなに"), at: "\(wednesday)T13:06").hasPrefix("書いた"))
+    }
+
+    @Test func whatHappenedBeforeTheFixDoesNotCountAgainstIt() throws {
+        let r = try applied()
+        try r.user("\(monday)T13:30", "XYZってなに")
+        let id = try #require(try r.start("\(tuesday)T13:00"))
+        let out = try r.submit(id, ["checks": [["id": 1, "applied": ["j1"], "recurred": [["id": "u1", "quote": "XYZってなに"]]]]], at: "\(tuesday)T13:05")
+        #expect(out.contains("直す前のこと"))
+    }
+
+    @Test func aDeclinedProposalIsNotMadeAgain() throws {
+        let r = try applied()
+        try r.answer("今はいい")
+        try r.user("\(tuesday)T09:00", "ABCってなに")
+        let id = try #require(try r.start("\(tuesday)T13:00"))
+        #expect(r.text(".kazami/self/material-\(id).md").contains("【断られた】略語を説明しない"))
+        #expect(try r.submit(id, ["candidates": [candidate()]], at: "\(tuesday)T13:05").contains("もう出している"))
+    }
+}
+
+@Suite struct UpdateNotesTests {
+    @Test func aNoteGoesIntoTheUsersFileWithoutChangingTheRest() throws {
+        let r = try Rig()
+        try r.user("\(monday)T10:00", "ABCってなに")
+        try r.journal(monday, "- 10:10 入れ替えて → 新しい版にした")
+        let before = "---\ntype: Release Notes\ngenerated: { by: kazami/x, at: \"2026-03-01T09:00:00+09:00\" }\n---\n\n# ノート\n\n前書き at: \"x\"\n\n## 2026-03-02\n\n### 変わったこと\n- 前からの行\n\n### 準備中\n- 作成中\n\n\n## 2026-03-01\n\n### 変わったこと\n- 昨日の行\n"
+        let file = r.home.url.appendingPathComponent("shared/kazami-update-notes.md")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try before.write(to: file, atomically: true, encoding: .utf8)
+        let id = try #require(try r.start("\(monday)T13:00"))
+        _ = try r.submit(id, ["changes": [["text": "新しい行", "evidence": [["id": "j1", "quote": "新しい版にした"]]]], "candidates": [candidate()]], at: "\(monday)T13:10")
+        let after = r.text("shared/kazami-update-notes.md")
+        #expect(after.contains("by: kazami/x, at: \"2026-03-02T13:10:00") && after.contains("前書き at: \"x\""))
+        #expect(after.contains("- 前からの行\n- 新しい行\n\n### 準備中\n- 作成中\n\n### 昼に提案したこと\n- 略語を説明しない — "))
+        #expect(after.hasSuffix("## 2026-03-01\n\n### 変わったこと\n- 昨日の行\n"))
+    }
+
+    @Test func theSecondMorningDoesNotTellWhatWasOldOnTheFirst() throws {
+        let r = try Rig()
+        let routine = r.home.url.appendingPathComponent("routines/morning-briefing.md")
+        try "手順".write(to: routine, atomically: true, encoding: .utf8)
+        try "# ノート\n\n## 2026-03-03\n\n### 変わったこと\n- 昨日の行\n\n## 2026-02-27\n\n### 変わったこと\n- 古い行\n"
+            .write(to: try r.home.url.appendingPathComponent("shared/kazami-update-notes.md").creatingFolder(), atomically: true, encoding: .utf8)
+        let first = try r.run(Templates.selfScriptPath, ["briefing", routine.path], at: "\(wednesday)T09:00")
+        #expect(first.contains("- 昨日の行") && !first.contains("古い行"))
+        #expect(try r.run(Templates.selfScriptPath, ["briefing", routine.path], at: "2026-03-05T09:00") == "")
+    }
+
+    @Test func theMorningBriefingTellsEachChangeOnceAndNothingToldAtNoon() throws {
+        let r = try Rig()
+        try r.user("\(monday)T10:00", "ABCってなに")
+        try r.journal(monday, "- 10:10 入れ替えて → 新しい版にした")
+        let routine = r.home.url.appendingPathComponent("routines/morning-briefing.md")
+        try Routine(template: try #require(RoutineCatalog.template("morning-briefing")), enabled: true).text.write(to: routine, atomically: true, encoding: .utf8)
+        let id = try #require(try r.start("\(monday)T13:00"))
+        _ = try r.submit(id, ["changes": [["text": "新しい行", "evidence": [["id": "j1", "quote": "新しい版にした"]]]], "candidates": [candidate()]], at: "\(monday)T13:10")
+        let brief = { (now: String) in try r.run(Templates.patrolScriptPath, ["task", "routine", "morning-briefing"], at: now) }
+        let first = try brief("\(tuesday)T09:00")
+        #expect(first.contains("- 新しい行") && !first.contains("略語を説明しない"))
+        #expect(!(try brief("\(wednesday)T09:00")).contains("Kazami のアップデート"))
+        try "- 別の行 kazami-update-notes.md".write(to: routine, atomically: true, encoding: .utf8)
+        #expect(try r.run(Templates.selfScriptPath, ["briefing", routine.path], at: "\(wednesday)T09:00") == "")
+    }
+}
