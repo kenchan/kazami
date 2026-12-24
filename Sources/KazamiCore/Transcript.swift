@@ -238,7 +238,7 @@ enum HCTag {
         return (from, body.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    private static let pastedTag = try! NSRegularExpression(pattern: #"</?pasted_content(?:\s[^>]*)?>"#)
+    private static let pastedTag = try! NSRegularExpression(pattern: #"</?pasted_content(?:[^\S\n][^<>\n]*)?>"#)
 
     /// The text without the `<pasted_content id="…">` tags Claude Code wraps around long
     /// input, such as a long `hc send`, a long message Kazami sent, or a paste of the lead's.
@@ -248,14 +248,77 @@ enum HCTag {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    // Why not end a note with a log at the first `</hc>`: a log can hold that text itself, and
+    // what follows it would show as the lead's words. hc ends the note with the address it
+    // began with, after at most 20 lines. A log can hold that end too, so the real one is
+    // anywhere from the first match to the last. hc cuts a line at 300 characters, but Claude
+    // Code makes it longer when it writes `<\pasted_content` for a tag in the log.
+    private static let toFirstEnd = knownNote(repeating: "{1,20}?")
+    private static let toLastEnd = knownNote(repeating: "{1,20}")
+    private static func knownNote(repeating count: String) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: #"""
+            <hc>(?<address>[^\s<>]{1,200})(?:\ (?<name>[^/]{1,255}?))??
+            \ (?:is\ blocked\ \((?<blocked>[^()\n]{0,200})\)|(?<failed>hit\ an\ error)(?::\ (?<error>[^\n]{1,1000}))?|exited\ \((?<exited>[^()\n]{0,200})\))\.
+            (?:\ (?:See|Read):\ hc\ read\ \k<address>|\ Last\ lines:\n(?:[^\n]{0,1000}+\n)\#(count)Read:\ hc\ read\ \k<address>)</hc>
+            """#, options: .allowCommentsAndWhitespace)
+    }
+    private static let forAgent = try! NSRegularExpression(pattern: #"\s*(?:Last lines:|(?:See|Read): hc\b).*$"#)
+
+    /// The text without hc's own notes (`<hc>t1 build exited (exit 0). …</hc>`), and one line
+    /// for each note that says what happened. The log and the hint to run hc are left out.
     static func splitNotes(_ s: String) -> (String, [String]) {
-        var body = s
-        var notes: [String] = []
-        while let open = body.range(of: "<hc>"),
-              let close = body.range(of: "</hc>", range: open.upperBound..<body.endIndex) {
-            notes.append(String(body[open.upperBound..<close.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines))
-            body.removeSubrange(open.lowerBound..<close.upperBound)
+        let ns = s as NSString
+        func range(from start: Int) -> NSRange { NSRange(location: start, length: ns.length - start) }
+        var body = "", notes: [String] = [], end = 0
+        var logMayReach = 0
+        while true {
+            let open = ns.range(of: "<hc>", options: .literal, range: range(from: end))
+            guard open.location != NSNotFound else { break }
+            let close = ns.range(of: "</hc>", options: .literal, range: range(from: NSMaxRange(open)))
+            guard close.location != NSNotFound else { break }
+            let before = max(end, min(logMayReach, open.location))
+            body += ns.substring(with: NSRange(location: before, length: open.location - before))
+            if let known = toFirstEnd.firstMatch(in: s, options: .anchored, range: range(from: open.location)) {
+                notes.append(line(for: known, in: ns))
+                end = NSMaxRange(known.range)
+                // Why not only from `open`: a tag inside this note can be the real start of the next.
+                var start = open
+                while start.location != NSNotFound {
+                    if let longest = toLastEnd.firstMatch(in: s, options: .anchored, range: range(from: start.location)) {
+                        logMayReach = max(logMayReach, NSMaxRange(longest.range))
+                    }
+                    start = ns.range(of: "<hc>", options: .literal, range: NSRange(location: NSMaxRange(start), length: end - NSMaxRange(start)))
+                }
+            } else {
+                // Why not always: before `logMayReach` this can be a log's own words.
+                if open.location >= logMayReach {
+                    notes.append(firstLine(ns.substring(with: NSRange(location: NSMaxRange(open), length: close.location - NSMaxRange(open)))))
+                }
+                end = NSMaxRange(close)
+            }
         }
-        return (body.trimmingCharacters(in: .whitespacesAndNewlines), notes)
+        body += ns.substring(from: max(end, logMayReach))
+        return (body.trimmingCharacters(in: .whitespacesAndNewlines), notes.filter { !$0.isEmpty })
+    }
+
+    private static func firstLine(_ note: String) -> String {
+        let first = note.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .newlines)[0]
+        return forAgent.stringByReplacingMatches(in: first, range: NSRange(location: 0, length: (first as NSString).length), withTemplate: "")
+    }
+
+    private static func line(for note: NSTextCheckingResult, in text: NSString) -> String {
+        func group(_ name: String) -> String? {
+            let range = note.range(withName: name)
+            guard range.location != NSNotFound else { return nil }
+            return text.substring(with: range).components(separatedBy: .newlines).joined(separator: " ")
+        }
+        let who = group("name") ?? group("address") ?? ""
+        if let kind = group("blocked") { return kind == "question" ? "\(who) が返事待ち" : "\(who) が確認待ち" }
+        if group("failed") != nil {
+            return "\(who) でエラーが起きた" + (group("error").map { ": \($0)" } ?? "")
+        }
+        let how = group("exited") ?? ""
+        if ["exit 0", "exited", "ended"].contains(how) { return "\(who) が終わった" }
+        return how.hasPrefix("exit ") ? "\(who) が失敗して終わった（\(how)）" : "\(who) が途中で止まった（\(how)）"
     }
 }
