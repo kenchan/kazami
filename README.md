@@ -154,8 +154,8 @@ folder that `shared` links to. To turn the rules off, keep the heading and write
 The agent keeps what you have to do, and what you are waiting for, in
 `~/kazami/shared/tasks.md`, and answers "what is left today?" from it. The section
 「用事の一覧（shared/tasks.md）」 of the home's `CLAUDE.md` has the rules. Kazami adds the
-section and an empty list at launch to a home whose `CLAUDE.md` does not mention
-`tasks.md`. A `tasks.md` that is already there is not changed. The list has no
+section and an empty list at launch, but not to a home that has a `shared/tasks.md`, whose
+`CLAUDE.md` mentions `tasks.md`, or that has its own rules for `shared/`. The list has no
 frontmatter, so apps that show Open Knowledge Format documents skip it. To turn the
 rules off, keep the heading and write your own under it.
 

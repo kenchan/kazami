@@ -23,7 +23,7 @@ import Testing
     /// A CLAUDE.md that already has every other section, so only the document rules can be added.
     private func written(_ own: String) -> String {
         "# Kazami\n\n@soul.md\n\(Templates.userImport)\n\n\(own)\n\n"
-            + [Templates.skillRules, Templates.heartbeatRules, Templates.replyTargetRules, Templates.nextActionRules, Templates.restartRules, Templates.taskRules]
+            + [Templates.skillRules, Templates.heartbeatRules, Templates.replyTargetRules, Templates.nextActionRules, Templates.restartRules]
                 .joined(separator: "\n\n") + "\n"
     }
 
@@ -43,7 +43,7 @@ import Testing
         let home = try tempHome(claudeMD: before)
         defer { try? fm.removeItem(at: home.url) }
         try home.ensure()
-        #expect(try read(home, "CLAUDE.md") == before + "\n" + Templates.sharedRules + "\n")
+        #expect(try read(home, "CLAUDE.md") == before + "\n" + Templates.sharedRules + "\n\n" + Templates.taskRules + "\n")
         #expect(exists(home, "shared/index.md"))
     }
 

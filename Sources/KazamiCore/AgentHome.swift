@@ -154,13 +154,18 @@ public struct AgentHome: Sendable {
         }
         // Why not search all of current: the task rules name shared/tasks.md, which says nothing about documents.
         let written = current.replacingOccurrences(of: Templates.taskRules, with: "")
+        // Why not add the task rules whenever they are missing: with a list or rules for shared/ of
+        // the user's own, they would tell the agent to reorder and delete lines the user wrote.
+        let ownShared = written.contains(Templates.sharedRulesMarker) && !written.contains(Templates.sharedRules)
+        let hasTasks = current.contains(Templates.taskRulesMarker) || ownShared
+            || fm.fileExists(atPath: url.appendingPathComponent("shared/tasks.md").path)
         let missing = [(Templates.skillRulesHeading, Templates.skillRules), (Templates.heartbeatRulesHeading, Templates.heartbeatRules),
                        (Templates.replyTargetRulesHeading, Templates.replyTargetRules),
                        (Templates.nextActionRulesHeading, Templates.nextActionRules),
                        (Templates.restartRulesHeading, Templates.restartRules),
                        (Templates.sharedRulesMarker, Templates.sharedRules)]
             .filter { !written.contains($0.0) }
-            + (current.contains(Templates.taskRulesMarker) ? [] : [(Templates.taskRulesMarker, Templates.taskRules)])
+            + (hasTasks ? [] : [(Templates.taskRulesMarker, Templates.taskRules)])
         for (marker, section) in missing {
             if marker == Templates.sharedRulesMarker { installShared("index.md", Templates.sharedIndex) }
             if marker == Templates.taskRulesMarker { installShared("tasks.md", Templates.taskList) }
