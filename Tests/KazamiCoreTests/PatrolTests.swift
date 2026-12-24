@@ -173,6 +173,30 @@ private func home() throws -> AgentHome {
         #expect(c.messages.dropFirst().map(\.id) == ["a", "patrol-1", "b"])
     }
 
+    @Test func findingsAddedBeforeTheTranscriptIsReadGoToTheirTimesWhenItIs() {
+        var c = Conversation()
+        func at(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: seconds) }
+        for seconds in [10, 36, 60] as [TimeInterval] {
+            c.addFinding(ChatMessage(id: "patrol-\(Int(seconds))", speaker: .note, text: "提案", timestamp: at(seconds)))
+        }
+        c.addLocalNote("知らせ", at: at(100))
+        c.apply([])
+        #expect(c.messages.prefix(3).map(\.id) == ["patrol-10", "patrol-36", "patrol-60"])
+        let arrived = c.arrived
+
+        c.apply([.command(ChatMessage(id: "a", speaker: .user, text: "/clear", timestamp: at(20))),
+                 .message(ChatMessage(id: "b", speaker: .agent, text: "b", timestamp: at(42))),
+                 .message(ChatMessage(id: "summary", speaker: .note, text: TranscriptDecoder.compactNote, timestamp: at(26))),
+                 .message(ChatMessage(id: "c", speaker: .agent, text: "c", timestamp: at(50)))])
+        #expect(c.messages.filter { !$0.isLocalNote }.map(\.id) == ["patrol-10", "a", "patrol-36", "b", "summary", "c", "patrol-60"])
+        #expect(c.messages.count == 8)
+        #expect(c.arrived == arrived + 4)
+        #expect(c.findings == ["patrol-10", "patrol-36", "patrol-60"])
+
+        c.apply([.message(ChatMessage(id: "d", speaker: .agent, text: "d", timestamp: at(55)))])
+        #expect(c.messages.suffix(2).map(\.id) == ["patrol-60", "d"])
+    }
+
     @Test func legacyHeartbeatSectionIsReplacedOnce() throws {
         let h = AgentHome(url: FileManager.default.temporaryDirectory.appendingPathComponent("kazami-patrol-\(UUID().uuidString)"))
         defer { try? FileManager.default.removeItem(at: h.url) }

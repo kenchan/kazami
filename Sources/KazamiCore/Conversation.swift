@@ -34,6 +34,7 @@ public struct Conversation: Sendable {
     var questionIDs: [String: [String]] = [:]
     /// Questions the agent asked again or took back.
     var settledByAgent: [String: QuestionState] = [:]
+    private var transcriptShown = false
     private var heartbeatTurn: [ChatMessage]?
     private var heartbeatPrompt: ChatMessage?
 
@@ -58,11 +59,16 @@ public struct Conversation: Sendable {
     /// user has not been shown, counts as an arrival wherever it goes.
     public mutating func addFinding(_ message: ChatMessage, fresh: Bool = false) {
         guard !contains(message.id) else { return }
-        let at = message.timestamp ?? Date()
-        let index = index(after: at)
-        if fresh || index == messages.count { arrived += 1 }
-        messages.insert(message, at: index)
+        let index = place(message)
+        if fresh || index == messages.count - 1 { arrived += 1 }
         findings.insert(message.id)
+    }
+
+    @discardableResult
+    private mutating func place(_ finding: ChatMessage) -> Int {
+        let index = index(after: finding.timestamp ?? Date())
+        messages.insert(finding, at: index)
+        return index
     }
 
     /// The index after the last message at or before `at`. A message with no time, or with a time
@@ -94,8 +100,22 @@ public struct Conversation: Sendable {
         arrived += 1
     }
 
+    /// Adds what the transcript has. Findings added before its first messages are placed again
+    /// among them by time, which is not an arrival.
     @discardableResult
     public mutating func apply(_ entries: [TranscriptEntry]) -> [ChatMessage] {
+        guard !transcriptShown else { return add(entries) }
+        let early = messages.filter { findings.contains($0.id) }
+        let count = messages.count
+        let newFindings = add(entries)
+        guard messages.count > count else { return newFindings }
+        transcriptShown = true
+        messages.removeAll { message in early.contains { $0.id == message.id } }
+        early.forEach { place($0) }
+        return newFindings
+    }
+
+    private mutating func add(_ entries: [TranscriptEntry]) -> [ChatMessage] {
         var newFindings: [ChatMessage] = []
         for entry in entries {
             switch entry {
@@ -135,7 +155,7 @@ public struct Conversation: Sendable {
                 if matchingPending(record.text) == nil, let i = pendingCommand(recordedAs: record.text) {
                     message = ChatMessage(id: record.id, speaker: record.speaker, text: pending[i].text, timestamp: record.timestamp)
                 }
-                newFindings += apply([.message(message)])
+                newFindings += add([.message(message)])
             case .message(let message):
                 if message.speaker == .user, HeartbeatPrompt.isPrompt(message.text) {
                     heartbeatTurn = []
