@@ -60,7 +60,7 @@ public struct ReplyTarget: Equatable, Sendable {
     }
 
     /// The text without the characters that do not show, which may be lost on the way to the transcript.
-    private static func visible(_ text: String) -> String {
+    static func visible(_ text: String) -> String {
         var kept = String.UnicodeScalarView()
         kept.append(contentsOf: text.unicodeScalars.filter {
             switch $0.properties.generalCategory {

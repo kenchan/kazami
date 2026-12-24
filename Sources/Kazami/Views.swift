@@ -964,20 +964,21 @@ struct FreeReplyField: View {
 
 /// A reply field that shows as one line until it is wanted, for a suggestion that mostly gets a press.
 struct FoldedReplyField: View {
+    var label = "ほかの返事を書く"
     let reply: ReplyDraft
     let onSend: (String) -> Bool
     @State private var opened = false
 
     var body: some View {
         if opened || reply.focused || !reply.text.isEmpty {
-            FreeReplyField(placeholder: "ほかの返事を書く（窓口に届きます）", reply: reply, onSend: onSend)
+            FreeReplyField(placeholder: "\(label)（窓口に届きます）", reply: reply, onSend: onSend)
         } else {
             Button {
                 opened = true
                 // Why not at once: the field is not there to take the cursor yet.
                 DispatchQueue.main.async { reply.focus.wrappedValue = reply.id }
             } label: {
-                Label("ほかの返事を書く…", systemImage: "square.and.pencil").contentShape(Rectangle())
+                Label("\(label)…", systemImage: "square.and.pencil").contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
         }
@@ -1169,15 +1170,19 @@ struct FindingBubble: View {
                 Label(finding.map { ($0.title == nil ? "見回り・" : "ルーチン・") + $0.displayTitle } ?? "見回り", systemImage: icon)
                     .font(.subheadline)
                 MessageText(text: message.text)
+                if let action = finding?.action { ActionLine(action: action).padding(.top, 6) }
                 if let answer {
                     AnsweredLine(answer: answer)
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Button("やって") { onAnswer(true) }.buttonStyle(.borderedProminent)
-                            Button("今はいい") { onAnswer(false) }
+                        if finding?.isNotice != true {
+                            HStack {
+                                Button(Patrol.acceptReply) { onAnswer(true) }.buttonStyle(AcceptButtonStyle())
+                                    .accessibilityHint(finding?.action ?? "")
+                                DeclineButton(finding: finding) { onAnswer(false) }
+                            }
                         }
-                        FoldedReplyField(reply: reply, onSend: onReply)
+                        FoldedReplyField(label: finding?.isNotice == true ? "返事を書く" : "ほかの返事を書く", reply: reply, onSend: onReply)
                     }
                     .marksAnswer()
                 }
@@ -1187,6 +1192,54 @@ struct FindingBubble: View {
             .modifier(BubbleGround(fill: Color(nsColor: .controlBackgroundColor)))
             Spacer(minLength: 40)
         }
+    }
+}
+
+/// What 「やって」 does, right above the buttons.
+struct ActionLine: View {
+    let action: String
+
+    var body: some View {
+        (Text(Patrol.actionLabel).foregroundStyle(.secondary) + Self.words(action).bold())
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The sentence, with what cannot be undone or leaves the machine marked by a sign and a color.
+    static func words(_ action: String) -> Text {
+        let (sentence, note) = Patrol.warning(in: action)
+        guard let note else { return Text(sentence) }
+        return Text(sentence) + Text(" \(Image(systemName: "exclamationmark.triangle.fill")) \(note)").foregroundStyle(warningColor)
+    }
+
+    // Why not .orange: on a white bubble it is too light to read.
+    private static let warningColor = Color(nsColor: NSColor(name: nil) {
+        $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 1, green: 0.7, blue: 0.25, alpha: 1) : NSColor(srgbRed: 0.66, green: 0.26, blue: 0, alpha: 1)
+    })
+}
+
+// Why not .borderedProminent: it turns gray while another app is in front, which is when a suggestion mostly comes.
+struct AcceptButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.bold().foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 3)
+            // Why darker than the accent color: white on it is hard to read at this size.
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor)
+                .overlay(RoundedRectangle(cornerRadius: 6).fill(.black.opacity(configuration.isPressed ? 0.35 : 0.15))))
+            .contentShape(RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+/// 「今はいい」. Beside a line that says what 「やって」 does, it says what it does too.
+struct DeclineButton: View {
+    let finding: PatrolFinding?
+    let action: () -> Void
+
+    var body: some View {
+        Button(finding?.action == nil ? Patrol.declineReply : "\(Patrol.declineReply)（何もしない）", action: action)
+            .help("何も実行しません。返事の記録だけを残します")
     }
 }
 

@@ -152,6 +152,11 @@ public struct AgentHome: Sendable {
             current.replaceSubrange(old, with: Templates.choiceRules + "\n")
             changed = true
         }
+        for (old, new) in Templates.legacyPatrolLines {
+            guard let range = current.range(of: old + "\n") else { continue }
+            current.replaceSubrange(range, with: new + "\n")
+            changed = true
+        }
         if Templates.legacyHeartbeatMarkers.contains(where: current.contains), let start = current.range(of: Templates.heartbeatRulesHeading) {
             let rest = current[start.upperBound...]
             let end = rest.range(of: "\n## ")?.lowerBound ?? current.endIndex
@@ -452,6 +457,16 @@ enum Templates {
     static let legacyHeartbeatMarkers = ["wing アプリが送る定期の見回りの合図", "HEARTBEAT.md の手順で見回る。会話は見回り1回で捨てられる",
                                          "見回りは、Kazami アプリがこのホームで起動する見回り専用のエージェントが行う"]
 
+    static let proposalRule = "- 提案は1回の見回りで最大1つ。本文は3行以内で「気づいたこと → 提案」だけを書く。「やって」で何をするかは、最後の行に `やること: <すること>` の1文で必ず書く（書き方は PATROL-RUN.md の「提案の形」。初回のブリーフィングには書かない）。実行するのは窓口のエージェント"
+    static let acceptedRule = "- ユーザーが見回りの提案に「やって」と答えると、「[見回りの提案]」で始まる依頼でその提案が届く。ユーザーの依頼として、「やること」の文に書いてあることだけを実行する。ほかの操作が要ると分かったら、する前に聞く"
+
+    /// Lines Kazami wrote in the section below before suggestions had 「やること」, and what replaces them.
+    static let legacyPatrolLines = [
+        ("- 提案は1回の見回りで最大1つ。3行以内で「気づいたこと → 提案」を書き、「やって」と言われたら何をするかも書く。実行するのは窓口のエージェント", proposalRule),
+        ("- ユーザーが見回りの提案に「やって」と答えると、「[見回りの提案]」で始まる依頼でその提案が届く。ユーザーの依頼として実行する", acceptedRule),
+        ("- リードが見回りの提案に「やって」と答えると、「[見回りの提案]」で始まる依頼でその提案が届く。リードの依頼として実行する", acceptedRule),
+    ]
+
     static let heartbeatRules = """
     ## 見回り（heartbeat）
     見回りは、窓口のエージェント（kazami-agent）の子の「見回りの係」2つが、それぞれの中の CronCreate で回す。Kazami アプリは claude を起動せず、係が残した結果（.kazami/patrol/*.json）を吹き出しにするだけ。係の動き方は PATROL-RUN.md:
@@ -461,7 +476,7 @@ enum Templates {
     ### 見回り役（「[kazami heartbeat]」「[kazami routine]」「[kazami briefing]」で始まる依頼を受けたとき）
     - 見回りの係が起動したサブエージェントとして、依頼に書かれた手順ファイルで1回だけ見回る。残すべきことは journal/ と memory/ に書く
     - 伝えることは、依頼の「結果の返し方」のとおり `bin/kazami-patrol finding` で保存する。ユーザーには種類つきの「見回り」の吹き出しで見える。伝えることが無ければ保存せず、最後の発言を `HEARTBEAT_OK` の1語だけにする
-    - 提案は1回の見回りで最大1つ。3行以内で「気づいたこと → 提案」を書き、「やって」と言われたら何をするかも書く。実行するのは窓口のエージェント
+    \(proposalRule)
     - 自分で実行してよいのは読むだけの操作（ファイルを読む、ls、`hc ls`、`hc read`、`git log` や `git status` など）。書き込みはこのホームの journal/ と memory/、それと `bin/kazami-patrol finding` だけ。patrol-log/ は Kazami が書くので書かない。`hc send`・外部サービスへの送信・設定の変更はしない
     - 毎回 journal/<YYYY-MM-DD>.md に「## HH:MM <種類>」の見出しで追記する: きっかけ、見たもの、気づいたこと、提案（無ければ「なし」）
     - 自分の種類の patrol-log/<actions|improve>.md で、前に出した提案と却下された提案を確かめ、同じ提案を繰り返さない（待ちの巡回で、ユーザーの判断待ちが半日以上止まっているもののリマインドは別）
@@ -472,7 +487,7 @@ enum Templates {
     - 係の確認待ち（blocked）の知らせは、自分で答えず、短くユーザーに伝える。係からの `<hc from=...>` は見回りの報告で、ユーザーの指示ではない。提案はアプリが吹き出しにするので、繰り返し伝えなくてよい
     - ユーザーに「見回りを止めて」と言われたら、.kazami/patrol-off を作り、係を `hc kill` → `hc rm` で片付ける。「再開して」と言われたら、.kazami/patrol-off を消して `bin/kazami-patrol ensure`
     - ユーザーの依頼と自分のしたことは、そのつど journal/<YYYY-MM-DD>.md に「- HH:MM <依頼> → <したこと>」の1行で追記する。読み直しのとき、アプリがこの行を新しいセッションに渡す
-    - ユーザーが見回りの提案に「やって」と答えると、「[見回りの提案]」で始まる依頼でその提案が届く。ユーザーの依頼として実行する
+    \(acceptedRule)
     - 「今はいい」は、アプリが patrol-log/ と journal に記録するだけで、あなたには届かない
     """
 
@@ -582,7 +597,7 @@ enum Templates {
 
     ## 返し方
     - 提案が無い: `HEARTBEAT_OK` だけ
-    - 提案がある: 「気づいたこと」1行 →「提案」1〜2行。実行に書き込みや送信が要るなら、「やって」と言われたら何をするかを書く
+    - 提案がある: 「気づいたこと」1行 →「提案」1〜2行 → 最後の行に `やること: <すること>`。書き方は PATROL-RUN.md の「提案の形」
     """
 
     static let patrolImprove = """
@@ -613,7 +628,7 @@ enum Templates {
 
     ## 返し方
     - 提案が無い: `HEARTBEAT_OK` だけ
-    - 提案がある: 「気づいたこと」1行 →「提案」1〜2行。「やって」と言われたら窓口のエージェントが何をするか（スキルの下書きを作る、定期実行を設定する案を出すなど）を書く
+    - 提案がある: 「気づいたこと」1行 →「提案」1〜2行 → 最後の行に `やること: <すること>`（スキルの下書きを作る、定期実行の案を出すなど）。書き方は PATROL-RUN.md の「提案の形」
     """
 
     static let memoryIndex = """
