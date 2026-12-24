@@ -249,14 +249,13 @@ private final class Rig {
         #expect(try rig.apps == ["Kazami.app=old", "Kazami.app.new=base"])
     }
 
-    @Test func aSignalLeavesAWholeAppRunningAndNoLock() throws {
+    @Test func aSignalLeavesAWholeAppRunning() throws {
         for (command, version) in [("codesign --verify", "old"), ("osascript -e", "old"), ("mv ROOT/apps/Kazami.app", "base"), ("open ROOT/apps/Kazami.app", "base")] {
             let rig = try Rig()
             defer { rig.close() }
             try rig.touch("signal", command.replacingOccurrences(of: "ROOT", with: rig.root.path))
             let status = try rig.install()
             #expect(try rig.apps.first == "Kazami.app=\(version)", "\(command)")
-            #expect(try !rig.apps.contains("Kazami.app.lock="), "\(command)")
             #expect(rig.isRunning, "\(command)")
             if version == "base" {
                 #expect(status == 0, "\(rig.output)")
@@ -369,23 +368,14 @@ private final class Rig {
     @Test func aSecondRunDoesNotStartBesideTheFirst() throws {
         let rig = try Rig()
         defer { rig.close() }
-        try rig.sh("(exec -a install-app /bin/sleep 60) >/dev/null 2>&1 & ln -s $! apps/Kazami.app.lock")
+        try rig.sh("exec 9<apps; lockf -s -t 0 9; /bin/sleep 30 >/dev/null 2>&1 & echo $! > holder")
         #expect(try rig.install() == 1)
         try rig.expectUntouched("another run is going on")
-        #expect(try rig.apps.contains("Kazami.app.lock="))
-        try rig.sh("kill $(readlink apps/Kazami.app.lock)")
+        #expect(try rig.install("--rollback") == 1)
+        #expect(try rig.install("--dry-run") == 0)
+        try rig.sh("kill -9 $(cat holder); while kill -0 $(cat holder) 2>/dev/null; do /bin/sleep 0.1; done")
         #expect(try rig.install() == 0, "\(rig.output)")
         #expect(try rig.apps == ["Kazami.app=base", "Kazami.app.\(rig.today)=old"])
-    }
-
-    @Test func aKilledRunDoesNotBlockTheRollback() throws {
-        let rig = try Rig(installed: nil, running: false)
-        defer { rig.close() }
-        try rig.app("Kazami.app.20260101", "previous")
-        // A process ID that something else has by now.
-        try rig.sh("ln -s 1 apps/Kazami.app.lock")
-        #expect(try rig.install("--rollback") == 0, "\(rig.output)")
-        #expect(try rig.apps == ["Kazami.app=previous", "Kazami.app.20260101=previous"])
     }
 
     @Test func checksAreReadAgainBeforeEachMerge() throws {

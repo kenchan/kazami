@@ -11,7 +11,7 @@
 
 set -u
 
-dry_run= rollback= locked= was_running= backup=
+dry_run= rollback= was_running= backup=
 progress="nothing"
 app_state="The app was not touched."
 prs=()
@@ -25,20 +25,11 @@ die() {
     exit 1
 }
 
-# The lock is a link to the process ID, so that a run that was killed does not block the next one.
+# Why not a lock file: a killed run would leave it behind and block --rollback.
 lock() {
-    local holder
-    if holder=$(readlink "$app.lock"); then
-        case $(ps -p "$holder" -o command=) in
-        *install-app*) die "another run is going on (process $holder)" ;;
-        esac
-        rm "$app.lock" || die "cannot remove the old $app.lock"
-    fi
-    ln -s $$ "$app.lock" || die "cannot create $app.lock"
-    locked=1
+    exec 9<"$dir" || die "cannot read $dir"
+    lockf -s -t 0 9 || die "another run is going on, or something it started has not ended"
 }
-
-unlock() { [ -z "$locked" ] || rm "$app.lock"; }
 
 did() { if [ "$progress" = nothing ]; then progress=$1; else progress="$progress, $1"; fi; }
 
@@ -139,7 +130,8 @@ merge_prs() {
 
 update_main() {
     local pr
-    with_token git pull --ff-only origin main || die "cannot fast-forward main"
+    # Why not leave the lock open to git: its background maintenance would go on holding it.
+    with_token git pull --ff-only origin main 9<&- || die "cannot fast-forward main"
     check_checkout
     for pr in ${prs[@]+"${prs[@]}"}; do
         git merge-base --is-ancestor "${pr#*@}" HEAD || die "main does not contain ${pr#*@}; leave #${pr%@*} out if it was squashed or rebased"
@@ -288,10 +280,7 @@ main() {
     [ -d "$dir" ] || die "$dir does not exist"
 
     trap 'die interrupted' INT TERM HUP
-    trap unlock EXIT
-    if [ -z "$dry_run" ]; then
-        lock
-    fi
+    [ -n "$dry_run" ] || lock
 
     if [ -n "$rollback" ]; then
         source=$(newest_backup) || exit 1
