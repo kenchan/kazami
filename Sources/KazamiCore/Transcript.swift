@@ -92,7 +92,7 @@ public enum TranscriptDecoder {
             let unwrapped = HCTag.stripPasted(trimmed)
             // Its user line is hidden, so a pending bubble for it would never clear.
             if hiddenPrefixes.contains(where: unwrapped.hasPrefix) || AgentMessage.isAgentMessage(unwrapped) { return [] }
-            if HCTag.unwrapFrom(unwrapped) != nil || ReloadPrompt.isPrompt(unwrapped) || Patrol.isAcceptMessage(unwrapped) { return [] }
+            if HCTag.unwrapFrom(unwrapped) != nil || ReloadPrompt.isPrompt(unwrapped) || Patrol.isAcceptMessage(unwrapped) || WatchOffer.isPrompt(unwrapped) { return [] }
             // A queued hc notice ("<hc>t1 is blocked…</hc>") has no text of the lead's; its
             // later user line holds only the notice, so an empty pending would never clear.
             let body = HCTag.splitNotes(unwrapped).0
@@ -159,6 +159,9 @@ public enum TranscriptDecoder {
         let unwrapped = HCTag.stripPasted(trimmed)
         if ReloadPrompt.isPrompt(unwrapped) {
             return [ChatMessage(id: id, speaker: .user, text: unwrapped, timestamp: timestamp)]
+        }
+        if WatchOffer.isPrompt(unwrapped) {
+            return [ChatMessage(id: id, speaker: .note, text: WatchOffer.note, timestamp: timestamp)]
         }
         if Patrol.isAcceptMessage(unwrapped) {
             return [ChatMessage(id: id, speaker: .app, text: unwrapped, timestamp: timestamp)]

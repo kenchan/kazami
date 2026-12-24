@@ -14,7 +14,7 @@ extension Templates {
             .replacingOccurrences(of: "__LAUNCH__", with: launchPython)
     }
 
-    private static func pythonString(_ s: String) -> String {
+    static func pythonString(_ s: String) -> String {
         let data = try! JSONSerialization.data(withJSONObject: [s], options: [.withoutEscapingSlashes])
         return String(String(decoding: data, as: UTF8.self).dropFirst().dropLast())
     }
@@ -239,7 +239,7 @@ def ensure(force=False):
     if os.path.exists(os.path.join(HOME, ".kazami", "patrol-off")):
         print("kazami-patrol: .kazami/patrol-off があるので見回りの係は作らない")
         return 0
-    c, hb, _ = config()
+    _, hb, _ = config()
     listing = hc("ls", "--all") or {}
     terminals = listing.get("terminals", []) if isinstance(listing, dict) else listing
     live = [t for t in terminals if isinstance(t, dict) and t.get("state") == "live"]
@@ -256,10 +256,16 @@ def ensure(force=False):
             continue
         if any(t.get("name") == NAMES[kind] for t in live):
             continue
-        started = hc("run", "--bg", "--json", "--keep", "--name", NAMES[kind], "--label", "kazami.patrol=%s" % HOME,
-                     "--cwd", HOME, "--", *launch([*(c.get("agentCommand") or ["claude"]), prompt_for(kind, me)]))
+        started = start_child(NAMES[kind], prompt_for(kind, me))
         print("kazami-patrol: %s を %s で起動した" % (NAMES[kind], (started or {}).get("address")))
+    print(beside("kazami-watch", "ensure"), end="")
     return 0
+
+
+def start_child(name, prompt):
+    command = config()[0].get("agentCommand") or ["claude"]
+    return hc("run", "--bg", "--json", "--keep", "--name", name, "--label", "kazami.patrol=%s" % HOME,
+              "--cwd", HOME, "--", *launch([*command, prompt]))
 
 
 # --- crons ------------------------------------------------------------------
@@ -473,14 +479,18 @@ def due(now=None):
 
 
 def kazami_self(*args):
-    """What bin/kazami-self prints, or nothing when it fails: the other jobs must run without it."""
+    return beside("kazami-self", *args)
+
+
+def beside(script, *args):
+    """What another script in bin/ prints, or nothing when it fails: the other jobs must run without it."""
     try:
-        out = subprocess.run([sys.executable, os.path.join(HOME, "bin", "kazami-self"), *args], capture_output=True, text=True, timeout=60)
+        out = subprocess.run([sys.executable, os.path.join(HOME, "bin", script), *args], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as e:
-        print("kazami-self: %s" % e, file=sys.stderr)
+        print("%s: %s" % (script, e), file=sys.stderr)
         return ""
     if out.returncode != 0:
-        print(out.stderr.strip(), file=sys.stderr)
+        print(out.stderr.strip() or out.stdout.strip(), file=sys.stderr)
         return ""
     return out.stdout
 
@@ -493,6 +503,17 @@ RULES = ("読むだけで済ませる: ファイルを読む、`hc ls`・`hc rea
 SCOPES = {"yesterday": ("昨日の分", "今回の材料は昨日（前の日の 0:00〜24:00）のセッションに限る。"),
           "today": ("今日の分", "今回の材料は今日（0:00 から今まで）のセッションに限る。"),
           "week": ("週次の振り返り", "今回は週1回の深い振り返りなので、材料の範囲を直近1週間に広げる。")}
+
+
+def watch_line():
+    """What the first briefing says about the watches, in a home that has Kazami's rules for them."""
+    try:
+        with open(os.path.join(HOME, "CLAUDE.md"), encoding="utf-8") as f:
+            ruled = "bin/kazami-watch" in f.read() or os.path.exists(os.path.join(HOME, "watches"))
+    except (OSError, ValueError):
+        ruled = False
+    return ("「どれを有効にする？」の前に、「Slack・メール・GitHub などの見張りは、このあと『見張りを入れて』と言えば入れられる」と1行だけ書く"
+            "（ここでは見張りについて聞かない）。" if ruled else "")
 
 
 def stamp(now):
@@ -575,8 +596,8 @@ def task(args, now=None):
                 "2. 次の定番ルーチンから、この環境と%sの仕事に合うものを3〜5個選ぶ。それぞれ、この環境のどの道具で中身を合わせるかを一言添える:\n%s\n"
                 "3. journal/%s.md に「## HH:MM 初回のブリーフィング」の見出しで、見たことを数行書く\n"
                 "伝える文面は、短い自己紹介（2行）→ 環境で気づいたこと（3行まで）→ おすすめのルーチンを1行ずつ（理由つき）→ 「どれを有効にする？」の順に書き、"
-                "最後の行は必ず `ROUTINES: <id>, <id>, ...`（選んだ id をカンマ区切り）にする。%s"
-                % (stamp(now), user, user, user, listing, day, RULES)) + deliver("briefing")
+                "最後の行は必ず `ROUTINES: <id>, <id>, ...`（選んだ id をカンマ区切り）にする。%s%s"
+                % (stamp(now), user, user, user, listing, day, watch_line(), RULES)) + deliver("briefing")
     else:
         print("usage: kazami-patrol task actions|improve <scope>|routine <id>|briefing|self", file=sys.stderr)
         return 2

@@ -265,7 +265,7 @@ def reading_from(state, now):
 
 def guards():
     paths = ["CLAUDE.md", "soul.md", "kazami.json", ".claude/settings.json", ".claude/settings.local.json"]
-    for pattern in ("PATROL-*.md", "routines/*.md", "bin/*", "memory/*.md"):
+    for pattern in ("PATROL-*.md", "WATCHES.md", "routines/*.md", "bin/*", "memory/*.md"):
         paths += [os.path.relpath(p, HOME) for p in glob.glob(os.path.join(HOME, pattern))]
     found = {}
     for p in paths:

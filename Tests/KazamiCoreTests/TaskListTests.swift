@@ -20,7 +20,7 @@ import Testing
     /// A CLAUDE.md that has every section but the documents and the tasks.
     private func written(_ own: String) -> String {
         "# Kazami\n\n@soul.md\n\(Templates.userImport)\n\n\(own)\n\n"
-            + [Templates.skillRules, Templates.heartbeatRules, Templates.replyTargetRules, Templates.nextActionRules, Templates.restartRules]
+            + [Templates.skillRules, Templates.heartbeatRules, Templates.replyTargetRules, Templates.nextActionRules, Templates.restartRules, Templates.watchRules]
                 .joined(separator: "\n\n") + "\n"
     }
 
