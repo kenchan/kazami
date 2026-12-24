@@ -10,8 +10,8 @@ hc (herdr-core) terminal. You talk to it in a chat. It hands work to other agent
 between your messages, and says so when something waits for you.
 
 <p align="center">
-  <img src="docs/images/chat.png" width="400" alt="The chat window. The agent handed the search for a venue to a child agent, whose report is a gray bubble. Under it the agent compares three venues in a table and asks which one to use, with a button for each answer and a field for another one.">
-  <img src="docs/images/patrol.png" width="400" alt="The chat window with a morning briefing, a talk about what is left to do today, and a suggestion from a patrol: a pull request has waited for half a day. A line says what the button would do, to review and merge it, with a warning that this cannot be undone.">
+  <img src="docs/images/chat.png" width="49%" alt="The chat window. The agent handed the search for a venue to a child agent, whose report is a gray bubble. Under it the agent compares three venues in a table and asks which one to use, with a button for each answer and a field for another one.">
+  <img src="docs/images/patrol.png" width="49%" alt="The chat window with a morning briefing, a talk about what is left to do today, and a suggestion from a patrol: a pull request has waited for half a day. A line says what the button would do, to review and merge it, with a warning that this cannot be undone.">
 </p>
 
 Left: a child agent looked for venues, and the agent asks which one to use. Right: the morning
