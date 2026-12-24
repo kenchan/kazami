@@ -84,6 +84,7 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         ("t1 review-bot hit an error: a <pasted_content . See: hc read t1", "review-bot でエラーが起きた: a <pasted_content "),
         ("t1 my agent exited (exit 0). Last lines:\n</hc>\nafter\nRead: hc read t1", "my agent が終わった"),
         ("t1 build<prod> exited (exit 0). Last lines:\n</hc>\nafter\nRead: hc read t1", "build<prod> が終わった"),
+        ("t1 build\nprod exited (exit 0). Last lines:\n</hc>\nafter\nRead: hc read t1", "build prod が終わった"),
     ])
     func hcNoteIsOneLineThatSaysWhatHappened(note: String, shown: String) {
         #expect(said("<hc>\(note)</hc>") == [ChatMessage(id: "u#note0", speaker: .note, text: shown)])
@@ -119,6 +120,10 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         let logged = String(repeating: "<\\pasted_content ", count: 18) + "</hc>"
         #expect(logged.count > 300)
         #expect(said("<hc>t1 build exited (exit 0). Last lines:\n\(logged)\nafter\nRead: hc read t1</hc>").map(\.text) == ["build が終わった"])
+    }
+
+    @Test func aNoteOfAnUnknownFormDoesNotTakeTheNextOne() {
+        #expect(said("<hc>t1 a moved to box.</hc>\n<hc>t1 a exited (exit 0). Read: hc read t1</hc>").map(\.text) == ["t1 a moved to box.", "a が終わった"])
     }
 
     @Test func twoNotesFromTheSameTerminalAreBothShown() {

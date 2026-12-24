@@ -257,7 +257,7 @@ enum HCTag {
     private static let toLastEnd = knownNote(repeating: "{1,20}")
     private static func knownNote(repeating count: String) -> NSRegularExpression {
         try! NSRegularExpression(pattern: #"""
-            <hc>(?<address>[^\s<>]{1,200})(?:\ (?<name>[^\n]{1,255}?))??
+            <hc>(?<address>[^\s<>]{1,200})(?:\ (?<name>[^/]{1,255}?))??
             \ (?:is\ blocked\ \((?<blocked>[^()\n]{0,200})\)|(?<failed>hit\ an\ error)(?::\ (?<error>[^\n]{1,1000}))?|exited\ \((?<exited>[^()\n]{0,200})\))\.
             (?:\ (?:See|Read):\ hc\ read\ \k<address>|\ Last\ lines:\n(?:[^\n]{0,1000}+\n)\#(count)Read:\ hc\ read\ \k<address>)</hc>
             """#, options: .allowCommentsAndWhitespace)
@@ -309,13 +309,13 @@ enum HCTag {
     private static func line(for note: NSTextCheckingResult, in text: NSString) -> String {
         func group(_ name: String) -> String? {
             let range = note.range(withName: name)
-            return range.location == NSNotFound ? nil : text.substring(with: range)
+            guard range.location != NSNotFound else { return nil }
+            return text.substring(with: range).components(separatedBy: .newlines).joined(separator: " ")
         }
         let who = group("name") ?? group("address") ?? ""
         if let kind = group("blocked") { return kind == "question" ? "\(who) が返事待ち" : "\(who) が確認待ち" }
         if group("failed") != nil {
-            let error = group("error")?.components(separatedBy: .newlines).joined(separator: " ")
-            return "\(who) でエラーが起きた" + (error.map { ": \($0)" } ?? "")
+            return "\(who) でエラーが起きた" + (group("error").map { ": \($0)" } ?? "")
         }
         let how = group("exited") ?? ""
         if ["exit 0", "exited", "ended"].contains(how) { return "\(who) が終わった" }
