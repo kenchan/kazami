@@ -257,7 +257,7 @@ enum HCTag {
     private static let toLastEnd = knownNote(repeating: "{1,20}")
     private static func knownNote(repeating count: String) -> NSRegularExpression {
         try! NSRegularExpression(pattern: #"""
-            <hc>(?<address>[^\s<>]{1,200})(?:\ (?<name>[^<>\n]{1,200}?))?
+            <hc>(?<address>[^\s<>]{1,200})(?:\ (?<name>[^\n]{1,255}?))?
             \ (?:is\ blocked\ \((?<blocked>[^()\n]{0,200})\)|(?<failed>hit\ an\ error)(?::\ (?<error>[^\n]{1,1000}))?|exited\ \((?<exited>[^()\n]{0,200})\))\.
             (?:\ (?:See|Read):\ hc\ read\ \k<address>|\ Last\ lines:\n(?:[^\n]{0,1000}+\n)\#(count)Read:\ hc\ read\ \k<address>)</hc>
             """#, options: .allowCommentsAndWhitespace)
@@ -281,11 +281,19 @@ enum HCTag {
             if let known = toFirstEnd.firstMatch(in: s, options: .anchored, range: range(from: open.location)) {
                 notes.append(line(for: known, in: ns))
                 end = NSMaxRange(known.range)
-                if let longest = toLastEnd.firstMatch(in: s, options: .anchored, range: range(from: open.location)) {
-                    logMayReach = max(logMayReach, NSMaxRange(longest.range))
+                // Why not only from `open`: a tag inside this note can be the real start of the next.
+                var start = open
+                while start.location != NSNotFound {
+                    if let longest = toLastEnd.firstMatch(in: s, options: .anchored, range: range(from: start.location)) {
+                        logMayReach = max(logMayReach, NSMaxRange(longest.range))
+                    }
+                    start = ns.range(of: "<hc>", options: .literal, range: NSRange(location: NSMaxRange(start), length: end - NSMaxRange(start)))
                 }
             } else {
-                notes.append(firstLine(ns.substring(with: NSRange(location: NSMaxRange(open), length: close.location - NSMaxRange(open)))))
+                // Why not always: before `logMayReach` this can be a log's own words.
+                if open.location >= logMayReach {
+                    notes.append(firstLine(ns.substring(with: NSRange(location: NSMaxRange(open), length: close.location - NSMaxRange(open)))))
+                }
                 end = NSMaxRange(close)
             }
         }
