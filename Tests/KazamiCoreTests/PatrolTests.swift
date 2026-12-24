@@ -116,6 +116,8 @@ private func home() throws -> AgentHome {
 
     @Test(arguments: [
         (10, ["patrol-1", "a", "b", "summary", "c"]),
+        (20, ["a", "patrol-1", "b", "summary", "c"]),
+        (26, ["a", "patrol-1", "b", "summary", "c"]),
         (30, ["a", "patrol-1", "b", "summary", "c"]),
         (36, ["a", "patrol-1", "b", "summary", "c"]),
         (42, ["a", "b", "summary", "patrol-1", "c"]),
@@ -143,6 +145,23 @@ private func home() throws -> AgentHome {
         var c = conversation([("a", 20), ("b", 42), ("untimed", nil)])
         c.addFinding(finding(at: 36))
         #expect(c.messages.map(\.id) == ["a", "patrol-1", "b", "untimed"])
+    }
+
+    @Test func findingsAddedOneAfterAnotherKeepTheirTimesAroundASummary() {
+        var c = conversation([("a", 20), ("b", 42), ("summary", 26), ("c", 50)])
+        for at in [30, 36, 45, 60] as [TimeInterval] {
+            c.addFinding(ChatMessage(id: "patrol-\(Int(at))", speaker: .note, text: "提案", timestamp: Date(timeIntervalSince1970: at)))
+        }
+        #expect(c.messages.map(\.id) == ["a", "patrol-30", "patrol-36", "b", "summary", "patrol-45", "c", "patrol-60"])
+    }
+
+    @Test(arguments: [(25, 1), (35, 2)] as [(TimeInterval, Int)])
+    func aFindingKeepsItsTimeAroundALocalNote(at: TimeInterval, index: Int) {
+        var c = conversation([("a", 20)])
+        c.addLocalNote("知らせ", at: Date(timeIntervalSince1970: 30))
+        c.apply([.message(ChatMessage(id: "b", speaker: .agent, text: "b", timestamp: Date(timeIntervalSince1970: 40)))])
+        c.addFinding(finding(at: at))
+        #expect(c.messages.firstIndex { $0.id == "patrol-1" } == index)
     }
 
     @Test func aNoteAddedBeforeTheTranscriptIsReadDoesNotMoveAFinding() {

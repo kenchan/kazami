@@ -59,22 +59,23 @@ public struct Conversation: Sendable {
     public mutating func addFinding(_ message: ChatMessage, fresh: Bool = false) {
         guard !contains(message.id) else { return }
         let at = message.timestamp ?? Date()
-        let index = indexAfterMessages(until: at)
+        let index = index(after: at)
         if fresh || index == messages.count { arrived += 1 }
         messages.insert(message, at: index)
         findings.insert(message.id)
     }
 
-    /// A message with no time, or an earlier one than a message before it, such as the note of
-    /// a compaction, counts as being at the latest time before it.
-    private func indexAfterMessages(until at: Date) -> Int {
+    /// The index after the last message at or before `at`. A message with no time, or with a time
+    /// earlier than a message before it, such as the note of a compaction, counts as being at the
+    /// latest time before it. Local notes do not count for that latest time.
+    private func index(after at: Date) -> Int {
         var latest = Date.distantPast
         var index = 0
         for (i, message) in messages.enumerated() {
             let time = max(message.timestamp ?? .distantPast, latest)
             if time <= at { index = i + 1 }
-            // Why not count local notes too: one added at launch, before the transcript is read,
-            // is later than all the messages after it.
+            // Why not count local notes too: one can be added at launch, before the transcript is read,
+            // and is then later than all the messages after it.
             if !message.isLocalNote { latest = time }
         }
         return index
