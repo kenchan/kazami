@@ -100,8 +100,7 @@ final class AgentSession: ObservableObject {
         let reply = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !reply.isEmpty, canAnswer() else { return false }
         guard let finding = patrolFindings[message.id] else {
-            guard send(ReplyTarget.asPlainText(reply)) else { return false }
-            answered[message.id] = reply
+            guard sendRecorded(reply, to: message) else { return false }
             attention = false
             return true
         }
@@ -164,19 +163,33 @@ final class AgentSession: ObservableObject {
     }
 
     /// An answer from a question's own bubble. Only the latest question gets the bare answer.
-    /// Returns false when the answer was not taken: no text, no agent yet, or a question no longer open.
+    /// Returns false when the answer was not taken: no text, no agent yet, or a question that takes no answer any more.
     func choose(_ answer: String, for question: ChatMessage) -> Bool {
         let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, address != nil, questionState(of: question) == .open else { return false }
-        let time = Self.timeFormatter.string(from: question.timestamp ?? Date())
-        let sent = ReplyTarget.outgoing(text, to: question, isLatest: answerableMessageID == question.id, time: time)
-        questionRecords.answers[question.id] = QuestionRecords.Answer(answer: text, sent: sent)
+        guard !text.isEmpty, questionState(of: question)?.takesAnswer == true else { return false }
+        return sendRecorded(text, to: question)
+    }
+
+    private func sendRecorded(_ answer: String, to message: ChatMessage) -> Bool {
+        guard address != nil else { return false }
+        let sent = outgoing(answer, to: message)
+        questionRecords.answers[message.id] = QuestionRecords.Answer(answer: answer, sent: sent)
         try? questionStore.save(questionRecords)
         return send(sent)
     }
 
-    func closeQuestion(_ question: ChatMessage) {
-        questionRecords.closed.insert(question.id)
+    /// The answer as it is sent, with what it answers when that is not the agent's last message.
+    private func outgoing(_ answer: String, to message: ChatMessage) -> String {
+        let time = Self.timeFormatter.string(from: message.timestamp ?? Date())
+        return ReplyTarget.outgoing(answer, to: message, isLatest: answerableMessageID == message.id, time: time)
+    }
+
+    var unanswered: Unanswered {
+        conversation.unanswered(records: questionRecords) { answer(for: $0) != nil }
+    }
+
+    func closeQuestions(_ ids: [String]) {
+        questionRecords.closed.formUnion(ids)
         try? questionStore.save(questionRecords)
     }
 
@@ -210,16 +223,14 @@ final class AgentSession: ObservableObject {
 
     func answer(for message: ChatMessage) -> String? {
         if let finding = patrolFindings[message.id] { return answered[message.id] ?? finding.answer }
-        return answered[message.id] ?? conversation.replyAfter(message.id)
+        return conversation.suggestionAnswer(to: message.id, records: questionRecords)
     }
 
     func respond(to message: ChatMessage, accept: Bool) {
         let reply = accept ? Patrol.acceptReply : Patrol.declineReply
         if accept, !canAnswer() { return }
         guard let finding = patrolFindings[message.id] else {
-            answered[message.id] = reply
-            attention = false
-            send(reply)
+            if sendRecorded(reply, to: message) { attention = false }
             return
         }
         if accept {
@@ -266,13 +277,14 @@ final class AgentSession: ObservableObject {
     }
 
     /// Returns false, and does nothing, when there is no text or no agent to send it to yet.
-    /// A send that fails later stays in the chat with its text.
+    /// A send that fails later stays in the chat with its text. `byUser` is false for what
+    /// Kazami sends in its own time, which must not move the chat under the user.
     @discardableResult
-    func send(_ text: String) -> Bool {
+    func send(_ text: String, byUser: Bool = true) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let address else { return false }
         lastLocalSend = Date()
-        let id = conversation.addPending(trimmed)
+        let id = conversation.addPending(trimmed, byUser: byUser)
         guard Delivery.reachesAgent(status: status, exited: exited) else {
             conversation.markFailed(id, reason: "エージェントが動いていません。端末で開いて確かめてください")
             return true
@@ -296,7 +308,7 @@ final class AgentSession: ObservableObject {
     func reloadSoul() {
         guard reload == nil else { return }
         guard Delivery.reachesAgent(status: status, exited: exited) else {
-            send("/clear")
+            send("/clear", byUser: false)
             return
         }
         let now = Date()
@@ -313,7 +325,7 @@ final class AgentSession: ObservableObject {
         switch action {
         case .clear(let written):
             if !written { addLocalNote("引き継ぎが書かれなかったので、そのまま読み直します") }
-            send("/clear")
+            send("/clear", byUser: false)
         case .resume:
             reload = nil
             let handoff = flow.isFresh(handoffModified: modified) ? try? String(contentsOf: handoffURL, encoding: .utf8) : nil

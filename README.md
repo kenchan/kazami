@@ -108,19 +108,33 @@ Kazami shows the options as buttons with a field for a free answer. They stay
 pressable until answered from that bubble, even after newer messages (what is
 typed in the input below answers no question): an answer to the latest
 question is sent as it is, or in 「」 when it starts with `/`, `!` or `#` so that
-Claude Code does not run it, and an answer to an earlier one gets a first line
+Claude Code does not run it, or when Kazami would read it as something other than the user's
+own words, and an answer to an earlier one gets a first line
 saying which question it is for (`[返事の宛先] 12:03 に聞いた「…」への返事（q:…）`),
 which the home's `CLAUDE.md` (section 「返事の宛先」) tells the agent how to read.
 Once a question is answered or closed, its options fold into one line that opens
-them again. 「もういい」 closes a question without sending anything; answers and closed
+them again. 「答えずに閉じる」 closes a question without sending anything; answers and closed
 questions are kept in `~/kazami/.kazami/questions.json`. A question left
 unanswered for a day closes by itself.
+
+Some questions fold before that, and still take an answer when opened:
+
+- Options under `【次の一手】` instead are a suggestion that can go unanswered. They fold
+  once you say something else.
+- `【選択肢】前の問いの続き` asks the question before it again, and folds that one.
+- A line `【取り下げ】「問いの文」` takes back the question it quotes.
+
+A question that still waits folds to one line once a newer message has options. 「未返信 N」 in
+the header counts every question that waits and the patrols' suggestions, and lists them. Picking one
+goes to it in the chat, and it can be answered in the list too. The list can also close all
+questions older than the picked one, except those with a reply being written.
 
 The section 「次の一手」 of the home's `CLAUDE.md` asks the agent to end every
 reply with one next step for you, as options when a press or a word is enough.
 Kazami adds the section at launch to a home that does not have it, and does not
 change a `soul.md` that is already there, but the section wins over it on how a
-reply ends. To turn it off, keep the heading and write your own rule under it; a
+reply ends. The section also says when to use which marker; in a home that has the older
+line about `【選択肢】` as Kazami wrote it, that line is replaced. To turn it off, keep the heading and write your own rule under it; a
 section that is deleted comes back at the next launch.
 
 ## Links in messages

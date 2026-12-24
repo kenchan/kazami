@@ -1,11 +1,16 @@
 import Foundation
 
 /// Whether the chat moves to its end when something arrives. It stops when the user
-/// scrolls up or writes in a bubble, and starts again once the end is in view or asked for.
+/// scrolls up, writes in a bubble or picks a message in the list, and starts again once the user
+/// scrolls to the end or asks for it, or the end comes into view while nothing holds the chat.
 public struct ScrollFollow: Sendable {
     public private(set) var following = true
     /// Something arrived that the chat did not move to show.
     public private(set) var unseen = false
+
+    /// The chat went to a picked message, and the user has not moved it since.
+    private var held = false
+    private var picks = 0
 
     static let tolerance: CGFloat = 24
     /// The first point in view when the user's scroll began or last moved, or the chat was at its end.
@@ -32,6 +37,8 @@ public struct ScrollFollow: Sendable {
     // of an older mouse starts to turn.
     public mutating func settled(top: CGFloat, toEnd distance: CGFloat) {
         if distance <= Self.tolerance { scrolledTop = top }
+        // Why not follow again when the end is in view: it still is when the move away starts.
+        if held { return }
         moved(toEnd: distance, byUser: false)
     }
 
@@ -44,6 +51,7 @@ public struct ScrollFollow: Sendable {
     // Why not every step as the user leaving the end: steps go on while a flick to the end
     // runs out, and a message arriving then puts the end out of view.
     public mutating func scrolled(top: CGFloat, toEnd distance: CGFloat) {
+        held = false
         moved(toEnd: distance, byUser: top < scrolledTop)
         scrolledTop = top
     }
@@ -55,8 +63,28 @@ public struct ScrollFollow: Sendable {
         return following
     }
 
+    /// The user picked a message in the list to go to. Returns the number of this pick.
+    public mutating func leave() -> Int {
+        held = true
+        following = false
+        picks += 1
+        return picks
+    }
+
+    /// Whether no other message was picked since.
+    public func isLatest(pick: Int) -> Bool { pick == picks }
+
+    /// Whether the chat is still where this pick took it: the user has not moved it or picked again.
+    public func holds(pick: Int) -> Bool { held && isLatest(pick: pick) }
+
+    /// The move to the picked message is over. One near the end leaves the end in view.
+    public mutating func reached(pick: Int, toEnd distance: CGFloat) {
+        if holds(pick: pick), distance <= Self.tolerance { jump() }
+    }
+
     /// The user asked for the end: they sent something, or pressed the button that goes there.
     public mutating func jump() {
+        held = false
         following = true
         unseen = false
     }

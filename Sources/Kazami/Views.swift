@@ -29,6 +29,9 @@ struct ChatView: View {
     @FocusState private var focus: ComposerID?
     @State private var place = ScrollPlace()
     @State private var hasUnseen = false
+    /// The message picked in the list of unanswered ones, for the chat to go to.
+    @State private var wanted: String?
+    @State private var highlighted: String?
 
     private var agentName: String { session.config.name }
     private var blocked: Bool { session.condition.state == "blocked" }
@@ -78,6 +81,7 @@ struct ChatView: View {
                 Button("端末で開く") { session.openInTerminal() }
                     .disabled(session.address == nil)
             }
+            UnansweredButton(session: session, drafts: Set(replyDrafts.keys)) { wanted = $0 }.equatable()
             Button { showingJournal = true } label: { Image(systemName: "book") }
                 .accessibilityLabel("見回りの記録")
                 .help("見回りの記録（journal）")
@@ -93,24 +97,28 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(session.conversation.messages) { m in
-                        if let finding = session.finding(of: m), finding.isBriefing {
-                            BriefingBubble(message: m, recommended: finding.routines ?? [], answer: session.answer(for: m),
-                                           reply: replyDraft(for: m),
-                                           onEnable: { ids in session.enableRoutines(ids, from: m) },
-                                           onReply: { session.reply(to: m, text: $0) })
-                        } else if session.conversation.findings.contains(m.id) {
-                            FindingBubble(message: m, finding: session.finding(of: m), answer: session.answer(for: m),
-                                          reply: replyDraft(for: m),
-                                          onAnswer: { session.respond(to: m, accept: $0) },
-                                          onReply: { session.reply(to: m, text: $0) })
-                        } else {
-                            Bubble(message: m,
-                                   question: session.questionState(of: m),
-                                   reply: replyDraft(for: m),
-                                   onChoose: { session.choose($0, for: m) },
-                                   onClose: { session.closeQuestion(m) },
-                                   onExpand: { reveal(Bubble.optionsID(m.id), proxy) })
+                        Group {
+                            if let finding = session.finding(of: m), finding.isBriefing {
+                                BriefingBubble(message: m, recommended: finding.routines ?? [], answer: session.answer(for: m),
+                                               reply: replyDraft(for: m),
+                                               onEnable: { ids in session.enableRoutines(ids, from: m) },
+                                               onReply: { session.reply(to: m, text: $0) })
+                            } else if session.conversation.findings.contains(m.id) {
+                                FindingBubble(message: m, finding: session.finding(of: m), answer: session.answer(for: m),
+                                              reply: replyDraft(for: m),
+                                              onAnswer: { session.respond(to: m, accept: $0) },
+                                              onReply: { session.reply(to: m, text: $0) })
+                            } else {
+                                Bubble(message: m,
+                                       question: session.questionState(of: m),
+                                       reply: replyDraft(for: m),
+                                       onChoose: { session.choose($0, for: m) },
+                                       isLatest: m.id == session.conversation.latestQuestionID,
+                                       onClose: { session.closeQuestions([m.id]) },
+                                       onExpand: { reveal(Bubble.optionsID(m.id), proxy) })
+                            }
                         }
+                        .environment(\.isHighlighted, m.id == highlighted)
                     }
                     ForEach(session.conversation.pending) { p in
                         PendingBubble(item: p) { session.dismiss(p.id) }
@@ -144,13 +152,18 @@ struct ChatView: View {
                         .help("一番下に移ります")
                         // Why not over the chat alone: it would cover the last line of the field the
                         // user writes in, which sits right above the chat's end.
-                        .offset(y: 13)
+                        .offset(y: 10)
                 }
             }
             .zIndex(1)
             .onChange(of: session.conversation.arrived) {
                 if place.follow.arrived(writing: replying) { scrollToBottom(proxy) }
                 updateUnseen()
+            }
+            .onChange(of: wanted) {
+                guard let id = wanted else { return }
+                wanted = nil
+                show(id, proxy)
             }
             .onChange(of: session.conversation.sent) { jumpToBottom(proxy) }
             .onChange(of: session.conversation.pending.count) { stayAtBottom(proxy) }
@@ -175,6 +188,9 @@ struct ChatView: View {
     }
 
     private func jumpToBottom(_ proxy: ScrollViewProxy) {
+        // Why not leave the cursor in a bubble, also after an answer to another one: the chat moves
+        // away from it, and it would hold the chat again at the next message.
+        if replying { focus = .chat }
         place.follow.jump()
         updateUnseen()
         scrollToBottom(proxy)
@@ -182,7 +198,40 @@ struct ChatView: View {
 
     /// Moves only as far as it takes to show all of the view with this id.
     private func reveal(_ id: String, _ proxy: ScrollViewProxy) {
-        DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) } }
+        // Why not once: the options may not be laid out yet, and the chat would stay where it is.
+        for delay in [0, 0.2] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
+            }
+        }
+    }
+
+    /// Goes to a message picked in the list and marks it for a moment.
+    private func show(_ id: String, _ proxy: ScrollViewProxy) {
+        let pick = place.follow.leave()
+        withAnimation(.easeOut(duration: 0.15)) {
+            proxy.scrollTo(id, anchor: .center)
+            highlighted = id
+        }
+        // Why not once: the heights of messages not drawn yet are guesses, so the first move can miss.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            guard place.follow.holds(pick: pick) else { return }
+            proxy.scrollTo(id, anchor: .center)
+            DispatchQueue.main.async {
+                // Why not stay at the middle: a long message can be taller than the window, with
+                // its options out of view.
+                proxy.scrollTo(Bubble.optionsID(id))
+                // Why not at once: the chat may not have moved yet.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                    place.follow.reached(pick: pick, toEnd: place.toEnd)
+                    updateUnseen()
+                }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            guard place.follow.isLatest(pick: pick) else { return }
+            withAnimation(.easeOut(duration: 0.4)) { highlighted = nil }
+        }
     }
 
     private func replyDraft(for message: ChatMessage) -> ReplyDraft {
@@ -290,6 +339,7 @@ struct Bubble: View {
     var question: QuestionState? = nil
     var reply: ReplyDraft? = nil
     var onChoose: ((String) -> Bool)? = nil
+    var isLatest = true
     var onClose: () -> Void = {}
     var onExpand: () -> Void = {}
     @Environment(\.openURL) private var openURL
@@ -363,7 +413,7 @@ struct Bubble: View {
                 if !choices.body.isEmpty {
                     MessageText(text: choices.body, color: textColor)
                 }
-                ChoiceButtons(options: choices.options, state: question, reply: reply, onChoose: onChoose, onClose: onClose, onExpand: onExpand)
+                ChoiceButtons(options: choices.options, state: question, isLatest: isLatest, isSuggestion: choices.isSuggestion, reply: reply, onChoose: onChoose, onClose: onClose, onExpand: onExpand)
                     .id(Self.optionsID(message.id))
             } else if message.speaker == .user, let target = ReplyTarget.parse(message.text) {
                 Text("\(Image(systemName: "arrowshape.turn.up.left")) \(target.label)")
@@ -381,7 +431,7 @@ struct Bubble: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 14).fill(fill))
+        .modifier(BubbleGround(fill: fill))
     }
 
     static func render(_ text: String, terminals: [String: String] = [:]) -> AttributedString {
@@ -389,6 +439,29 @@ struct Bubble: View {
             ?? AttributedString(text)
         Linkify.apply(to: &attributed, terminals: terminals)
         return attributed
+    }
+}
+
+private struct HighlightedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Whether the bubble is the one just picked in the list of unanswered ones.
+    var isHighlighted: Bool {
+        get { self[HighlightedKey.self] }
+        set { self[HighlightedKey.self] = newValue }
+    }
+}
+
+struct BubbleGround: ViewModifier {
+    let fill: Color
+    @Environment(\.isHighlighted) private var isHighlighted
+
+    func body(content: Content) -> some View {
+        content
+            .background(RoundedRectangle(cornerRadius: 14).fill(fill))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.accentColor, lineWidth: 3).opacity(isHighlighted ? 1 : 0))
     }
 }
 
@@ -783,12 +856,47 @@ struct FreeReplyField: View {
     }
 }
 
-/// The options under an agent's reply, sent as the user's answer when pressed. They stay
-/// pressable until answered from this bubble, closed or a day old; after that one line
-/// says what happened, and opens to the options with the chosen one marked.
+/// A reply field that shows as one line until it is wanted, for a suggestion that mostly gets a press.
+struct FoldedReplyField: View {
+    let reply: ReplyDraft
+    let onSend: (String) -> Bool
+    @State private var opened = false
+
+    var body: some View {
+        if opened || reply.focused || !reply.text.isEmpty {
+            FreeReplyField(placeholder: "ほかの返事を書く（窓口に届きます）", reply: reply, onSend: onSend)
+        } else {
+            Button {
+                opened = true
+                // Why not at once: the field is not there to take the cursor yet.
+                DispatchQueue.main.async { reply.focus.wrappedValue = reply.id }
+            } label: {
+                Label("ほかの返事を書く…", systemImage: "square.and.pencil").contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+        }
+    }
+}
+
+struct CloseQuestionButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button("答えずに閉じる", action: action)
+            .buttonStyle(.borderless)
+            .help("エージェントには何も届きません")
+    }
+}
+
+/// The options under an agent's reply, sent as the user's answer when pressed. Once
+/// answered, closed, a day old or passed by, one line says what happened. One that still waits
+/// folds to a line too when a newer message has options. The line opens to the options: to
+/// press while the question still takes an answer, else with the chosen one marked.
 struct ChoiceButtons: View {
     let options: [String]
     let state: QuestionState
+    let isLatest: Bool
+    let isSuggestion: Bool
     let reply: ReplyDraft
     let onChoose: (String) -> Bool
     var onClose: () -> Void = {}
@@ -800,37 +908,59 @@ struct ChoiceButtons: View {
         VStack(alignment: .leading, spacing: 10) {
             switch state {
             case .open:
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                        Button { _ = onChoose(option) } label: { label(option) }
-                            .buttonStyle(ChoiceButtonStyle())
-                    }
-                    Button(action: onClose) {
-                        Label("もういい（何も送らずに閉じる）", systemImage: "xmark")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(ChoiceButtonStyle())
-                    .help("この問いには答えずに閉じます。エージェントには何も届きません")
+                if !isLatest, isSuggestion {
+                    outcome("提案・選択肢 \(options.count)つ", symbol: "lightbulb")
+                } else if !isLatest {
+                    outcome("未返信・選択肢 \(options.count)つ", symbol: "questionmark.circle.fill", tint: .accentColor)
                 }
-                FreeReplyField(placeholder: "ほかの答えを書く（この問いへの答えとして届きます）", reply: reply, onSend: onChoose)
             case .answered(let answer):
                 outcome(answer, symbol: "checkmark.circle.fill", tint: .accentColor).accessibilityLabel("答えた: \(answer)")
             case .closed:
                 outcome("答えずに閉じた", symbol: "xmark.circle")
             case .expired:
                 outcome("答えないまま1日たったので閉じた", symbol: "clock")
+            case .replaced:
+                outcome("別の問いに置き換わった", symbol: "arrow.turn.down.right")
+            case .withdrawn:
+                outcome("エージェントが取り下げた", symbol: "minus.circle")
+            case .passed:
+                outcome("選ばずに先へ進んだ", symbol: "arrow.right.circle")
             }
-            if state != .open, expanded {
+            switch shown {
+            case .answerable:
+                answering
+            case .readOnly:
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                         label(option, mark: chosen == option ? "checkmark.circle.fill" : nil)
                             .modifier(ChoiceChrome(emphasis: chosen == option ? .chosen : .faded))
                     }
                 }
+            case .folded:
+                EmptyView()
             }
         }
-        .padding(.top, state == .open ? 10 : 4)
+        .onChange(of: state) { _, new in
+            // Why not at every change: a question opened to answer would close under the pointer
+            // when the agent takes it back.
+            if !new.takesAnswer || new == .open { expanded = false }
+        }
+        .padding(.top, state == .open && isLatest ? 10 : 4)
         .padding(.bottom, 2)
+    }
+
+    private var writing: Bool { state.takesAnswer && (reply.focused || !reply.text.isEmpty) }
+    private var shown: QuestionState.Options { state.options(latest: isLatest, expanded: expanded, writing: writing) }
+
+    @ViewBuilder private var answering: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                Button { _ = onChoose(option) } label: { label(option) }
+                    .buttonStyle(ChoiceButtonStyle())
+            }
+        }
+        FreeReplyField(placeholder: "ほかの答えを書く（この問いへの答えとして届きます）", reply: reply, onSend: onChoose)
+        CloseQuestionButton(action: onClose)
     }
 
     private var chosen: String? {
@@ -845,22 +975,28 @@ struct ChoiceButtons: View {
         }
     }
 
-    private func outcome(_ text: String, symbol: String, tint: Color = .secondary) -> some View {
-        Button {
-            expanded.toggle()
-            if expanded { onExpand() }
-        } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: symbol).foregroundStyle(tint).accessibilityHidden(true)
-                Text(text).lineLimit(expanded ? nil : 1).multilineTextAlignment(.leading)
-                Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.subheadline).foregroundStyle(.secondary)
+    @ViewBuilder private func outcome(_ text: String, symbol: String, tint: Color = .secondary) -> some View {
+        let line = HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: symbol).foregroundStyle(tint).accessibilityHidden(true)
+            Text(text).lineLimit(shown == .folded ? 1 : nil).multilineTextAlignment(.leading)
+            if !writing {
+                Image(systemName: shown == .folded ? "chevron.right" : "chevron.down").font(.subheadline).foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityValue(expanded ? "選択肢を表示中" : "選択肢は畳んである")
-        .help(expanded ? "押すと選択肢を畳みます" : "押すと元の選択肢を開きます")
+        if writing {
+            line
+        } else {
+            Button {
+                expanded.toggle()
+                if expanded { onExpand() }
+            } label: {
+                line.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(shown != .folded ? "選択肢を表示中" : state.takesAnswer ? "選択肢は畳んである。まだ答えられる" : "選択肢は畳んである")
+            .help(shown != .folded ? "押すと選択肢を畳みます" : state.takesAnswer ? "押すと選択肢を開きます。まだ答えられます" : "押すと元の選択肢を開きます")
+        }
     }
 }
 
@@ -932,12 +1068,12 @@ struct FindingBubble: View {
                         Button("やって") { onAnswer(true) }.buttonStyle(.borderedProminent)
                         Button("今はいい") { onAnswer(false) }
                     }
-                    FreeReplyField(placeholder: "ほかの返事を書く（窓口に届きます）", reply: reply, onSend: onReply)
+                    FoldedReplyField(reply: reply, onSend: onReply)
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Color(nsColor: .controlBackgroundColor)))
+            .modifier(BubbleGround(fill: Color(nsColor: .controlBackgroundColor)))
             Spacer(minLength: 40)
         }
     }
@@ -986,13 +1122,13 @@ struct BriefingBubble: View {
                             .disabled(selection.isEmpty)
                         Button("今はいい") { onEnable([]) }
                     }
-                    FreeReplyField(placeholder: "ほかの返事を書く（窓口に届きます）", reply: reply, onSend: onReply)
+                    FoldedReplyField(reply: reply, onSend: onReply)
                     Text("あとで設定画面からも入れ切りできます").font(.subheadline).foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Color(nsColor: .controlBackgroundColor)))
+            .modifier(BubbleGround(fill: Color(nsColor: .controlBackgroundColor)))
             Spacer(minLength: 40)
         }
     }
