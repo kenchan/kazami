@@ -1,7 +1,8 @@
 import AppKit
 
-/// The chat's colors, in light and dark mode. The tests keep every text color readable on what it is drawn on.
-public struct Palette: Sendable {
+/// The chat's colors, in light and dark mode. The tests keep each text color at a contrast of 4.5 or
+/// more on the ground, on both kinds of bubble and on a picked bubble.
+public enum ChatPalette {
     public struct Shade: Equatable, Sendable {
         public let light: UInt32
         public let dark: UInt32
@@ -25,6 +26,8 @@ public struct Palette: Sendable {
     /// Behind the bubbles. Darker than them in both modes, for them to stand out.
     public static let ground = Shade(light: 0xECECEC, dark: 0x242427)
     public static let bubble = Shade(light: 0xFFFFFF, dark: 0x3E3E43)
+    /// A bubble that is not part of the talk with the agent: a child's report, Kazami's request, a failed send.
+    public static let quiet = Shade(light: 0xDEDEDE, dark: 0x323235)
     /// Over the bubble the user picked in the list, as strong as `pickedOpacity`.
     public static let picked = Shade(light: 0xFFCC00, dark: 0xFFD60A)
     // Why not as strong in dark mode: the text on it gets too close to it.
@@ -34,7 +37,9 @@ public struct Palette: Sendable {
     // Why not .secondary: on these bubbles its contrast is under 4.5.
     public static let faint = Shade(light: 0x5E5E62, dark: 0xCBCBD0)
     public static let warning = Shade(light: 0xA84300, dark: 0xFFB950)
-    public static let link = Shade(light: 0x0060D0, dark: 0x8CCBFF)
+    /// Links, and the signs that tell an answered question from an open one.
+    // Why not the accent color: the user may choose any, and the default blue is too dark on a dark bubble.
+    public static let link = Shade(light: 0x0058C4, dark: 0x8CCBFF)
 
     public static let actions = Shade(light: 0x006C7A, dark: 0x6FD6E4)
     public static let improve = Shade(light: 0x7A35A8, dark: 0xDFB3F7)

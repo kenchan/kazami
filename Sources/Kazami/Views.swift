@@ -152,7 +152,7 @@ struct ChatView: View {
                 place.follow.scrolled(top: view.contentView.bounds.minY, toEnd: place.toEnd)
                 updateUnseen()
             }
-            .background(Color(nsColor: Palette.ground.color))
+            .background(Color(ChatPalette.ground))
             .overlay(alignment: .bottom) {
                 if hasUnseen {
                     Button { jumpToBottom(proxy) } label: { Label("新しい発言", systemImage: "arrow.down") }
@@ -382,7 +382,7 @@ struct NewMessagesButtonStyle: ButtonStyle {
             .font(.callout)
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
-            .background(Capsule().fill(Color(nsColor: .controlBackgroundColor)))
+            .background(Capsule().fill(Color(ChatPalette.bubble)))
             .overlay(Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.1 : 0)))
             .overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor)))
             .shadow(color: .black.opacity(0.2), radius: 4, y: 1)
@@ -416,17 +416,17 @@ struct Bubble: View {
             }
         case .agent:
             HStack {
-                bubble(fill: Color(nsColor: Palette.bubble.color), foreground: .primary, label: nil)
+                bubble(fill: Color(ChatPalette.bubble), foreground: .primary, label: nil)
                 Spacer(minLength: 40)
             }
         case .app:
             HStack {
-                bubble(fill: Color.secondary.opacity(0.12), foreground: .primary, label: "Kazami からエージェントへの依頼")
+                bubble(fill: Color(ChatPalette.quiet), foreground: .primary, label: "Kazami からエージェントへの依頼")
                 Spacer(minLength: 40)
             }
         case .peer(let from):
             HStack {
-                bubble(fill: Color.secondary.opacity(0.12), foreground: .primary, label: from,
+                bubble(fill: Color(ChatPalette.quiet), foreground: .primary, label: from,
                        link: from.split(separator: " ").first.map(String.init).flatMap { terminals[$0] }.map { Linkify.focusURL(terminal: $0) })
                 Spacer(minLength: 40)
             }
@@ -549,7 +549,7 @@ struct BubbleGround: ViewModifier {
                     .overlay(alignment: .leading) { bar.frame(width: 4) }
                     .clipShape(RoundedRectangle(cornerRadius: 14))
                 if let pickedIn { PlaceMarker { pickedIn.bubble = $0 }.accessibilityHidden(true) }
-                RoundedRectangle(cornerRadius: 14).fill(Color(nsColor: Palette.picked.color).opacity(pickedIn != nil ? Palette.pickedOpacity(dark: scheme == .dark) : 0))
+                RoundedRectangle(cornerRadius: 14).fill(Color(ChatPalette.picked).opacity(pickedIn != nil ? ChatPalette.pickedOpacity(dark: scheme == .dark) : 0))
             }
             .overlay { if contrast == .increased { RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.6)) } }
             // Why not the accent color: it marks what waits for an answer, and the user's own bubbles.
@@ -558,7 +558,11 @@ struct BubbleGround: ViewModifier {
 }
 
 extension Color {
-    static let faint = Color(nsColor: Palette.faint.color)
+    static let faint = Color(ChatPalette.faint)
+
+    init(_ shade: ChatPalette.Shade) {
+        self.init(nsColor: shade.color)
+    }
 }
 
 extension View {
@@ -654,7 +658,7 @@ enum LinkIcons {
         } else if let symbol = NSImage(systemSymbolName: kind.symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(textStyle: .body)) {
             let size = CGSize(width: symbol.size.width + 0.5, height: symbol.size.height)
-            attachment.image = drawn(symbol, in: size, tint: color == .white ? color : Palette.link.color)
+            attachment.image = drawn(symbol, in: size, tint: color == .white ? color : ChatPalette.link.color)
             // Why not -2.5 for all: the tallest symbols would make their lines taller.
             attachment.bounds = CGRect(origin: CGPoint(x: 0, y: min(-2.5, NSFont.preferredFont(forTextStyle: .body).pointSize - size.height)), size: size)
         } else {
@@ -679,7 +683,7 @@ enum LinkIcons {
 
     static func text(for kind: LinkKind) -> Text {
         if let image = image(for: kind) { return Text(Image(nsImage: image)).baselineOffset(-2) }
-        return Text(Image(systemName: kind.symbol)).foregroundColor(.accentColor)
+        return Text(Image(systemName: kind.symbol)).foregroundColor(Color(ChatPalette.link))
     }
 
     private static func image(for kind: LinkKind) -> NSImage? {
@@ -721,7 +725,7 @@ struct PendingBubble: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .foregroundStyle(item.isFailed ? Color.primary : .white)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(item.isFailed ? Color.secondary.opacity(0.12) : Color.accentColor))
+                    .modifier(BubbleGround(fill: item.isFailed ? Color(ChatPalette.quiet) : Color.accentColor))
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     if item.isFailed {
                         Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).accessibilityHidden(true)
@@ -976,10 +980,18 @@ struct FoldedReplyField: View {
                 // Why not at once: the field is not there to take the cursor yet.
                 DispatchQueue.main.async { reply.focus.wrappedValue = reply.id }
             } label: {
-                Label("\(label)…", systemImage: "square.and.pencil").foregroundStyle(Color.faint).contentShape(Rectangle())
+                Label("\(label)…", systemImage: "square.and.pencil")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(QuietButtonStyle())
         }
+    }
+}
+
+/// A button without a frame, in the color of faint text.
+// Why not .borderless: its gray is hard to read on the bubbles.
+struct QuietButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.foregroundStyle(Color.faint).opacity(configuration.isPressed ? 0.5 : 1).contentShape(Rectangle())
     }
 }
 
@@ -987,8 +999,8 @@ struct CloseQuestionButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) { Text("答えずに閉じる").foregroundStyle(Color.faint) }
-            .buttonStyle(.borderless)
+        Button("答えずに閉じる", action: action)
+            .buttonStyle(QuietButtonStyle())
             .help("エージェントには何も届きません")
     }
 }
@@ -1017,10 +1029,10 @@ struct ChoiceButtons: View {
                 if !isLatest, isSuggestion {
                     outcome("提案・選択肢 \(options.count)つ", symbol: "lightbulb")
                 } else if !isLatest {
-                    outcome("未返信・選択肢 \(options.count)つ", symbol: "questionmark.circle.fill", tint: .accentColor)
+                    outcome("未返信・選択肢 \(options.count)つ", symbol: "questionmark.circle.fill", tint: Color(ChatPalette.link))
                 }
             case .answered(let answer):
-                outcome(answer, symbol: "checkmark.circle.fill", tint: .accentColor).accessibilityLabel("答えた: \(answer)")
+                outcome(answer, symbol: "checkmark.circle.fill", tint: Color(ChatPalette.link)).accessibilityLabel("答えた: \(answer)")
             case .closed:
                 outcome("答えずに閉じた", symbol: "xmark.circle")
             case .expired:
@@ -1077,7 +1089,7 @@ struct ChoiceButtons: View {
 
     private func label(_ text: String, mark: String? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if let mark { Image(systemName: mark).foregroundStyle(Color.accentColor).accessibilityLabel("選んだ答え") }
+            if let mark { Image(systemName: mark).foregroundStyle(Color(ChatPalette.link)).accessibilityLabel("選んだ答え") }
             Text(text).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -1113,7 +1125,7 @@ struct AnsweredLine: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor).accessibilityLabel("答えた")
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(ChatPalette.link)).accessibilityLabel("答えた")
             Text(answer).textSelection(.enabled)
         }
         .padding(.top, 4)
@@ -1143,7 +1155,7 @@ struct ChoiceChrome: ViewModifier {
         }
     }
 
-    private var stroke: Color { emphasis == .chosen ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.18) }
+    private var stroke: Color { emphasis == .chosen ? Color(ChatPalette.link) : Color.primary.opacity(0.18) }
 }
 
 /// A bordered button that wraps a long option inside the bubble and stays as wide as a short one.
@@ -1187,7 +1199,7 @@ struct FindingBubble: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .modifier(BubbleGround(fill: Color(nsColor: Palette.bubble.color), bar: kindColor))
+            .modifier(BubbleGround(fill: Color(ChatPalette.bubble), bar: kindColor))
             Spacer(minLength: 40)
         }
     }
@@ -1207,9 +1219,8 @@ struct ActionLine: View {
     static func words(_ action: String) -> Text {
         let (sentence, note) = Patrol.warning(in: action)
         guard let note else { return Text(sentence) }
-        return Text(sentence) + Text(" \(Image(systemName: "exclamationmark.triangle.fill")) \(note)").foregroundStyle(Color(nsColor: Palette.warning.color))
+        return Text(sentence) + Text(" \(Image(systemName: "exclamationmark.triangle.fill")) \(note)").foregroundStyle(Color(ChatPalette.warning))
     }
-
 }
 
 // Why not .borderedProminent: it turns gray while another app is in front, which is when a suggestion mostly comes.
@@ -1237,7 +1248,7 @@ struct DeclineButton: View {
 }
 
 extension FindingBubble {
-    var kindColor: Color { Color(nsColor: Palette.kind(of: finding).color) }
+    var kindColor: Color { Color(ChatPalette.kind(of: finding)) }
 
     var icon: String {
         guard let finding else { return "binoculars" }
@@ -1259,7 +1270,7 @@ struct BriefingBubble: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
-                Label("はじめまして", systemImage: "hand.wave").font(.subheadline.bold()).foregroundStyle(Color(nsColor: Palette.routine.color))
+                Label("はじめまして", systemImage: "hand.wave").font(.subheadline.bold()).foregroundStyle(Color(ChatPalette.routine))
                 MessageText(text: message.text)
                 if let answer {
                     AnsweredLine(answer: answer)
@@ -1288,7 +1299,7 @@ struct BriefingBubble: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .modifier(BubbleGround(fill: Color(nsColor: Palette.bubble.color), bar: Color(nsColor: Palette.routine.color)))
+            .modifier(BubbleGround(fill: Color(ChatPalette.bubble), bar: Color(ChatPalette.routine)))
             Spacer(minLength: 40)
         }
     }

@@ -85,7 +85,7 @@ struct UnansweredList: View {
                         // Why not for the briefing: its bubble asks which routines to turn on.
                         let finding = session.finding(of: item.message)
                         if finding?.isBriefing != true {
-                            DeclineButton(finding: finding) { session.respond(to: item.message, accept: false) }.buttonStyle(.borderless)
+                            DeclineButton(finding: finding) { session.respond(to: item.message, accept: false) }.buttonStyle(QuietButtonStyle())
                         }
                     }
                 }
