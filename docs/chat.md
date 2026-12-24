@@ -3,6 +3,10 @@
 New messages move the chat to its end, except while you write in a bubble or read
 further up. A button at the bottom then says there are new ones and goes there.
 
+When Kazami opens, the chat shows the current session's last 24 hours, and goes further back until
+it has 200 messages of yours and the agent's. A question waits for 24 hours, so all that still wait
+are among them.
+
 ## Answering the agent's options
 
 When a reply ends with a line that is only `【選択肢】` followed by `- ` lines,

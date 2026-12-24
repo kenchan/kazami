@@ -6,14 +6,87 @@ public struct LineBuffer {
     public init() {}
 
     public mutating func append(_ data: Data) -> [Data] {
-        pending.append(data)
         var lines: [Data] = []
-        while let nl = pending.firstIndex(of: 0x0A) {
-            let line = pending[pending.startIndex..<nl]
-            if !line.isEmpty { lines.append(Data(line)) }
-            pending = Data(pending[pending.index(after: nl)...])
+        data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            guard let base = bytes.baseAddress else { return }
+            var start = 0
+            while let nl = memchr(base + start, 0x0A, bytes.count - start) {
+                let end = UnsafeRawPointer(nl) - base
+                pending.append(contentsOf: bytes[start..<end])
+                if !pending.isEmpty { lines.append(pending) }
+                pending = Data()
+                start = end + 1
+            }
+            pending.append(contentsOf: bytes[start...])
         }
         return lines
+    }
+}
+
+/// Reads the lines of a file from the last to the first, a chunk at a time.
+struct BackwardLineReader {
+    private let handle: FileHandle
+    private let chunkBytes: Int
+    /// Where the part of the file not read yet ends.
+    private var position: UInt64
+    /// The bytes read and not returned yet. They follow `position`.
+    private var chunk = Data()
+    /// The later parts of the line that `chunk` ends in the middle of, last part first.
+    private var tails: [Data] = []
+
+    init(handle: FileHandle, end: UInt64, chunkBytes: Int = 1 << 20) {
+        self.handle = handle
+        self.chunkBytes = chunkBytes
+        position = end
+    }
+
+    /// The line before the last one returned, without its newline, or nil at the start of the
+    /// file. The first call gives what follows the file's last newline, which can be empty.
+    mutating func next() throws -> Data? {
+        while true {
+            if let nl = lastNewline() {
+                let line = joined(chunk[(nl + 1)...])
+                chunk = chunk[..<nl]
+                return line
+            }
+            if position == 0 {
+                guard !chunk.isEmpty || !tails.isEmpty else { return nil }
+                let line = joined(chunk)
+                chunk = Data()
+                return line
+            }
+            if !chunk.isEmpty { tails.append(Data(chunk)) }
+            let count = min(UInt64(chunkBytes), position)
+            position -= count
+            try handle.seek(toOffset: position)
+            chunk = try handle.read(upToCount: Int(count)) ?? Data()
+            guard chunk.count == Int(count) else { throw CocoaError(.fileReadCorruptFile) }
+        }
+    }
+
+    private func lastNewline() -> Int? {
+        chunk.withUnsafeBytes { bytes in
+            bytes.lastIndex(of: 0x0A).map { chunk.startIndex + $0 }
+        }
+    }
+
+    private mutating func joined(_ head: Data) -> Data {
+        var line = Data(head)
+        for tail in tails.reversed() { line.append(tail) }
+        tails = []
+        return line
+    }
+}
+
+/// How far back the chat goes when Kazami opens a transcript that is already there: over all of
+/// the last `seconds`, and on until it has `messages` of what the user and the agent said.
+public struct TranscriptWindow: Sendable {
+    public var seconds: TimeInterval
+    public var messages: Int
+
+    public init(seconds: TimeInterval = Conversation.questionLifetime, messages: Int = 200) {
+        self.seconds = seconds
+        self.messages = messages
     }
 }
 
@@ -25,17 +98,19 @@ public final class TranscriptTail {
 
     public let url: URL
     public private(set) var problem: Problem?
-    private let initialBytes: UInt64
+    private let window: TranscriptWindow
     private var offset: UInt64 = 0
     private var buffer = LineBuffer()
     private var started = false
 
-    public init(url: URL, initialBytes: UInt64 = 2_000_000) {
+    public init(url: URL, window: TranscriptWindow = TranscriptWindow()) {
         self.url = url
-        self.initialBytes = initialBytes
+        self.window = window
     }
 
-    public func poll() -> [TranscriptEntry] {
+    /// What was written since the last call. The first call, and one after the file got shorter,
+    /// gives the end of the file as far back as `window` says.
+    public func poll(now: Date = Date()) -> [TranscriptEntry] {
         let handle: FileHandle
         do {
             handle = try FileHandle(forReadingFrom: url)
@@ -50,27 +125,67 @@ public final class TranscriptTail {
         }
         problem = nil
 
-        var skipFirstLine = false
-        if !started {
+        if !started || end < offset {
+            started = false
+            guard let entries = try? readBack(handle, from: end, now: now) else { return [] }
             started = true
-            if end > initialBytes {
-                offset = end - initialBytes
-                skipFirstLine = true
-            }
-        }
-        if end < offset {
-            offset = 0
-            buffer = LineBuffer()
+            return entries
         }
         guard end > offset else { return [] }
 
         try? handle.seek(toOffset: offset)
         guard let data = try? handle.read(upToCount: Int(end - offset)) else { return [] }
         offset += UInt64(data.count)
+        return buffer.append(data).flatMap(TranscriptDecoder.decode(line:))
+    }
 
-        var lines = buffer.append(data)
-        if skipFirstLine, !lines.isEmpty { lines.removeFirst() }
-        return lines.flatMap(TranscriptDecoder.decode(line:))
+    // Why not map the file into memory: Kazami would crash if the file got shorter meanwhile.
+    private func readBack(_ handle: FileHandle, from end: UInt64, now: Date) throws -> [TranscriptEntry] {
+        var reader = BackwardLineReader(handle: handle, end: end)
+        let unfinished = try reader.next() ?? Data()
+        let since = now.addingTimeInterval(-window.seconds)
+        var found: [[TranscriptEntry]] = []
+        var said = 0, coversTime = false, turnEnded = false
+        while !(coversTime && said >= window.messages) {
+            // JSONSerialization and FileHandle leave autoreleased copies of each line and chunk.
+            let more = try autoreleasepool {
+                guard let line = try reader.next() else { return false }
+                var entries = TranscriptDecoder.decode(line: line)
+                // Why not keep them all: what was queued before a turn ended has been taken or
+                // removed since, and one that was removed would wait in the chat for good.
+                if turnEnded { entries.removeAll { if case .queued = $0 { true } else { false } } }
+                for entry in entries {
+                    switch entry {
+                    case .turnEnded:
+                        turnEnded = true
+                    case .message(let message), .command(let message):
+                        if let at = message.timestamp, at < since { coversTime = true }
+                        if message.isSaid { said += 1 }
+                    case .queued, .scheduled:
+                        break
+                    }
+                }
+                if !entries.isEmpty { found.append(entries) }
+                return true
+            }
+            if !more { break }
+        }
+        offset = end
+        buffer = LineBuffer()
+        _ = buffer.append(unfinished)
+        return found.reversed().flatMap { $0 }
+    }
+}
+
+private extension ChatMessage {
+    /// Whether the user or the agent said it. The prompts of a heartbeat and an answer that
+    /// there is nothing to say do not show in the chat.
+    var isSaid: Bool {
+        switch speaker {
+        case .user: !HeartbeatPrompt.isPrompt(text) && !ReloadPrompt.isPrompt(text)
+        case .agent: !HeartbeatPrompt.isOK(text)
+        case .peer, .app, .note: false
+        }
     }
 }
 
