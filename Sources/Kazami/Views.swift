@@ -32,6 +32,10 @@ struct ChatView: View {
     /// The message picked in the list of unanswered ones, for the chat to go to.
     @State private var wanted: String?
     @State private var highlighted: String?
+    // Why not always: the list closes on a press, and the second one of a double click would land
+    // on an option in the chat and send it.
+    @State private var takesPress = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var agentName: String { session.config.name }
     private var blocked: Bool { session.condition.state == "blocked" }
@@ -41,7 +45,7 @@ struct ChatView: View {
             header
             Divider()
             if blocked {
-                BlockedBanner(status: session.status) { session.openInTerminal() }
+                BlockedBanner(status: session.status) { session.openInTerminal() }.allowsHitTesting(takesPress)
             }
             if let problem = session.transcriptProblem {
                 HStack(alignment: .top) {
@@ -54,7 +58,7 @@ struct ChatView: View {
             }
             transcript
             Divider()
-            input
+            input.allowsHitTesting(takesPress)
         }
         .environment(\.terminalWords, session.terminalWords)
         .environment(\.openURL, OpenURLAction { session.open($0) })
@@ -81,7 +85,7 @@ struct ChatView: View {
                 Button("端末で開く") { session.openInTerminal() }
                     .disabled(session.address == nil)
             }
-            UnansweredButton(session: session, drafts: Set(replyDrafts.keys)) { wanted = $0 }.equatable()
+            UnansweredButton(session: session) { wanted = $0 }.equatable()
             Button { showingJournal = true } label: { Image(systemName: "book") }
                 .accessibilityLabel("見回りの記録")
                 .help("見回りの記録（journal）")
@@ -118,7 +122,9 @@ struct ChatView: View {
                                        onExpand: { reveal(Bubble.optionsID(m.id), proxy) })
                             }
                         }
-                        .environment(\.isHighlighted, m.id == highlighted)
+                        .environment(\.pickedIn, m.id == highlighted ? place : nil)
+                        .onAppear { place.drawn.insert(m.id) }
+                        .onDisappear { place.drawn.remove(m.id) }
                     }
                     ForEach(session.conversation.pending) { p in
                         PendingBubble(item: p) { session.dismiss(p.id) }
@@ -126,7 +132,7 @@ struct ChatView: View {
                     if session.condition.state == "working" {
                         TypingIndicator(text: session.status?.message)
                     }
-                    EndMarker { marker in
+                    PlaceMarker { marker in
                         place.end = marker
                         // Why not at once: it is in the window before it has its place.
                         DispatchQueue.main.async { moved() }
@@ -134,6 +140,7 @@ struct ChatView: View {
                     .frame(height: 1).id("bottom").accessibilityHidden(true)
                 }
                 .padding(12)
+                .allowsHitTesting(takesPress)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { _ in moved() }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSScrollView.willStartLiveScrollNotification)) { note in
@@ -150,6 +157,7 @@ struct ChatView: View {
                     Button { jumpToBottom(proxy) } label: { Label("新しい発言", systemImage: "arrow.down") }
                         .buttonStyle(NewMessagesButtonStyle())
                         .help("一番下に移ります")
+                        .allowsHitTesting(takesPress)
                         // Why not over the chat alone: it would cover the last line of the field the
                         // user writes in, which sits right above the chat's end.
                         .offset(y: 10)
@@ -206,31 +214,56 @@ struct ChatView: View {
         }
     }
 
-    /// Goes to a message picked in the list and marks it for a moment.
+    /// Goes to a message picked in the list, stops with its question and options in view, and marks
+    /// it for some seconds.
     private func show(_ id: String, _ proxy: ScrollViewProxy) {
         let pick = place.follow.leave()
-        withAnimation(.easeOut(duration: 0.15)) {
-            proxy.scrollTo(id, anchor: .center)
-            highlighted = id
+        highlighted = id
+        takesPress = false
+        // Why not all of a long interval: the chat would seem not to work.
+        DispatchQueue.main.asyncAfter(deadline: .now() + min(NSEvent.doubleClickInterval, 1)) {
+            if place.follow.isLatest(pick: pick) { takesPress = true }
         }
-        // Why not once: the heights of messages not drawn yet are guesses, so the first move can miss.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            guard place.follow.holds(pick: pick) else { return }
-            proxy.scrollTo(id, anchor: .center)
-            DispatchQueue.main.async {
-                // Why not stay at the middle: a long message can be taller than the window, with
-                // its options out of view.
-                proxy.scrollTo(Bubble.optionsID(id))
-                // Why not at once: the chat may not have moved yet.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    place.follow.reached(pick: pick, toEnd: place.toEnd)
-                    updateUnseen()
-                }
+        approach(id, pick, proxy)
+    }
+
+    /// Goes nearer to a message until it is drawn, then stops at it.
+    private func approach(_ id: String, _ pick: Int, _ proxy: ScrollViewProxy, by approach: ScrollApproach = ScrollApproach()) {
+        guard place.follow.holds(pick: pick) else { return unmark(pick) }
+        var approach = approach
+        let ids = session.conversation.messages.map(\.id)
+        let step = ids.firstIndex(of: id).map { goal in approach.next(to: goal, drawn: ids.indices.filter { place.drawn.contains(ids[$0]) }) }
+        switch step ?? .end {
+        case .move(let index): proxy.scrollTo(ids[index], anchor: .center)
+        case .wait: break
+        case .end: return stop(at: pick)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { self.approach(id, pick, proxy, by: approach) }
+    }
+
+    private func stop(at pick: Int) {
+        // Why not once: the options open only now, and move what is around them.
+        let steps: [(TimeInterval, () -> Void)] = [
+            (0.02, { place.settleOnPicked() }),
+            (0.1, { place.settleOnPicked() }),
+            (0.3, { place.settleOnPicked() }),
+            (0.4, {
+                place.follow.reached(pick: pick, toEnd: place.toEnd)
+                updateUnseen()
+            }),
+        ]
+        for (delay, step) in steps {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                if place.follow.holds(pick: pick) { step() }
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+        unmark(pick)
+    }
+
+    private func unmark(_ pick: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             guard place.follow.isLatest(pick: pick) else { return }
-            withAnimation(.easeOut(duration: 0.4)) { highlighted = nil }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 1.5)) { highlighted = nil }
         }
     }
 
@@ -280,10 +313,32 @@ struct ChatView: View {
 @MainActor
 final class ScrollPlace {
     var follow = ScrollFollow()
+    /// The messages SwiftUI has laid out and not taken away since: those in view or just out of it.
+    var drawn: Set<String> = []
     weak var end: NSView? {
         didSet { if let found = end?.enclosingScrollView { scrollView = found } }
     }
     private(set) weak var scrollView: NSScrollView?
+    /// The bubble of the picked message, and what in it asks and answers.
+    weak var bubble: NSView?
+    weak var answer: NSView?
+
+    /// Puts the picked bubble in the middle, or what asks and answers in view when it is taller than the window.
+    // Why not scrollTo: one that finds the chat there already is kept by SwiftUI, and takes the chat
+    // back once anything in it is drawn again.
+    func settleOnPicked() {
+        let answer = answer?.window == nil ? bubble : answer
+        guard let bubble, let answer, bubble.window != nil, let scrollView, let content = scrollView.documentView else { return }
+        let shown = scrollView.contentView.bounds
+        func span(_ view: NSView) -> ClosedRange<CGFloat> {
+            let frame = view.convert(view.bounds, to: content)
+            return frame.minY...frame.maxY
+        }
+        let top = ScrollFollow.top(showing: span(bubble), answer: span(answer), from: shown.minY, height: shown.height, of: content.frame.height)
+        guard abs(top - shown.minY) >= 1 else { return }
+        scrollView.contentView.scroll(to: NSPoint(x: shown.minX, y: top))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
 
     /// How far the end of the chat is below what is in view.
     // Why not the content's height: the heights of messages not drawn yet are guesses, and
@@ -295,11 +350,11 @@ final class ScrollPlace {
     }
 }
 
-/// An empty view at the end of the chat. Its AppKit view gives the end's place, and the
+/// An empty view that marks a place in the chat, such as its end. Its AppKit view gives the place, and the
 /// scroll view whose notifications tell the user's scrolling from the app's.
 // Why not take any move up as the user's: the animated move to the end also goes up for
 // a moment, and SwiftUI's own scroll phases need macOS 15.
-private struct EndMarker: NSViewRepresentable {
+private struct PlaceMarker: NSViewRepresentable {
     let placed: (NSView) -> Void
 
     final class Marker: NSView {
@@ -344,7 +399,10 @@ struct Bubble: View {
     var onExpand: () -> Void = {}
     @Environment(\.openURL) private var openURL
     @Environment(\.terminalWords) private var terminals
+    @Environment(\.pickedIn) private var pickedIn
     @State private var expanded = false
+    /// How much of the text above the options the question takes, measured while the message is picked.
+    @State private var questionHeight: CGFloat = 0
 
     var body: some View {
         switch message.speaker {
@@ -412,9 +470,17 @@ struct Bubble: View {
             } else if message.speaker == .agent, let onChoose, let reply, let question, let choices = Choices.parse(message.text) {
                 if !choices.body.isEmpty {
                     MessageText(text: choices.body, color: textColor)
+                        .overlay(alignment: .bottomLeading) {
+                            // Why not split the text there: it could not be selected across the split.
+                            if pickedIn != nil {
+                                MessageText(text: choices.question).hidden().allowsHitTesting(false).accessibilityHidden(true)
+                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { questionHeight = $0 }
+                            }
+                        }
                 }
                 ChoiceButtons(options: choices.options, state: question, isLatest: isLatest, isSuggestion: choices.isSuggestion, reply: reply, onChoose: onChoose, onClose: onClose, onExpand: onExpand)
                     .id(Self.optionsID(message.id))
+                    .marksAnswer(above: questionHeight)
             } else if message.speaker == .user, let target = ReplyTarget.parse(message.text) {
                 Text("\(Image(systemName: "arrowshape.turn.up.left")) \(target.label)")
                     .font(.subheadline).foregroundStyle(foreground)
@@ -442,26 +508,51 @@ struct Bubble: View {
     }
 }
 
-private struct HighlightedKey: EnvironmentKey {
-    static let defaultValue = false
+private struct PickedKey: EnvironmentKey {
+    static let defaultValue: ScrollPlace? = nil
 }
 
 extension EnvironmentValues {
-    /// Whether the bubble is the one just picked in the list of unanswered ones.
-    var isHighlighted: Bool {
-        get { self[HighlightedKey.self] }
-        set { self[HighlightedKey.self] = newValue }
+    /// The chat's place, in the bubble just picked in the list of unanswered ones only.
+    var pickedIn: ScrollPlace? {
+        get { self[PickedKey.self] }
+        set { self[PickedKey.self] = newValue }
+    }
+}
+
+private struct AnswerMarker: ViewModifier {
+    let above: CGFloat
+    @Environment(\.pickedIn) private var pickedIn
+
+    func body(content: Content) -> some View {
+        content.background {
+            if let pickedIn {
+                PlaceMarker { pickedIn.answer = $0 }.padding(.top, -(above + 16)).padding(.bottom, -16).accessibilityHidden(true)
+            }
+        }
     }
 }
 
 struct BubbleGround: ViewModifier {
     let fill: Color
-    @Environment(\.isHighlighted) private var isHighlighted
+    @Environment(\.pickedIn) private var pickedIn
 
     func body(content: Content) -> some View {
         content
-            .background(RoundedRectangle(cornerRadius: 14).fill(fill))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.accentColor, lineWidth: 3).opacity(isHighlighted ? 1 : 0))
+            .background {
+                RoundedRectangle(cornerRadius: 14).fill(fill)
+                if let pickedIn { PlaceMarker { pickedIn.bubble = $0 }.accessibilityHidden(true) }
+                RoundedRectangle(cornerRadius: 14).fill(Color.yellow.opacity(pickedIn != nil ? 0.25 : 0))
+            }
+            // Why not the accent color: it marks what waits for an answer, and the user's own bubbles.
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.orange, lineWidth: 4).opacity(pickedIn != nil ? 1 : 0))
+    }
+}
+
+extension View {
+    /// These controls answer the message, with the question in the last `above` points over them.
+    func marksAnswer(above: CGFloat = 0) -> some View {
+        modifier(AnswerMarker(above: above))
     }
 }
 
@@ -902,6 +993,7 @@ struct ChoiceButtons: View {
     var onClose: () -> Void = {}
     /// The options came into view again under the line, and may be below the end of the window.
     var onExpand: () -> Void = {}
+    @Environment(\.pickedIn) private var pickedIn
     @State private var expanded = false
 
     var body: some View {
@@ -940,6 +1032,7 @@ struct ChoiceButtons: View {
                 EmptyView()
             }
         }
+        .onChange(of: pickedIn != nil, initial: true) { if pickedIn != nil { expanded = true } }
         .onChange(of: state) { _, new in
             // Why not at every change: a question opened to answer would close under the pointer
             // when the agent takes it back.
@@ -1064,11 +1157,14 @@ struct FindingBubble: View {
                 if let answer {
                     AnsweredLine(answer: answer)
                 } else {
-                    HStack {
-                        Button("やって") { onAnswer(true) }.buttonStyle(.borderedProminent)
-                        Button("今はいい") { onAnswer(false) }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Button("やって") { onAnswer(true) }.buttonStyle(.borderedProminent)
+                            Button("今はいい") { onAnswer(false) }
+                        }
+                        FoldedReplyField(reply: reply, onSend: onReply)
                     }
-                    FoldedReplyField(reply: reply, onSend: onReply)
+                    .marksAnswer()
                 }
             }
             .padding(.horizontal, 12)
@@ -1122,6 +1218,7 @@ struct BriefingBubble: View {
                             .disabled(selection.isEmpty)
                         Button("今はいい") { onEnable([]) }
                     }
+                    .marksAnswer()
                     FoldedReplyField(reply: reply, onSend: onReply)
                     Text("あとで設定画面からも入れ切りできます").font(.subheadline).foregroundStyle(.secondary)
                 }

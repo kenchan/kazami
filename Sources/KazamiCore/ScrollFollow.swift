@@ -71,6 +71,15 @@ public struct ScrollFollow: Sendable {
         return picks
     }
 
+    /// Where the chat has to be scrolled to for a bubble to be in the middle. For one taller than
+    /// the window it moves only as far as it takes to show the answer, or its top when that is too tall too.
+    public static func top(showing bubble: ClosedRange<CGFloat>, answer: ClosedRange<CGFloat>, from top: CGFloat, height: CGFloat, of content: CGFloat) -> CGFloat {
+        let wanted = bubble.upperBound - bubble.lowerBound <= height
+            ? (bubble.lowerBound + bubble.upperBound - height) / 2
+            : min(answer.lowerBound, max(top, answer.upperBound - height))
+        return max(0, min(wanted, content - height))
+    }
+
     /// Whether no other message was picked since.
     public func isLatest(pick: Int) -> Bool { pick == picks }
 

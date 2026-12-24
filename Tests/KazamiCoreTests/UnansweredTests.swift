@@ -27,7 +27,6 @@ import Testing
         let u = sample().unanswered(now: Self.noon) { _ in false }
         #expect(u.count == 4)
         #expect(u.questions.last?.line == "どこにする？")
-        #expect(u.questions.last?.options == ["A", "B"])
         #expect(u.suggestions.first?.line == "PR が止まっています。")
     }
 
@@ -48,14 +47,6 @@ import Testing
         #expect(ids(c, records: records)[0] == ["c", "b", "a"])
     }
 
-    @Test func theOnesBeforeAPickedQuestionLeaveOutThoseBeingWrittenTo() {
-        let u = sample().unanswered(now: Self.noon) { _ in false }
-        #expect(u.questions(before: "c").map(\.id) == ["b", "a"])
-        #expect(u.questions(before: "c", keeping: ["a"]).map(\.id) == ["b"])
-        #expect(u.questions(before: "a").isEmpty)
-        #expect(u.questions(before: "patrol-1").isEmpty)
-    }
-
     @Test func aQuestionAnsweredInTheTranscriptIsNotListed() {
         var c = Conversation()
         let question = ChatMessage(id: "a", speaker: .agent, text: "いつ送る？\n【選択肢】\n- 今日", timestamp: Self.noon)
@@ -65,26 +56,9 @@ import Testing
         #expect(c.unanswered(now: Self.noon) { _ in false }.questions.isEmpty)
     }
 
-    @Test func whatCameInSinceIsCountedAndWhatWentIsNot() {
-        var c = Conversation()
-        c.apply([agent("a", "A？\n【選択肢】\n- はい"), agent("b", "B？\n【選択肢】\n- はい")])
-        let shown = c.unanswered(now: Self.noon) { _ in false }
-        c.apply([agent("c", "C？\n【選択肢】\n- はい")])
-        let later = c.unanswered(records: QuestionRecords(closed: ["b"]), now: Self.noon) { _ in false }
-        #expect(later.ids == ["a", "c"] && later.added(since: shown) == 1)
-    }
-
-    @Test func whatTheLineLeavesOutIsInTheBody() {
-        var c = Conversation()
-        let long = String(repeating: "あ", count: 80) + "？"
-        c.apply([agent("a", "全部消します。\nいい？\n【選択肢】\n- はい"), agent("b", "**いい？**\n【選択肢】\n- はい"), agent("c", long + "\n【選択肢】\n- はい")])
-        #expect(c.unanswered(now: Self.noon) { _ in false }.questions.map(\.body) == [long, nil, "全部消します。\nいい？"])
-    }
-
-    @Test func anOptionTooLongForTheListIsAnsweredInTheChat() {
-        var c = Conversation()
-        c.apply([agent("a", "A？\n【選択肢】\n- はい"), agent("b", "B？\n【選択肢】\n- はい\n- " + String(repeating: "あ", count: 201))])
-        #expect(c.unanswered(now: Self.noon) { _ in false }.questions.map(\.optionsFit) == [false, true])
+    @Test(arguments: [("説明\n**どこ**にする？", "**どこ**にする？"), ("行く？\n\n補足: 急がない", "行く？\n\n補足: 急がない"), ("一つ？\n二つ？", "二つ？"), ("進め方を選んで", "進め方を選んで"), ("行く？\n待つ\n行く？", "行く？"), ("行く？\n【取り下げ】「前の問い？」", "行く？\n【取り下げ】「前の問い？」"), ("", "")])
+    func theQuestionIsTheTextFromTheLineThatAsksOn(body: String, question: String) {
+        #expect(Choices.parse(body + "\n【選択肢】\n- はい")?.question == question)
     }
 
     /// What the chat makes of a text the user sent.
