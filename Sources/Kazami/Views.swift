@@ -58,7 +58,7 @@ struct ChatView: View {
             }
             transcript
             Divider()
-            input
+            input.allowsHitTesting(takesPress)
         }
         .environment(\.terminalWords, session.terminalWords)
         .environment(\.openURL, OpenURLAction { session.open($0) })
@@ -157,6 +157,7 @@ struct ChatView: View {
                     Button { jumpToBottom(proxy) } label: { Label("新しい発言", systemImage: "arrow.down") }
                         .buttonStyle(NewMessagesButtonStyle())
                         .help("一番下に移ります")
+                        .allowsHitTesting(takesPress)
                         // Why not over the chat alone: it would cover the last line of the field the
                         // user writes in, which sits right above the chat's end.
                         .offset(y: 10)
@@ -219,6 +220,7 @@ struct ChatView: View {
         let pick = place.follow.leave()
         highlighted = id
         takesPress = false
+        // Why not all of a long interval: the chat would seem not to work.
         DispatchQueue.main.asyncAfter(deadline: .now() + min(NSEvent.doubleClickInterval, 1)) {
             if place.follow.isLatest(pick: pick) { takesPress = true }
         }
@@ -234,16 +236,16 @@ struct ChatView: View {
         switch step ?? .end {
         case .move(let index): proxy.scrollTo(ids[index], anchor: .center)
         case .wait: break
-        case .end: return stop(at: id, pick, proxy)
+        case .end: return stop(at: pick)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { self.approach(id, pick, proxy, by: approach) }
     }
 
-    private func stop(at id: String, _ pick: Int, _ proxy: ScrollViewProxy) {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { proxy.scrollTo(id, anchor: .center) }
+    private func stop(at pick: Int) {
         // Why not once: the options open only now, and move what is around them.
         let steps: [(TimeInterval, () -> Void)] = [
-            (0.2, { place.settleOnPicked() }),
+            (0.02, { place.settleOnPicked() }),
+            (0.1, { place.settleOnPicked() }),
             (0.3, { place.settleOnPicked() }),
             (0.4, {
                 place.follow.reached(pick: pick, toEnd: place.toEnd)
@@ -331,7 +333,7 @@ final class ScrollPlace {
             let frame = view.convert(view.bounds, to: content)
             return frame.minY...frame.maxY
         }
-        let top = ScrollFollow.top(showing: span(bubble), answer: span(answer ?? bubble), from: shown.minY, height: shown.height, of: content.frame.height)
+        let top = ScrollFollow.top(showing: span(bubble), answer: span(answer?.window == nil ? bubble : answer!), from: shown.minY, height: shown.height, of: content.frame.height)
         guard abs(top - shown.minY) >= 1 else { return }
         scrollView.contentView.scroll(to: NSPoint(x: shown.minX, y: top))
         scrollView.reflectScrolledClipView(scrollView.contentView)

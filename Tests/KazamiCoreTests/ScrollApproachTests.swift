@@ -44,6 +44,14 @@ import Testing
         #expect(!went.reached && went.asked == ScrollApproach.askLimit + 1)
     }
 
+    @Test func aMoveThatIsNotDrawnIsWaitedForAndThenTriedShorter() {
+        var approach = ScrollApproach()
+        #expect(approach.next(to: 0, drawn: [100]) == .move(84))
+        for _ in 0..<ScrollApproach.waitLimit { #expect(approach.next(to: 0, drawn: [100]) == .wait) }
+        #expect(approach.next(to: 0, drawn: [100]) == .move(92))
+        #expect(approach.next(to: 0, drawn: [100]) == .wait)
+    }
+
     @Test func nothingDrawnEndsIt() {
         var approach = ScrollApproach()
         #expect(approach.next(to: 3, drawn: []) == .end)

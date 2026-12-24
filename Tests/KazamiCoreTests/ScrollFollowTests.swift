@@ -159,5 +159,6 @@ import Testing
         #expect(top(5000...6000, answer: 5700...6000, from: 5900) == 5700)
         #expect(top(5000...6000, answer: 5500...5800, from: 5300) == 5300)
         #expect(top(5000...6500, answer: 5300...6500, from: 5400) == 5300)
+        #expect(ScrollFollow.top(showing: 100...200, answer: 150...200, from: 0, height: 600, of: 300) == 0)
     }
 }
