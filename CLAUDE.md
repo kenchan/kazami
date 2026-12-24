@@ -1,6 +1,6 @@
 # Kazami
 
-A macOS app in Swift. See README.md for what it does and how to build it.
+A macOS app in Swift. See README.md for what it does and how to install it, and docs/ for the details.
 
 ## Writing
 
@@ -9,6 +9,7 @@ A macOS app in Swift. See README.md for what it does and how to build it.
 - Avoid stock phrases ("comprehensive", "robust", "seamless", "leverage"), emoji, bold for emphasis, and headings or lists where a sentence will do.
 - Write Kazami, not kazami, when prose names the app.
 - UI text and the agent's templates stay in Japanese.
+- Keep README.md short, about 100 lines. Describe a new feature in the docs/ file for its topic, and give it at most a line in the README.
 
 ## Code
 
