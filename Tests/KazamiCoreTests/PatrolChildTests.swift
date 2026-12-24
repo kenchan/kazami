@@ -94,7 +94,7 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         #expect(found.text == "PR が開いたまま。\n閉じてよさそう。" && found.action == "PR をマージする" && !found.isNotice)
     }
 
-    @Test(arguments: ["なし", "なし。", "特になし", "なし（知らせだけ）"])
+    @Test(arguments: ["なし", "なし。", "なし.", "特になし", "**無し**"])
     func aNoticeHasNothingToAccept(none: String) throws {
         let h = try tempHome()
         defer { try? FileManager.default.removeItem(at: h.url) }
@@ -103,7 +103,10 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         #expect(found.isNotice && found.action == nil && found.text == "今日の会議は2件。")
     }
 
-    @Test(arguments: [("本文だけ", "最後の行に"), ("やること: 消す", "本文が無い"), ("本文\nやること:", "空"),
+    @Test(arguments: [("本文だけ", "最後の行に"), ("やること: 消す", "本文が無い"), ("本文\nやること:", "空"), ("本文\nやること: \u{200B}", "空"), ("本文\nやること: \u{2800}", "空"),
+                      ("> や\u{200B}ること: 消す\nやること: 見る", "2つ以上"), (String(repeating: "あ", count: 2001) + "\nやること: 見る", "2001字"), ("本文\nやること: なし、ただし PR をマージする", "なし」とだけ"),
+                      ("本文\nやること: なし（PR をマージする）", "なし」とだけ"), ("本文\nやること: ありません。", "なし」とだけ"), ("本文\nやること: None", "なし」とだけ"),
+                     
                       ("本文\nやること: 見る\nやること: 消す", "2つ以上"), ("本文\nやること: 消す\n補足", "最後の行に"),
                       ("本文\nやること: " + String(repeating: "あ", count: 61), "61字")])
     func aTextWithoutAClearActionIsNotSaved(text: String, why: String) throws {
@@ -112,6 +115,43 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         let result = try routine(h, text)
         #expect(result.status != 0 && result.out.hasPrefix("直して:") && result.out.contains(why))
         #expect(PatrolStore(home: h).findings(since: .distantPast).isEmpty)
+    }
+
+    @Test(arguments: [("やること: `a b` を実行する", "`a b` を実行する"), ("やること: 次を実行する: `a b`", "次を実行する: `a b`"),
+                      ("**やること: 消す**", "消す"), ("`やること: 消す`", "消す"), ("- **やること**: 消す", "消す"), ("やること: 不要な枝を消す", "不要な枝を消す")])
+    func onlyMarksAroundTheWholeLineAreTakenOff(line: String, action: String) throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        #expect(try routine(h, "本文\n\(line)").status == 0)
+        #expect(PatrolStore(home: h).findings(since: .distantPast).map(\.action) == [action])
+    }
+
+    @Test func aPatrolsTextIsShorterThanARoutines() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        let text = String(repeating: "あ", count: 601) + "\nやること: 見る"
+        #expect(try patrol(h, ["finding", "improve", "定時"], stdin: text).out.contains("601字"))
+        #expect(try routine(h, text).status == 0)
+    }
+
+    @Test func theBriefingKeepsNoSuchLine() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        _ = try patrol(h, ["finding", "briefing"], stdin: "はじめまして\nやること: なし\nROUTINES: meeting-prep")
+        let found = try #require(PatrolStore(home: h).findings(since: .distantPast).first)
+        #expect(found.text == "はじめまして" && found.routines == ["meeting-prep"] && found.action == nil && !found.isNotice)
+    }
+
+    @Test func aWaitingPatrolThatCannotMendItsTextEndsItsRun() throws {
+        let h = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.url) }
+        func at(_ time: String) -> [String: String] { ["KAZAMI_PATROL_NOW": "2026-12-23T\(time)"] }
+        _ = try patrol(h, ["gate"], env: at("10:00:00"))
+        let text = try patrol(h, ["task", "actions"], env: at("10:00:10")).out
+        let run = ["finding", "actions", "--run", String(try #require(text.firstMatch(of: #/--run (\w+)/#)?.1))]
+        let answers = try (1...3).map { _ in try patrol(h, run, stdin: "提案", env: at("10:01:00")).out.prefix(3) }
+        #expect(answers == ["直して", "直して", "断った"])
+        #expect(try patrol(h, ["gate"], env: at("10:02:00")).out.hasPrefix("run"))
     }
 
     @Test func aWaitingPatrolMayMendItsTextInTheSameRun() throws {

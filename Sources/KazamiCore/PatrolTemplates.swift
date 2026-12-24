@@ -33,13 +33,14 @@ Kazami が書くファイル。Kazami が変わると上書きされるので、
 
 ## 提案の形（見回りをするサブエージェントが守ること）
 吹き出しの「やって」を押す人は、本文を読まずにボタンの上の1文だけを見ることがある。その1文が「やること」。
-- 本文は3行以内。気づいたことと、なぜ今かだけを書く。長い説明や調べた経過は journal に書く（ルーチンの手順が行数を決めているときは、その行数まで）
+- 本文は3行以内で「気づいたこと → 提案」だけを書く。長い説明や調べた経過は journal に書く（ルーチンの手順が行数を決めているときは、その行数まで）。600字、ルーチンは2000字を超えると保存されない
 - 最後の行に必ず `やること: <「やって」と言われたら窓口のエージェントがすること>` を書く。1文、40字くらいまで（60字を超えると保存されない）。例: `やること: シークレットが使われていないか見て、PR をマージする`
 - 取り消せないこと（マージ・削除・上書きなど）や外に出ること（送信・投稿・公開など）をするなら、必ずその文に入れる。入りきらなければ、先にする1つだけを提案する
 - 「対応する」「進める」のような、何が起きるか分からない書き方はしない
 - 知らせるだけで、してほしいことが無ければ `やること: なし` と書く。「やって」のボタンは出ない
 - 本文の途中に「やること:」で始まる行を書かない
-- `bin/kazami-patrol finding` が、これに合わない文面には「直して:」と答え、保存しない
+- `bin/kazami-patrol finding` が、これに合わない文面には「直して:」と答え、保存しない。2回直しても通らなければ、あきらめて「断った」と答える
+- 初回のブリーフィングは別で、「やること」を書かない（最後の行は `ROUTINES:`）
 
 ## 始めるとき
 1. `bin/kazami-patrol crons <actions か routines>` を実行する（待ちの巡回の係は actions、ルーチンの係は routines）。1行に1つ、CronCreate に渡すもの（cron・recurring・prompt）が JSON で出る
@@ -74,7 +75,7 @@ cron は作ってから30日で切れるので、毎日作り直す（このた�
 
 ### 1回の回し方
 1. `bin/kazami-patrol due` を実行する。何も出なければ「なし」と1行で返して終わる
-2. 出た行ごとに、上から順に、Agent ツールでサブエージェントを1つずつ起動し、次の依頼を渡す:「`bin/kazami-patrol task <その行>` を実行し、出てきた指示のとおりに1回実行して。最後の発言は、指示にある1語（「書いた」か HEARTBEAT_OK）だけにして」
+2. 出た行ごとに、上から順に、Agent ツールでサブエージェントを1つずつ起動し、次の依頼を渡す:「`bin/kazami-patrol task <その行>` を実行し、出てきた指示のとおりに1回実行して。最後の発言は、指示にある1語（「書いた」「断った」か HEARTBEAT_OK）だけにして」
 3. 「routine meeting-prep: 書いた / improve yesterday: HEARTBEAT_OK」のように、1行にまとめて返す
 
 ### 手動で頼まれたとき
@@ -97,7 +98,7 @@ cron は作ってから30日で切れるので、毎日作り直す（このた�
                           the --run number from task, and refuses a run that is too old or no longer the newest
   watch [--stdin] [--window t]  follows hc events (or lines on stdin); one line per event worth a waiting patrol
 """
-import contextlib, datetime, fcntl, json, os, re, shutil, subprocess, sys, time, uuid
+import contextlib, datetime, fcntl, json, os, re, shutil, subprocess, sys, time, unicodedata, uuid
 
 HOME = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 STATE = os.path.join(HOME, ".kazami", "patrol")
@@ -107,6 +108,9 @@ OK = "HEARTBEAT_OK"
 MANUAL = "手動"
 ACTION = "やること"
 ACTION_LIMIT = 60
+BODY_LIMIT = 600
+ROUTINE_BODY_LIMIT = 2000
+MEND_LIMIT = 2
 RUN_LIMIT = datetime.timedelta(minutes=10)
 CATALOG = __CATALOG__
 
@@ -482,8 +486,9 @@ def deliver(job, numbered=False):
                  "取り消せないこと（マージ・削除など）や外に出ること（送信・投稿など）をするなら、必ずその文に入れる。"
                  "例: `%s: シークレットが使われていないか見て、PR をマージする`。知らせるだけなら `%s: なし`。"
                  "ユーザーはボタンの上でこの文を見て押し、窓口はこの文にあることだけをする\n"
-                 "- 本文は短くする。気づいたことと、なぜ今かだけで3行以内（ルーチンの手順が行数を決めているときは、その行数まで）。経過は journal に書く\n"
-                 "- finding が「直して:」と答えたら、まだ保存されていない。言われた所を直して、もう一度渡す\n" % (ACTION, ACTION, ACTION))
+                 "- 本文は短くする。3行以内で「気づいたこと → 提案」だけを書く（ルーチンの手順が行数を決めているときは、その行数まで）。経過は journal に書く\n"
+                 "- finding が「直して:」と答えたら、まだ保存されていない。言われた所を直して、もう一度渡す。"
+                 "2回直しても通らなければあきらめ、journal の今回の見出しの下に「提案は保存されなかった」と1行足し、最後の発言は「断った」の1語だけにする\n" % (ACTION, ACTION, ACTION))
     return ("\n\n## 結果の返し方（手順ファイルの「返し方」や CLAUDE.md より優先）\n"
             "- 伝えることがあれば、その文面（手順ファイルの「返し方」の形）だけを標準入力で `%s finding %s` に渡す。"
             "Kazami がユーザーに吹き出しで見せる。渡したら、最後の発言は「書いた」の1語だけにする\n%s%s"
@@ -555,11 +560,21 @@ def is_ok(text):
 
 def action_line(line):
     """What the line says 「やって」 does, or None when it is another line."""
-    m = re.match(r"[\s`*・-]*%s[`*]*\s*[:：](.*)" % ACTION, line)
-    return m.group(1).strip(" \t`*") if m else None
+    line = "".join(c for c in line if c == "\t" or unicodedata.category(c) not in ("Cc", "Cf"))
+    m = re.match(r"[\W_]*%s[`*]*\s*[:：](.*)" % ACTION, line)
+    if not m:
+        return None
+    action = m.group(1).strip()
+    for mark in ("**", "`"):
+        # Why not strip the marks at both ends: a sentence may start or end with a command in backticks.
+        if action.count(mark) == 1 and action.endswith(mark):
+            action = action[:-len(mark)].strip()
+        elif action.count(mark) == 2 and action.startswith(mark) and action.endswith(mark):
+            action = action[len(mark):-len(mark)].strip()
+    return action
 
 
-def split_action(text):
+def split_action(text, limit):
     """The text without its last line, and what that line adds to the record. Raises ValueError with what to mend."""
     lines = text.split("\n")
     action = action_line(lines[-1])
@@ -568,12 +583,17 @@ def split_action(text):
     body = "\n".join(lines[:-1]).strip()
     if not body:
         raise ValueError("本文が無い。「%s」の行の前に、気づいたことを書く" % ACTION)
-    if any(action_line(l) is not None for l in lines[:-1]):
+    if len(body) > limit:
+        raise ValueError("本文が%d字ある。%d字までにする。経過は journal に書く" % (len(body), limit))
+    if any(action_line(l) is not None for l in body.splitlines()):
         raise ValueError("「%s:」の行が2つ以上ある。最後の行の1つだけにする" % ACTION)
-    if not action:
+    if not any(c.isalnum() for c in action) and not re.fullmatch(r"[-ー―—]+", action):
         raise ValueError("「%s:」のあとが空" % ACTION)
-    if re.match(r"(特に)?(なし|無し)($|[\s。、，（(])", action):
+    if re.fullmatch(r"(特に)?(なし|無し)[。.]?", action):
         return body, {"notice": True}
+    # Why not take these as a notice too: 「なし、ただし…」 has something to do, and the user would not see it.
+    if re.match(r"(特に)?(なし|無し)", action) or re.fullmatch(r"(特に)?(ない|無い|ありません|不要|none|n/a|[-ー―—]+)[。.]?", action, re.I):
+        raise ValueError("知らせるだけなら「%s: なし」とだけ書く。することがあるなら、それだけを書く" % ACTION)
     if len(action) > ACTION_LIMIT:
         raise ValueError("「%s」が%d字ある。%d字までの1文にする。取り消せないことと外に出ることは削らない" % (ACTION, len(action), ACTION_LIMIT))
     return body, {"action": action}
@@ -598,7 +618,7 @@ def finding(args, text=None, now=None):
     extra = {}
     if args[0] != "briefing":
         try:
-            text, extra = split_action(text)
+            text, extra = split_action(text, ROUTINE_BODY_LIMIT if args[0] == "routine" else BODY_LIMIT)
         except ValueError as e:
             return mend(e)
     return save_finding(args[0], args[1:], text, now or clock(), extra)
@@ -627,9 +647,15 @@ def actions_finding(args, text, now):
             why = "始めてから%d分を過ぎていて、見たことが古い" % (RUN_LIMIT.total_seconds() // 60)
         else:
             try:
-                text, extra = split_action(text)
+                text, extra = split_action(text, BODY_LIMIT)
             except ValueError as e:
-                return mend(e)
+                mends = run.get("mends", 0) + 1
+                # Why end the run: it would hold up the next one until the time limit.
+                save("actions-run.json", dict(run, mends=mends, state="running" if mends <= MEND_LIMIT else "done"))
+                if mends <= MEND_LIMIT:
+                    return mend(e)
+                print("断った: %d回直しても形が合わない（%s）。この文面は保存していない" % (MEND_LIMIT, e))
+                return 1
             save_finding("actions", reasons, text, now, extra)
             save("actions-run.json", dict(run, state="saved"))
             return 0
@@ -651,7 +677,7 @@ def save_finding(kind, rest, text, now, extra):
         if picked:
             line = lines.pop(picked[-1]).strip(" `")
             ids = [x.strip(" `") for x in line[len("ROUTINES:"):].split(",") if x.strip(" `")]
-        text = "\n".join(lines).strip()
+        text = "\n".join(l for l in lines if action_line(l) is None).strip()
         record = {"kind": "actions", "reasons": ["初回"], "title": "初回のブリーフィング", "logPath": "patrol-log/routines.md", "routines": ids}
     key = kind if kind != "routine" or not rest else "routine-" + rest[0]
     record["id"] = now.strftime("%Y%m%d-%H%M%S") + "-" + key

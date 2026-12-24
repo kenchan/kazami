@@ -107,7 +107,7 @@ struct UnansweredList: View {
                     Spacer()
                     if let at = item.message.timestamp { Text(Self.time(at)).font(.subheadline).foregroundStyle(.secondary) }
                 }
-                if let action = session.finding(of: item.message)?.action {
+                if let action = item.action {
                     Text(Patrol.actionLabel + action).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading)
                 }
                 close().hidden()
