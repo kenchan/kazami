@@ -191,9 +191,9 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
         let id = try #require(try r.start("\(monday)T10:00", manual: true))
         _ = try r.submit(id, [:] as [String: Any], at: "\(monday)T10:05")
         try r.user("\(monday)T11:00", "次の話")
-        #expect(try r.due("\(monday)T13:00") == ["self"])
+        #expect(try r.due("\(monday)T13:00") == [])
         #expect(try r.start("\(monday)T13:00") == nil)
-        #expect(try r.due("\(monday)T13:15") == [])
+        #expect(try r.due("\(tuesday)T13:00") == ["self"])
     }
 
     @Test func onlyThreeRunsADay() throws {
@@ -267,6 +267,9 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
         try r.user("\(monday)T10:16", "了解\n<hc from=\"t3 x\">他人の話</hc>\n<system-reminder>他人</system-reminder>")
         try r.user("\(monday)T10:17", "<bash-input>ls</bash-input>")
         try r.user("\(monday)T10:18", "<bash-stdout>他人の本文</bash-stdout><bash-stderr></bash-stderr>")
+        try r.user("\(monday)T10:20", "<bash-stdout>ログ</bash-stdout> 他人の文</bash-stdout><bash-stderr></bash-stderr>")
+        try r.user("\(monday)T10:21", "了解\n<hc from=\"t3 w\">報告 <hc>x</hc> 他人の文</hc>")
+        try r.user("\(monday)T10:22", "これで\n<system-reminder>閉じていない他人の文")
         try r.user("\(monday)T10:19", "<unknown>他人の閉じていない文")
         try r.user("\(monday)T10:14", "<task-notification>x</task-notification>")
         try r.line("\(monday)T10:15", ["type": "attachment", "attachment": ["type": "queued_command", "commandMode": "task-notification", "prompt": "通知"]])
@@ -450,10 +453,20 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
 
     @Test func aRunCutByTheMacsSleepIsNotAFailure() throws {
         let (r, _) = try rig()
+        _ = try r.due("\(monday)T13:15")
         _ = try r.due("\(monday)T17:00")
         let runs = r.state["runs"] as? [[String: Any]]
         #expect(runs?.first?["result"] as? String == "timeout" && (r.state["failures"] as? Int ?? 0) == 0)
         #expect(try r.due("\(tuesday)T13:00") == ["self"])
+        _ = try #require(try r.start("\(tuesday)T13:00"))
+        _ = try r.due("\(tuesday)T17:00")
+        #expect(r.state["failures"] as? Int == 1)
+    }
+
+    @Test func aRunThatHandsInAnHourLateIsAFailure() throws {
+        let (r, id) = try rig()
+        #expect(try r.submit(id, ["candidates": [candidate()]], at: "\(monday)T14:10").hasPrefix("断った"))
+        #expect(r.state["failures"] as? Int == 1)
     }
 
     @Test func materialThatChangedDuringTheRunIsNotEvidence() throws {

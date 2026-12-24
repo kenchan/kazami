@@ -50,7 +50,7 @@ public struct SelfImproveStatus: Equatable, Sendable {
         struct Run: Decodable { let at: String }
         struct State: Decodable { let stopped: Stop?; let runs: [Run]? }
         let folder = home.url.appendingPathComponent(".kazami/self")
-        for name in ["state.json", "ledger.json"] {
+        for name in ["state.json", "ledger.json", "windows.json"] {
             if let data = try? Data(contentsOf: folder.appendingPathComponent(name)), (try? JSONSerialization.jsonObject(with: data)) == nil {
                 return SelfImproveStatus(stopped: "記録（.kazami/self/\(name)）が読めない。直すか消すと、また動く。", lastRun: nil)
             }

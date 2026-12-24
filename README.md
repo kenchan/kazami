@@ -216,7 +216,8 @@ without asking says so in its bubble.
   change that nothing is heard of for 14 days is dropped.
 - `shared/kazami-update-notes.md` gets what changed, what worked and what was proposed. The morning
   briefing tells each change once, unless the routine file already names the notes.
-- A run gets 20 minutes. The loop turns itself off after two runs in a row that did not end, or when
+- A run gets 20 minutes. One that was cut by the Mac's sleep is not counted as failed, unless the next
+  one is cut too. The loop turns itself off after two runs in a row that did not end, or when
   a file that holds the rules (`CLAUDE.md`, `soul.md`, `PATROL-*.md`, `routines/`, `bin/`,
   `kazami.json`, `.claude/settings*.json`) changed during a run, and tells you why. Turn it off and
   on in Settings to start it again. Updating Kazami or allowing a permission for good during a run

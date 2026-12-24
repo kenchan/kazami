@@ -140,16 +140,18 @@ def said(raw):
     paste = not outside
     text = outside or re.sub(r"</?pasted_content(?:\s[^>]*)?>", "", text).strip()
     # Why every tag and not a list of them: what Claude Code and hc put around other people's words keeps changing.
-    text = TAGGED.sub("", text).strip()
-    if not text or text.startswith(NOT_SAID) or re.match(r"</?[a-z][\w-]*[\s>]", text):
-        return None
     if text.startswith("[見回りの提案]"):
         # Why cut at the first empty line: what follows is the suggestion, which quotes other people.
-        head = text.split("\n\n", 1)[0]
-        m = re.match(r"\[見回りの提案\] (.*?)の(?:提案|知らせ)に、.*?の返事: (.*)", head, re.S)
+        text = text.split("\n\n", 1)[0]
+    text = TAGGED.sub("", text).strip()
+    # Why drop it when a tag is left: text that holds its wrapper's closing tag would come out as the user's.
+    if not text or text.startswith(NOT_SAID) or re.search(r"</?[a-z][\w-]*(\s[^>]*)?>", text):
+        return None
+    if text.startswith("[見回りの提案]"):
+        m = re.match(r"\[見回りの提案\] (.*?)の(?:提案|知らせ)に、.*?の返事: (.*)", text, re.S)
         if m:
             return "reply", m.group(2).strip(), "見回りの提案（%s）" % m.group(1)
-        m = re.match(r"\[見回りの提案\] (.*?)の提案に、.*?が「やって」と答えた", head)
+        m = re.match(r"\[見回りの提案\] (.*?)の提案に、.*?が「やって」と答えた", text)
         return ("reply", "やって", "見回りの提案（%s）" % m.group(1)) if m else None
     if text.startswith("[返事の宛先]"):
         first, _, answer = text.partition("\n")
@@ -306,17 +308,20 @@ def stop(state, why, now):
 
 # --- one run ----------------------------------------------------------------
 
-def end_run(state, result, now, **extra):
+def end_run(state, result, now, asleep=False, **extra):
     run = state.pop("run")
     record = {"id": run["id"], "at": run["at"], "end": iso(now), "result": result, "words": run.get("words", 0)}
     record.update(extra)
     state["runs"] = (state.get("runs", []) + [record])[-60:]
     if result == "saved":
         state["failures"] = 0
+        state["slept"] = False
         state["readUntil"] = run["until"]
     else:
-        # Why not count it: a Mac that slept through the run says nothing about the run.
-        if result == "timeout" and now - when(run["at"]) >= ASLEEP:
+        # Why not count it: a Mac that slept through the run says nothing about the run. Twice in a row counts,
+        # because a child stuck in the run looks the same.
+        state["slept"] = asleep and not state.get("slept")
+        if state["slept"]:
             return
         state["failures"] = state.get("failures", 0) + 1
         if state["failures"] >= FAILURES and not state.get("stopped"):
@@ -336,12 +341,12 @@ def touched(state, run, now):
     return True
 
 
-def settle(state, now):
+def settle(state, now, asleep=False):
     """Ends a run that never came back, and adds up the tokens of those that did."""
     run = state.get("run")
     if run and not datetime.timedelta(0) <= now - when(run["at"]) < RUN_LIMIT:
         if not touched(state, run, now):
-            end_run(state, "timeout", now, why="%d分で終わらなかった" % (RUN_LIMIT.total_seconds() // 60))
+            end_run(state, "timeout", now, asleep=asleep, why="%d分で終わらなかった" % (RUN_LIMIT.total_seconds() // 60))
     for r in state.get("runs", [])[-5:]:
         if "tokens" not in r and now - when(r["end"]) >= datetime.timedelta(minutes=1):
             r["tokens"] = tokens(r)
@@ -397,7 +402,9 @@ def due(jobs, now=None):
         state = load("state.json", {})
         load("ledger.json", {})
         windows()
-        settle(state, now)
+        # The routines child calls this every 15 minutes, so a long gap means the Mac slept.
+        settle(state, now, asleep="seen" in state and now - when(state["seen"]) >= ASLEEP)
+        state["seen"] = iso(now)
         go = ready(state, own) and time_has_come(state, own, hb, jobs, now)
         if go and not collect(reading_from(state, now), now)["words"]:
             state["last"] = iso(now)
@@ -409,7 +416,7 @@ def due(jobs, now=None):
 
 
 def time_has_come(state, own, hb, jobs, now):
-    if state.get("run") or jobs or patrol.quiet(hb, now):
+    if state.get("run") or jobs or patrol.quiet(hb, now) or enough(state, now):
         return False
     if "last" not in state:
         # Why not run at once: turned on in the afternoon, the first run is the next one on the schedule.
@@ -526,12 +533,13 @@ def refuse(state, own, manual, now):
         return "自己改善は止まっている（設定でオフにしてからオンにすると動く）"
     if state.get("run"):
         return "前の回が実行中"
+    return enough(state, now, RUNS_A_DAY if manual else 1)
+
+
+def enough(state, now, limit=1):
+    """Why today has had its runs, or None. A run by hand counts as the day's run."""
     today = [r for r in state.get("runs", []) if when(r["at"]).date() == now.date()]
-    if len(today) >= RUNS_A_DAY:
-        return "今日はもう%d回した" % RUNS_A_DAY
-    if not manual and today and "last" in state and when(state["last"]).date() == now.date():
-        return "今日の回は済んでいる"
-    return None
+    return "今日はもう%d回した" % len(today) if len(today) >= limit else None
 
 
 INSTRUCTIONS = """[kazami heartbeat] 自己改善 %(now)s。あなたはこの1回の振り返りをする見回り役。Kazami 自身（窓口・見回り・子・アプリ）の働きを振り返り、直すとよいものを提案する。
@@ -696,6 +704,8 @@ def check(c, sources, ledger):
         recurred = [quoted(r, sources) for r in items(c.get("recurred"), "recurred")]
         chances = [known(r, sources) for r in items(c.get("chances"), "chances")]
         since = entry.get("appliedAt") or (max(a["at"] for a in applied) if applied else None)
+        if any(r["kind"] == "paste" for r in recurred if "kind" in r):
+            raise ValueError("貼り付けは、だれの文か分からないので recurred に書けない")
         if since:
             early = [r["id"] for r in recurred if r["at"] <= since]
             if early:
