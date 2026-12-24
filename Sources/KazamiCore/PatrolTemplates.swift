@@ -84,7 +84,7 @@ cron は作ってから30日で切れるので、毎日作り直す（このた�
 """#
 
     static let patrolScriptSource = #"""
-#!/usr/bin/env python3
+#!/usr/bin/python3
 # Kazami writes this file and overwrites it when it changes; change PATROL-RUN.md or kazami.json instead.
 """kazami-patrol: the window agent's patrol children and what each of their runs does.
 

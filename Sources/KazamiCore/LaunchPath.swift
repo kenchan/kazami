@@ -28,14 +28,14 @@ public enum LaunchPath {
     /// What the user's own shell has as PATH, or nil when it does not say within `timeout` seconds.
     // Why an interactive shell: many people set PATH in .zshrc, which a login shell alone does not read.
     // Why sh inside it: this line means the same in zsh, bash and fish, and fish prints a PATH of its own form.
-    static func ofShell(_ shell: String, in folder: URL, timeout: TimeInterval = 10) async -> String? {
+    static func ofShell(_ shell: String, in folder: URL, environment: [String: String] = HCClient.childEnvironment, timeout: TimeInterval = 10) async -> String? {
         await withCheckedContinuation { continuation in
-            DispatchQueue.global().async { continuation.resume(returning: ask(shell, in: folder, timeout: timeout)) }
+            DispatchQueue.global().async { continuation.resume(returning: ask(shell, in: folder, environment: environment, timeout: timeout)) }
         }
     }
 
     // Why a file and not a pipe: something the profile leaves running keeps a pipe open, and reading it would never end.
-    private static func ask(_ shell: String, in folder: URL, timeout: TimeInterval) -> String? {
+    private static func ask(_ shell: String, in folder: URL, environment: [String: String], timeout: TimeInterval) -> String? {
         let answer = FileManager.default.temporaryDirectory.appendingPathComponent("kazami-path-\(UUID().uuidString)")
         guard FileManager.default.createFile(atPath: answer.path, contents: nil, attributes: [.posixPermissions: 0o600]),
               let output = try? FileHandle(forWritingTo: answer) else { return nil }
@@ -46,7 +46,7 @@ public enum LaunchPath {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: shell)
         process.arguments = ["-l", "-i", "-c", "/bin/sh -c 'echo; echo \"\(mark)$PATH\"'"]
-        process.environment = HCClient.childEnvironment
+        process.environment = environment
         process.currentDirectoryURL = folder
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
@@ -54,8 +54,10 @@ public enum LaunchPath {
         let ended = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in ended.signal() }
         guard (try? process.run()) != nil else { return nil }
-        // Why SIGKILL: an interactive shell ignores SIGTERM.
-        if ended.wait(timeout: .now() + timeout) == .timedOut { kill(process.processIdentifier, SIGKILL) }
+        if ended.wait(timeout: .now() + timeout) == .timedOut {
+            // Why SIGKILL: an interactive shell ignores SIGTERM. What it waits for would live on without it.
+            for pid in SessionLocator.descendants(of: Int(process.processIdentifier), in: SessionLocator.processTable()) { kill(pid_t(pid), SIGKILL) }
+        }
         return parse((try? Data(contentsOf: answer)).map { String(decoding: $0, as: UTF8.self) } ?? "")
     }
 

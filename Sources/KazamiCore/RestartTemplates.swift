@@ -16,7 +16,7 @@ extension Templates {
     """
 
     static let restartScript = #"""
-#!/usr/bin/env python3
+#!/usr/bin/python3
 # Kazami writes this file and overwrites it when it changes.
 """kazami-restart: start the claude in every hc terminal again on a newer installed version, in place.
 

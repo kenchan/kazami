@@ -28,7 +28,7 @@ def launch(command):
     static let childScript = childScriptSource.replacingOccurrences(of: "__LAUNCH__", with: launchPython)
 
     private static let childScriptSource = #"""
-#!/usr/bin/env python3
+#!/usr/bin/python3
 # Kazami writes this file and overwrites it when it changes.
 """kazami-child <name> <directory> <file with the task>: start a child agent in hc and print its terminal.
 
@@ -103,12 +103,18 @@ def main(args):
     c = config()
     try:
         with open(task, encoding="utf-8") as f:
-            command = launch([*(c.get("agentCommand") or ["claude"]), f.read().strip()])
+            text = f.read().strip()
+        if not text:
+            raise ValueError("%s is empty" % task)
+        # The space keeps claude from reading a task that starts with a list as an option.
+        command = launch([*(c.get("agentCommand") or ["claude"]), " " + text if text.startswith("-") else text])
         where, shell_tab = space(c.get("terminalName") or "kazami-agent")
         label = ["--label", "herdr.space=" + where] if where else []
         address = run("hc", "run", "--bg", "--json", "--name", name, *label,
-                      "--cwd", os.path.abspath(os.path.expanduser(directory)), "--", *command)["address"]
-    except (OSError, ValueError, KeyError, RuntimeError) as e:
+                      "--cwd", os.path.abspath(os.path.expanduser(directory)), "--", *command).get("address")
+        if not address:
+            raise RuntimeError("hc run did not say which terminal it started")
+    except (OSError, ValueError, RuntimeError) as e:
         print("kazami-child: %s" % e, file=sys.stderr)
         return 1
     print(address)

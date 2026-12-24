@@ -35,6 +35,11 @@ private struct Rig {
         """)
     }
 
+    func pid() throws -> pid_t {
+        let text = try String(contentsOf: root.appendingPathComponent("pid"), encoding: .utf8)
+        return try #require(pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+    }
+
     var ran: [String] { ((try? String(contentsOf: root.appendingPathComponent("ran"), encoding: .utf8)) ?? "").components(separatedBy: "\n") }
 
     func python(_ script: String, _ args: [String], path: String = "/usr/bin:/bin") throws -> (out: String, err: String, status: Int32) {
@@ -65,26 +70,34 @@ private struct Rig {
         #expect(LaunchPath.parse("KAZAMI_PATH=\n") == nil)
     }
 
-    @Test(arguments: ["/bin/zsh", "/bin/bash", "/bin/sh"]) func aRealShellSaysItsPath(shell: String) async throws {
-        let path = try #require(await LaunchPath.ofShell(shell, in: FileManager.default.temporaryDirectory))
-        #expect(path.contains("/usr/bin"))
-    }
-
-    @Test func aShellThatHangsOrIsMissingGivesNothing() async throws {
+    @Test(arguments: [("/bin/zsh", ".zshrc"), ("/bin/zsh", ".zprofile"), ("/bin/bash", ".bash_profile")])
+    func aRealShellSaysWhatItsProfileSets(shell: String, profile: String) async throws {
         let rig = try Rig()
         defer { rig.close() }
-        let slow = try rig.program("slow", "trap '' TERM; while :; do sleep 0.1; done")
-        #expect(await LaunchPath.ofShell(slow.path, in: rig.root, timeout: 0.5) == nil)
+        try "echo hello\nexport PATH=\"/from-profile:$PATH\"\n".write(to: rig.user.appendingPathComponent(profile), atomically: true, encoding: .utf8)
+        let env = ["HOME": rig.user.path, "ZDOTDIR": rig.user.path, "PATH": "/usr/bin:/bin"]
+        let path = try #require(await LaunchPath.ofShell(shell, in: rig.root, environment: env, timeout: 60))
+        #expect(path.split(separator: ":").contains("/from-profile"))
+    }
+
+    @Test func aShellThatHangsGivesNothingAndLeavesNothing() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let slow = try rig.program("slow", "trap '' TERM\nsleep 300 &\necho $! > '\(rig.root.path)/pid'\nwait")
+        #expect(await LaunchPath.ofShell(slow.path, in: rig.root, timeout: 5) == nil)
+        let pid = try rig.pid()
+        for _ in 0..<100 where kill(pid, 0) == 0 { try await Task.sleep(nanoseconds: 50_000_000) }
+        #expect(kill(pid, 0) != 0)
         #expect(await LaunchPath.ofShell(rig.root.path + "/none", in: rig.root) == nil)
     }
 
     @Test func somethingLeftRunningByTheProfileDoesNotHoldUpTheAnswer() async throws {
         let rig = try Rig()
         defer { rig.close() }
-        let shell = try rig.program("shell", "sleep 200 &\necho hello\neval \"$4\"")
-        let start = Date()
+        let shell = try rig.program("shell", "sleep 300 &\necho $! > '\(rig.root.path)/pid'\neval \"$4\"")
         #expect(await LaunchPath.ofShell(shell.path, in: rig.root, timeout: 100) != nil)
-        #expect(Date().timeIntervalSince(start) < 150)
+        let pid = try rig.pid()
+        #expect(kill(pid, SIGKILL) == 0)
     }
 
     @Test func aProgramIsLookedForOnThatPath() throws {
@@ -182,8 +195,36 @@ private struct Rig {
         defer { rig.close() }
         let file = rig.home.url.appendingPathComponent("CLAUDE.md")
         let now = try String(contentsOf: file, encoding: .utf8)
-        try now.replacingOccurrences(of: Templates.childLaunchRules, with: Templates.legacyChildLaunchRule).write(to: file, atomically: true, encoding: .utf8)
+        let old = now.replacingOccurrences(of: Templates.childLaunchRules, with: Templates.legacyChildLaunchRule)
+        #expect(old != now)
+        try old.write(to: file, atomically: true, encoding: .utf8)
         try rig.home.ensure()
         #expect(try String(contentsOf: file, encoding: .utf8) == now)
+
+        try "#!/bin/sh\nmine".write(to: rig.home.url.appendingPathComponent(Templates.childScriptPath), atomically: true, encoding: .utf8)
+        try old.write(to: file, atomically: true, encoding: .utf8)
+        try rig.home.ensure()
+        #expect(try String(contentsOf: file, encoding: .utf8) == old)
+    }
+
+    @Test func aTaskThatStartsWithADashIsNoOptionAndAnEmptyOneIsRefused() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        try rig.hc()
+        try rig.program("user/.local/bin/claude", "")
+        try rig.program("user/.local/bin/herdr-app", "exit 1")
+        let task = rig.root.appendingPathComponent("task")
+        try "\n".write(to: task, atomically: true, encoding: .utf8)
+        #expect(try rig.python(Templates.childScriptPath, ["review", rig.user.path, task.path]).status == 1)
+        #expect(rig.ran == [""])
+        try "- one".write(to: task, atomically: true, encoding: .utf8)
+        #expect(try rig.python(Templates.childScriptPath, ["review", rig.user.path, task.path]).status == 0)
+        #expect(Array(rig.ran.suffix(3)) == ["claude", " - one", ""])
+    }
+
+    @Test func theScriptsDoNotDependOnThePython3OfTheUsersPath() {
+        for script in [Templates.patrolScript(), Templates.childScript, Templates.selfScript, Templates.restartScript] {
+            #expect(script.hasPrefix("#!/usr/bin/python3\n"))
+        }
     }
 }

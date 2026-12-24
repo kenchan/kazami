@@ -157,7 +157,8 @@ public struct AgentHome: Sendable {
             current.replaceSubrange(range, with: new + "\n")
             changed = true
         }
-        if let old = current.range(of: Templates.legacyChildLaunchRule + "\n") {
+        // A kazami-child of the user's own may take other arguments than the newer line says.
+        if childScriptIsKazamis, let old = current.range(of: Templates.legacyChildLaunchRule + "\n") {
             current.replaceSubrange(old, with: Templates.childLaunchRules + "\n")
             changed = true
         }
@@ -264,14 +265,17 @@ public struct AgentHome: Sendable {
                                             (Templates.childScriptPath, Templates.childScript, true)] {
             let file = url.appendingPathComponent(path)
             // Homes had a kazami-child of the agent's or the user's own before Kazami wrote one.
-            if path == Templates.childScriptPath, fm.fileExists(atPath: file.path),
-               (try? String(contentsOf: file, encoding: .utf8))?.contains(Templates.childScriptMarker) != true { continue }
+            if path == Templates.childScriptPath, fm.fileExists(atPath: file.path), !childScriptIsKazamis { continue }
             if (try? String(contentsOf: file, encoding: .utf8)) != content {
                 try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try content.write(to: file, atomically: true, encoding: .utf8)
             }
             if executable { try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path) }
         }
+    }
+
+    private var childScriptIsKazamis: Bool {
+        (try? String(contentsOf: url.appendingPathComponent(Templates.childScriptPath), encoding: .utf8))?.contains(Templates.childScriptMarker) == true
     }
 
     var herdrCoreSkillURL: URL { url.appendingPathComponent(".claude/skills/herdr-core/SKILL.md") }

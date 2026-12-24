@@ -73,10 +73,13 @@ hc looks for a program on the `PATH` hc itself was started with, which can lack 
 read, and starts `claude` with that. If the shell does not answer in 10 seconds, Kazami
 goes on with its own `PATH`. In both cases it also looks in `~/.local/bin`, `/opt/homebrew/bin` and
 `/usr/local/bin`. For a `claude` anywhere else, write its full path in `agentCommand`.
-The agents that kazami-agent starts get its `PATH`.
+The agents that kazami-agent starts get its `PATH`. Nothing else is taken from the shell: a
+`claude` that is signed in through a variable set in `.zshrc`, such as an API key, is not signed in here.
 
 `bin/kazami-child <name> <directory> <file with the task>` is how kazami-agent starts an agent for a
 task. Kazami keeps the script up to date, except one that was in the home before Kazami had its own.
+That one stays as it is, and does not hand on `PATH` unless it does so itself. To get Kazami's, move it away and
+start Kazami again.
 
 ## Merge and install
 
