@@ -7,13 +7,13 @@ extension Templates {
 
     static let sharedRules = """
     \(sharedRulesHeading)
-    ユーザーが後で読む文書（調べもの・下書き・計画など）は shared/ に置く。形式は Open Knowledge Format（OKF）v0.3（仕様: https://github.com/open-knowledge-format/open-knowledge-format/blob/dfef2d1572aba0f9a1b7d305f6cf02836b62cce1/SPEC.md）。この決まりは、この決まりに沿って作った .md（frontmatter に generated がある）と、これから作る .md に当てはめる。shared/ にあるそれ以外のファイルは、頼まれなければ変えない・消さない（frontmatter も足さない）。見回りの係と見回り役が書ける場所は、見回りの決まりのまま変わらない。子に文書を作らせるときは、依頼にこの決まりと、このホームの shared/ と .kazami/ の絶対パスを書く
-    - 先頭に frontmatter を付ける。必須は type（調べもの・計画・手順など、文書の種類）・title・description・status・generated（`generated: { by: "kazami/<モデルID>", at: "<日時>" }`）。元の資料があれば sources も書く
-    - generated は、中身（本文・title・description・sources）を直したら、by を `kazami/<直したモデルのID>`、at を直した日時に変える。意味の変わらない誤字・書式・リンク切れだけの直しや、status・verified だけの変更では変えない
-    - 日時は `2026-01-31T09:00:00+09:00` のように、時差まで書く。見積もらず、`date` で確かめる
+    ユーザーが後で読む文書（調べもの・下書き・計画など）は shared/ に置く。形式は Open Knowledge Format（OKF）v0.3（仕様: https://github.com/open-knowledge-format/open-knowledge-format/blob/dfef2d1572aba0f9a1b7d305f6cf02836b62cce1/SPEC.md）。この決まりは、この決まりに沿って作った .md（generated の by が `kazami/` で始まる）とその attachments、これから作るものに当てはめる。shared/ にあるそれ以外のファイルは、頼まれなければ変えない・消さない（frontmatter も足さない）。見回りの係と見回り役は、shared/ にも .kazami/<用途の名前>/ にも書かない。子に文書を作らせるときは、依頼にこの決まりと、このホームの shared/ と .kazami/ の絶対パスを書く
+    - 先頭に frontmatter を付ける。必須は type（調べもの・計画・手順など、文書の種類）・title・description・status・generated（`generated: { by: "kazami/<モデルID>", at: "<日時>" }`）。元の資料があれば sources も書く（`sources: [{ resource: "<URL か shared/ の中のパス>", title: "<題名>" }]`）
+    - generated は、中身（本文と、status・verified 以外の frontmatter）を直したら、by を `kazami/<直したモデルのID>`、at を直した日時に変える。意味の変わらない誤字・書式・リンク切れだけの直しや、status・verified だけの変更では変えない
+    - 日時は `2026-01-31T09:00:00+09:00` のように、時差まで書く。見積もらず、`date -Iseconds` の出力を使う
     - status は draft / stable / deprecated。作ったときは draft。verified を付けるとき、draft なら stable にする。その後に中身を直しても stable のまま（generated の at が進むので、前の確認は今の中身への確認ではなくなる）。書きかけに戻るほど書き直すときだけ draft に戻す
     - 用が済んだ文書は、頼まれなければ消さずに、status を deprecated にする。まだ使うか迷うものは変えない
-    - verified は、ユーザーがその文書の今の中身について「読んだ」「OK」と言ったときだけ `verified: [{ by: "human:<id>", at: "<日時>" }]` で付ける。別の話への「OK」や自分の判断では付けない。もう一度 OK をもらったら、前のものを残して足す。OK と一緒に中身の直しも頼まれたら、先に verified を付けてから直し、generated の at を verified の at より後にする。<id> は macOS のユーザー名（`id -un` の出力）
+    - verified は、ユーザーがその文書の今の中身について「読んだ」「OK」と言ったときだけ `verified: [{ by: "human:<id>", at: "<日時>" }]` で付ける。別の話への「OK」や自分の判断では付けない。「読んだ」と言われても、中身が違うと言われたら付けない。もう一度 OK をもらったら、前のものを残して足す。OK と一緒に中身の直しも頼まれたら、先に verified を付けてから直し、generated の at を verified の at より後にする。<id> は macOS のユーザー名（`id -un` の出力）
     - ファイル名は YYYY-MM-DD-短い英語名.md。更新し続ける文書には日付を付けない。続きは新しいファイルにせず、元の文書を更新する
     - 本文は「# 題名」で始め、その直後に結論を3行以内で書く
     - 文書どうしは [題名](ファイル名.md) でつなぐ。[[ ]] は使わない
