@@ -26,7 +26,7 @@ extension Conversation {
     /// The newest message with options. Older ones fold while they wait.
     public var latestQuestionID: String? { questions.last?.id }
 
-    /// `isAnswered` tells whether a patrol's suggestion has an answer.
+    /// `isAnswered` tells whether a patrol's suggestion has an answer, or asks for none.
     public func unanswered(records: QuestionRecords = QuestionRecords(), now: Date = Date(), isAnswered: (ChatMessage) -> Bool) -> Unanswered {
         let asked = Set(questions.lazy.filter { !$0.isSuggestion }.map(\.id))
         var found = Unanswered()

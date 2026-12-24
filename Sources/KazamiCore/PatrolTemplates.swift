@@ -31,6 +31,16 @@ Kazami が書くファイル。Kazami が変わると上書きされるので、
 - `hc send`・外部への送信・設定の変更はしない。困ったとき（コマンドが失敗し続けるなど）は、そのことを1行で書いて止まる（窓口が画面を見る）
 - 返事は毎回1行
 
+## 提案の形（見回りをするサブエージェントが守ること）
+吹き出しの「やって」を押す人は、本文を読まずにボタンの上の1文だけを見ることがある。その1文が「やること」。
+- 本文は3行以内。気づいたことと、なぜ今かだけを書く。長い説明や調べた経過は journal に書く（ルーチンの手順が行数を決めているときは、その行数まで）
+- 最後の行に必ず `やること: <「やって」と言われたら窓口のエージェントがすること>` を書く。1文、40字くらいまで（60字を超えると保存されない）。例: `やること: シークレットが使われていないか見て、PR をマージする`
+- 取り消せないこと（マージ・削除・上書きなど）や外に出ること（送信・投稿・公開など）をするなら、必ずその文に入れる。入りきらなければ、先にする1つだけを提案する
+- 「対応する」「進める」のような、何が起きるか分からない書き方はしない
+- 知らせるだけで、してほしいことが無ければ `やること: なし` と書く。「やって」のボタンは出ない
+- 本文の途中に「やること:」で始まる行を書かない
+- `bin/kazami-patrol finding` が、これに合わない文面には「直して:」と答え、保存しない
+
 ## 始めるとき
 1. `bin/kazami-patrol crons <actions か routines>` を実行する（待ちの巡回の係は actions、ルーチンの係は routines）。1行に1つ、CronCreate に渡すもの（cron・recurring・prompt）が JSON で出る
 2. CronList で自分の cron を見て、出た prompt と同じものが無ければ、出たとおりに CronCreate する
@@ -82,7 +92,8 @@ cron は作ってから30日で切れるので、毎日作り直す（このた�
   quiet                   "quiet" during the quiet hours, else "awake"
   due                     what the routines child runs now, one job per line
   task <job...>           the instructions for one run (records that it ran)
-  finding <job...>        saves the text on stdin as a suggestion bubble in Kazami; for the waiting patrol it needs
+  finding <job...>        saves the text on stdin as a suggestion bubble in Kazami. Its last line says what 「やって」
+                          does ("やること: ...", or "やること: なし" for a notice); for the waiting patrol it needs
                           the --run number from task, and refuses a run that is too old or no longer the newest
   watch [--stdin] [--window t]  follows hc events (or lines on stdin); one line per event worth a waiting patrol
 """
@@ -94,6 +105,8 @@ SELF = os.path.join(HOME, "bin", "kazami-patrol")
 NAMES = {"actions": "kazami-patrol-actions", "routines": "kazami-patrol-routines"}
 OK = "HEARTBEAT_OK"
 MANUAL = "手動"
+ACTION = "やること"
+ACTION_LIMIT = 60
 RUN_LIMIT = datetime.timedelta(minutes=10)
 CATALOG = __CATALOG__
 
@@ -463,10 +476,18 @@ def deliver(job, numbered=False):
         nothing = "`echo %s | %s finding %s` を実行してこの回を終え（吹き出しにはならない）、" % (OK, SELF, job)
         refused = ("- finding が「断った:」と答えたら、文面は保存されていない。やり直さず、journal の今回の見出しの下に「提案は保存されなかった」と"
                    "1行足し、最後の発言は「断った」の1語だけにする\n")
-    return ("\n\n## 結果の返し方（手順ファイルの「返し方」より優先）\n"
+    shape = ""
+    if job != "briefing":
+        shape = ("- 文面の最後の行は必ず `%s: <「やって」と言われたら窓口のエージェントがすること>` にする。1文、40字くらいまで。"
+                 "取り消せないこと（マージ・削除など）や外に出ること（送信・投稿など）をするなら、必ずその文に入れる。"
+                 "例: `%s: シークレットが使われていないか見て、PR をマージする`。知らせるだけなら `%s: なし`。"
+                 "ユーザーはボタンの上でこの文を見て押し、窓口はこの文にあることだけをする\n"
+                 "- 本文は短くする。気づいたことと、なぜ今かだけで3行以内（ルーチンの手順が行数を決めているときは、その行数まで）。経過は journal に書く\n"
+                 "- finding が「直して:」と答えたら、まだ保存されていない。言われた所を直して、もう一度渡す\n" % (ACTION, ACTION, ACTION))
+    return ("\n\n## 結果の返し方（手順ファイルの「返し方」や CLAUDE.md より優先）\n"
             "- 伝えることがあれば、その文面（手順ファイルの「返し方」の形）だけを標準入力で `%s finding %s` に渡す。"
-            "Kazami がユーザーに吹き出しで見せる。渡したら、最後の発言は「書いた」の1語だけにする\n%s"
-            "- 伝えることが無ければ、%s最後の発言を `%s` の1語だけにする" % (SELF, job, refused, nothing, OK))
+            "Kazami がユーザーに吹き出しで見せる。渡したら、最後の発言は「書いた」の1語だけにする\n%s%s"
+            "- 伝えることが無ければ、%s最後の発言を `%s` の1語だけにする" % (SELF, job, shape, refused, nothing, OK))
 
 
 def task(args, now=None):
@@ -504,7 +525,7 @@ def task(args, now=None):
         runs["routine:" + r["id"]] = now.isoformat(timespec="seconds")
         text = ("[kazami routine] %s %s。あなたはルーチン「%s」を1回実行するエージェント。routines/%s.md の手順を行い、"
                 "journal/%s.md に「## HH:MM %s」の見出しで見たことを数行書いてから答える。%s手順に使える道具が無い項目は、そう一言書いて飛ばす。"
-                "提案は最大1つで、「やって」と言われたら窓口のエージェントが何をするかを書く。"
+                "提案は最大1つ。"
                 % (r["title"], stamp(now), r["title"], r["id"], day, r["title"], RULES)) + deliver("routine " + r["id"])
     elif kind == "briefing":
         runs["briefing"] = now.isoformat(timespec="seconds")
@@ -532,6 +553,37 @@ def is_ok(text):
     return OK in text and len(text) <= len(OK) + 40
 
 
+def action_line(line):
+    """What the line says 「やって」 does, or None when it is another line."""
+    m = re.match(r"[\s`*・-]*%s[`*]*\s*[:：](.*)" % ACTION, line)
+    return m.group(1).strip(" \t`*") if m else None
+
+
+def split_action(text):
+    """The text without its last line, and what that line adds to the record. Raises ValueError with what to mend."""
+    lines = text.split("\n")
+    action = action_line(lines[-1])
+    if action is None:
+        raise ValueError("最後の行に「%s: <「やって」と言われたらすること>」が無い。知らせるだけなら「%s: なし」と書く" % (ACTION, ACTION))
+    body = "\n".join(lines[:-1]).strip()
+    if not body:
+        raise ValueError("本文が無い。「%s」の行の前に、気づいたことを書く" % ACTION)
+    if any(action_line(l) is not None for l in lines[:-1]):
+        raise ValueError("「%s:」の行が2つ以上ある。最後の行の1つだけにする" % ACTION)
+    if not action:
+        raise ValueError("「%s:」のあとが空" % ACTION)
+    if re.match(r"(特に)?(なし|無し)($|[\s。、，（(])", action):
+        return body, {"notice": True}
+    if len(action) > ACTION_LIMIT:
+        raise ValueError("「%s」が%d字ある。%d字までの1文にする。取り消せないことと外に出ることは削らない" % (ACTION, len(action), ACTION_LIMIT))
+    return body, {"action": action}
+
+
+def mend(why):
+    print("直して: %s。この文面はまだ保存していない。直して、もう一度同じコマンドに渡す" % why)
+    return 1
+
+
 def finding(args, text=None, now=None):
     text = (sys.stdin.read() if text is None else text).strip()
     if not args:
@@ -543,7 +595,13 @@ def finding(args, text=None, now=None):
         return actions_finding(args[1:], text, now or clock())
     if is_ok(text):
         return 0
-    return save_finding(args[0], args[1:], text, now or clock())
+    extra = {}
+    if args[0] != "briefing":
+        try:
+            text, extra = split_action(text)
+        except ValueError as e:
+            return mend(e)
+    return save_finding(args[0], args[1:], text, now or clock(), extra)
 
 
 def actions_finding(args, text, now):
@@ -568,14 +626,18 @@ def actions_finding(args, text, now):
         elif not within_limit(run, now):
             why = "始めてから%d分を過ぎていて、見たことが古い" % (RUN_LIMIT.total_seconds() // 60)
         else:
-            save_finding("actions", reasons, text, now)
+            try:
+                text, extra = split_action(text)
+            except ValueError as e:
+                return mend(e)
+            save_finding("actions", reasons, text, now, extra)
             save("actions-run.json", dict(run, state="saved"))
             return 0
     print("断った: %s。この文面は保存していない" % why)
     return 1
 
 
-def save_finding(kind, rest, text, now):
+def save_finding(kind, rest, text, now, extra):
     record = {"kind": "actions", "reasons": rest or ["定期"]}
     if kind == "improve":
         record = {"kind": "improve", "reasons": rest or ["定時"]}
@@ -595,6 +657,7 @@ def save_finding(kind, rest, text, now):
     record["id"] = now.strftime("%Y%m%d-%H%M%S") + "-" + key
     record["at"] = now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     record["text"] = text
+    record.update(extra)
     record["fresh"] = True
     os.makedirs(STATE, exist_ok=True)
     # Why a dot file first: Kazami reads every *.json here, and must not catch one half written.

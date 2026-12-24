@@ -83,8 +83,9 @@ struct UnansweredList: View {
                 ForEach(shown.suggestions) { item in
                     row(item) {
                         // Why not for the briefing: its bubble asks which routines to turn on.
-                        if session.finding(of: item.message)?.isBriefing != true {
-                            Button("今はいい") { session.respond(to: item.message, accept: false) }.buttonStyle(.borderless)
+                        let finding = session.finding(of: item.message)
+                        if finding?.isBriefing != true {
+                            DeclineButton(finding: finding) { session.respond(to: item.message, accept: false) }.buttonStyle(.borderless)
                         }
                     }
                 }
@@ -105,6 +106,9 @@ struct UnansweredList: View {
                     Text(item.line).lineLimit(3).multilineTextAlignment(.leading)
                     Spacer()
                     if let at = item.message.timestamp { Text(Self.time(at)).font(.subheadline).foregroundStyle(.secondary) }
+                }
+                if let action = session.finding(of: item.message)?.action {
+                    Text(Patrol.actionLabel + action).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading)
                 }
                 close().hidden()
             }

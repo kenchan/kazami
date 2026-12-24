@@ -182,7 +182,11 @@ routines are not affected.
 
 A suggestion is saved to `~/kazami/.kazami/patrol/<time>-<kind>.json`. Kazami
 watches that folder, logs a new one to `~/kazami/patrol-log/<kind>.md` and shows it
-as a bubble labelled with its kind; `HEARTBEAT_OK` leaves nothing. Only 「やって」
+as a bubble labelled with its kind; `HEARTBEAT_OK` leaves nothing. The last line of a
+suggestion, `やること: …`, says in one sentence what 「やって」 does. The script does not save
+a suggestion without that line. The bubble shows the sentence right above the buttons, the list
+of unanswered ones shows it too, and kazami-agent gets it with the order to do only that.
+`やること: なし` makes a notice, which has no buttons and is not in the list. Only 「やって」
 sends the suggestion to kazami-agent; 「今はいい」 is only logged, so that kind does
 not suggest it again. 「今すぐ」 in Settings asks the child to run once. If a child
 has not run for a while outside the quiet hours, Kazami says so in the chat.
