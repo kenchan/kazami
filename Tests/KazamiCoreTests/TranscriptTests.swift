@@ -239,6 +239,12 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         #expect(buffer.append(Data("c\nde\n\nf".utf8)) == [Data("abc".utf8), Data("de".utf8)])
         #expect(buffer.append(Data("\n".utf8)) == [Data("f".utf8)])
     }
+
+    @Test func takesASliceOfOtherData() {
+        var buffer = LineBuffer()
+        #expect(buffer.append(Data("xxab\ncd".utf8).dropFirst(2)) == [Data("ab".utf8)])
+        #expect(buffer.append(Data("\n".utf8)) == [Data("cd".utf8)])
+    }
 }
 
 @Suite struct TranscriptTailTests {
@@ -268,13 +274,135 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         #expect(texts(tail.poll()) == ["second"])
     }
 
-    @Test func initialReadStartsNearTheEndOfLargeFiles() throws {
+    private func said(_ id: String, by role: String = "user", _ text: String, hoursAgo: Double) -> String {
+        let at = Date(timeIntervalSinceNow: -hoursAgo * 3600).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        let line: [String: Any] = ["type": role, "uuid": id, "timestamp": at, "message": ["role": role, "content": [["type": "text", "text": text]]]]
+        return String(decoding: try! JSONSerialization.data(withJSONObject: line), as: UTF8.self) + "\n"
+    }
+
+    private func imageResult(bytes: Int = 900_000) -> String {
+        #"{"parentUuid":"p","isSidechain":false,"type":"user","message":{"role":"user","content":[{"tool_use_id":"t","type":"tool_result","content":[{"type":"image","source":{"type":"base64","data":""#
+            + String(repeating: "A", count: bytes) + #""}}]}]},"uuid":"r","timestamp":"2026-12-16T09:25:22.017Z"}"# + "\n"
+    }
+
+    private func opened(_ content: String, window: TranscriptWindow = TranscriptWindow()) throws -> [TranscriptEntry] {
         let url = tempFile()
         defer { try? FileManager.default.removeItem(at: url) }
-        let content = (1...50).map { userLine("\($0)", "message \($0)") }.joined()
         try content.write(to: url, atomically: true, encoding: .utf8)
-        let tail = TranscriptTail(url: url, initialBytes: UInt64(userLine("50", "message 50").utf8.count * 2 + 5))
-        #expect(texts(tail.poll()) == ["message 49", "message 50"])
+        return TranscriptTail(url: url, window: window).poll()
+    }
+
+    @Test func imagesReadSinceDoNotHideWhatWasSaidNorAnOpenQuestion() throws {
+        let url = tempFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let content = said("u1", "会場を探して", hoursAgo: 3)
+            + said("a1", by: "assistant", "どちらにしますか？\n\n【選択肢】\n- 会場A\n- 会場B", hoursAgo: 2)
+            + String(repeating: imageResult(), count: 4)
+            + said("a2", by: "assistant", "画像を見ました", hoursAgo: 1)
+        try content.write(to: url, atomically: true, encoding: .utf8)
+        var c = Conversation()
+        c.apply(TranscriptTail(url: url).poll())
+        #expect(c.messages.map(\.id) == ["u1", "a1#0", "a2#0"])
+        #expect(c.unanswered { _ in false }.questions.map(\.id) == ["a1#0"])
+    }
+
+    @Test func opensWithAllOfTheTimeAndTheMessageBeforeIt() throws {
+        let content = (0..<10).map { said("\($0)", "message \($0)", hoursAgo: 30 - Double($0) * 3) }.joined()
+        let entries = try opened(content, window: TranscriptWindow(seconds: 24 * 3600 + 60, messages: 1))
+        #expect(texts(entries) == (1..<10).map { "message \($0)" })
+    }
+
+    @Test func opensWithEnoughMessagesEvenWhenTheyAreOlder() throws {
+        let content = (0..<10).map { said("\($0)", "message \($0)", hoursAgo: 100 - Double($0)) }.joined()
+        #expect(texts(try opened(content, window: TranscriptWindow(messages: 3))) == ["message 7", "message 8", "message 9"])
+        #expect(texts(try opened(content, window: TranscriptWindow(messages: 50))).count == 10)
+    }
+
+    @Test func heartbeatsDoNotCountAsMessages() throws {
+        let content = said("u", "message", hoursAgo: 90)
+            + (0..<5).map { said("h\($0)", "\(HeartbeatPrompt.marker) 見回り", hoursAgo: 80) + said("o\($0)", by: "assistant", "HEARTBEAT_OK", hoursAgo: 80) }.joined()
+        #expect(texts(try opened(content, window: TranscriptWindow(messages: 1))).first == "message")
+    }
+
+    @Test func doesNotOpenInTheMiddleOfAHeartbeat() throws {
+        let content = said("p", "\(HeartbeatPrompt.marker) 見回り", hoursAgo: 25) + said("o1", by: "assistant", "見ています", hoursAgo: 25)
+            + said("o2", by: "assistant", "HEARTBEAT_OK", hoursAgo: 25)
+            + said("1", "hello", hoursAgo: 1) + said("2", by: "assistant", "hi", hoursAgo: 1)
+        var c = Conversation()
+        c.apply(try opened(content, window: TranscriptWindow(messages: 2)))
+        #expect(c.messages.map(\.text) == ["hello", "hi"])
+    }
+
+    @Test func aFileThatOpensButCannotBeReadIsAProblem() {
+        let tail = TranscriptTail(url: FileManager.default.temporaryDirectory)
+        #expect(tail.poll().isEmpty)
+        guard case .unreadable = tail.problem else { Issue.record("\(String(describing: tail.problem))"); return }
+    }
+
+    @Test func aMessageQueuedBeforeATurnEndedDoesNotWaitAgain() throws {
+        func queued(_ text: String) -> String { #"{"type":"queue-operation","operation":"enqueue","content":"\#(text)"}"# + "\n" }
+        let content = queued("取り消した") + #"{"type":"system","subtype":"turn_duration"}"# + "\n" + queued("待っている")
+        #expect(try opened(content) == [.turnEnded, .queued("待っている")])
+    }
+
+    @Test func brokenLinesAreSkippedWhenOpening() throws {
+        let content = said("1", "first", hoursAgo: 2) + "{broken\n\n" + #"{"type":"user","message":"# + "\n" + said("2", "second", hoursAgo: 1)
+        #expect(texts(try opened(content)) == ["first", "second"])
+    }
+
+    @Test func aLineHalfWrittenWhenOpeningIsReadOnceItEnds() throws {
+        let url = tempFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let second = Data(said("2", "二つ目", hoursAgo: 1).utf8)
+        try (Data(said("1", "first", hoursAgo: 2).utf8) + second.dropLast(40)).write(to: url)
+        let tail = TranscriptTail(url: url)
+        #expect(texts(tail.poll()) == ["first"])
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: second.suffix(40))
+        try handle.close()
+        #expect(texts(tail.poll()) == ["二つ目"])
+        #expect(tail.poll().isEmpty)
+    }
+
+    @Test func aFileThatGotShorterIsReadAgain() throws {
+        let url = tempFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        try (said("1", "first", hoursAgo: 2) + said("2", "second", hoursAgo: 1) + "{half a line").write(to: url, atomically: true, encoding: .utf8)
+        let tail = TranscriptTail(url: url)
+        #expect(tail.poll().count == 2)
+        try said("3", "third", hoursAgo: 1).write(to: url, atomically: true, encoding: .utf8)
+        #expect(texts(tail.poll()) == ["third"])
+    }
+
+    @Test(arguments: [1, 2, 3, 7, 100]) func linesComeBackwardWhateverTheChunk(chunkBytes: Int) throws {
+        let url = tempFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let content = Data("ab\n\nあいう\nlong line\nrest".utf8)
+        try content.write(to: url)
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var reader = BackwardLineReader(handle: handle, end: UInt64(content.count), chunkBytes: chunkBytes)
+        var lines: [String] = []
+        while let line = try reader.next() { lines.append(String(decoding: line, as: UTF8.self)) }
+        #expect(lines == ["rest", "long line", "あいう", "", "ab"])
+    }
+}
+
+@Suite struct ToolResultLineTests {
+    @Test func aToolResultIsToldFromItsStart() {
+        #expect(TranscriptDecoder.isToolResult(line(#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"t","type":"tool_result","content":"ok"}]}}"#)))
+        #expect(TranscriptDecoder.isToolResult(line(#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"ok"}]}}"#)))
+    }
+
+    @Test func wordsThatNameAToolResultStillShow() {
+        let user = line(#"{"type":"user","uuid":"u","message":{"role":"user","content":"[{\"type\":\"tool_result\"}] とは？"}}"#)
+        let blocks = line(#"{"type":"user","uuid":"u","message":{"role":"user","content":[{"type":"text","text":"\"type\":\"tool_result\" とは？"}]}}"#)
+        let agent = line(#"{"message":{"role":"assistant","content":[{"type":"text","text":"書きます"},{"type":"tool_use","input":{"role":"user","content":[{"type":"tool_result"}]}}]},"type":"assistant","uuid":"a"}"#)
+        for shown in [user, blocks, agent] {
+            #expect(!TranscriptDecoder.isToolResult(shown))
+            #expect(TranscriptDecoder.decode(line: shown).count == 1)
+        }
     }
 }
 

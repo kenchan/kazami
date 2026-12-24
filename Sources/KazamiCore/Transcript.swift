@@ -52,13 +52,15 @@ public enum TranscriptEntry: Equatable, Sendable {
 
 public enum TranscriptDecoder {
     public static func decode(line: Data) -> [TranscriptEntry] {
-        guard let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+        guard !isToolResult(line),
+              let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
               let type = obj["type"] as? String
         else { return [] }
         if obj["isSidechain"] as? Bool == true { return [] }
 
         let uuid = obj["uuid"] as? String ?? UUID().uuidString
-        let timestamp = (obj["timestamp"] as? String).flatMap(parseDate)
+        // Why not at once: reading a date takes longer than the rest of a line, and most lines show nothing.
+        lazy var timestamp = (obj["timestamp"] as? String).flatMap(parseDate)
 
         // Why before the isMeta check: a subagent's hand-back is a meta user line, and it
         // is the only place its report reaches the transcript.
@@ -188,6 +190,20 @@ public enum TranscriptDecoder {
             result.append(ChatMessage(id: "\(id)#note\(i)", speaker: .note, text: note, timestamp: timestamp))
         }
         return result
+    }
+
+    /// Whether the line is a tool's result, told from its start. An image in one makes the line
+    /// close to 1 MB, and the chat shows none of it. False when the start does not say.
+    // Why not look for "tool_result" anywhere: the input of a tool can hold it, in a line that
+    // also has the agent's words.
+    static func isToolResult(_ line: Data) -> Bool {
+        let head = line.prefix(2048)
+        guard let content = head.range(of: Data(#""content":"#.utf8)),
+              head[..<content.lowerBound].range(of: Data(#""role":"user","#.utf8))?.upperBound == content.lowerBound,
+              let type = head[content.upperBound...].range(of: Data(#""type":"#.utf8))
+        else { return false }
+        return head[content.upperBound...].starts(with: Data("[{".utf8))
+            && head[type.upperBound...].starts(with: Data(#""tool_result""#.utf8))
     }
 
     private static func parseDate(_ s: String) -> Date? {
