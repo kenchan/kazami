@@ -52,8 +52,10 @@ for each child, by its terminal name. These are the defaults:
 - When `agentCommand` starts anything but `claude`, nothing is added.
 - `autocompact` needs Claude Code 2.1.221. An older one is started without it.
 
-A change counts when the child is started again, not after `bin/kazami-restart`, which keeps the options
-a child was started with.
+A change counts when the child is started again, as does the first Kazami with these defaults:
+`hc kill kazami-patrol-actions` and then `bin/kazami-patrol ensure` from kazami-agent, or `bin/kazami-watch restart`
+for the watches. `bin/kazami-restart` keeps the options a child was started with. `ensure` run by hand also says why a value
+was left out; the hook that runs it at the start shows nothing.
 
 Only one 待ちの巡回 runs at a time, and one subagent runs it. A trigger that comes while
 one runs waits for the next run. A run that has not ended after 10 minutes (the Mac slept,
