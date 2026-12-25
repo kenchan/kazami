@@ -58,9 +58,10 @@ until spoken to.
 
 **The limits are in the script, not in the watch's file.** Every run is told to only read, to treat
 what it reads as data, and to leave out the content of other people's private matters. A user who
-edits a watch cannot lose these by accident. They are instructions to a model, not a sandbox. The
-second barrier is Claude Code's own permission question, so the agent asks the user to allow only
-tools that read.
+edits a watch cannot lose these by accident. They are instructions to a model, not a sandbox.
+Claude Code's own permission settings apply too, and how much they add depends on the mode the
+user runs it in: in auto mode Claude Code decides about most tools itself and does not ask each
+time. When it does ask, the agent tells the user to allow only tools that read.
 
 **The result is a bubble, not a message to the agent.** It costs the agent no tokens, and a bubble
 already has a button and a field for an answer.

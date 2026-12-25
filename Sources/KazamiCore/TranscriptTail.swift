@@ -29,19 +29,25 @@ struct BackwardLineReader {
     private let chunkBytes: Int
     /// Where the part of the file not read yet ends.
     private var position: UInt64
+    /// The part of the file before this is not read.
+    private let floor: UInt64
     /// The bytes read and not returned yet. They follow `position`.
     private var chunk = Data()
     /// The later parts of the line that `chunk` ends in the middle of, last part first.
     private var tails: [Data] = []
 
-    init(handle: FileHandle, end: UInt64, chunkBytes: Int = 1 << 20) {
+    init(handle: FileHandle, end: UInt64, chunkBytes: Int = 1 << 20, limit: UInt64 = .max) {
         self.handle = handle
         self.chunkBytes = chunkBytes
         position = end
+        floor = end > limit ? end - limit : 0
     }
 
+    /// Whether lines were left out because of the limit.
+    var isCut: Bool { floor > 0 && position == floor && chunk.isEmpty && tails.isEmpty }
+
     /// The line before the last one returned, without its newline, or nil at the start of the
-    /// file. The first call gives what follows the file's last newline, which can be empty.
+    /// file or, without the line that is cut there, at the limit. The first call gives what follows the file's last newline, which can be empty.
     mutating func next() throws -> Data? {
         while true {
             if let nl = lastNewline() {
@@ -49,14 +55,19 @@ struct BackwardLineReader {
                 chunk = chunk[..<nl]
                 return line
             }
-            if position == 0 {
+            if position == floor {
+                if floor > 0 {
+                    chunk = Data()
+                    tails = []
+                    return nil
+                }
                 guard !chunk.isEmpty || !tails.isEmpty else { return nil }
                 let line = joined(chunk)
                 chunk = Data()
                 return line
             }
             if !chunk.isEmpty { tails.append(Data(chunk)) }
-            let count = min(UInt64(chunkBytes), position)
+            let count = min(UInt64(chunkBytes), position - floor)
             position -= count
             try handle.seek(toOffset: position)
             chunk = try handle.read(upToCount: Int(count)) ?? Data()
@@ -80,13 +91,16 @@ struct BackwardLineReader {
 
 /// How far back the chat goes when Kazami opens a transcript that is already there: over all of
 /// the last `seconds`, and on until it has `messages` of what the user and the agent said.
+/// It reads no more than the last `bytes`.
 public struct TranscriptWindow: Sendable {
     public var seconds: TimeInterval
     public var messages: Int
+    public var bytes: UInt64
 
-    public init(seconds: TimeInterval = Conversation.questionLifetime, messages: Int = 200) {
+    public init(seconds: TimeInterval = Conversation.questionLifetime, messages: Int = 200, bytes: UInt64 = 256 << 20) {
         self.seconds = seconds
         self.messages = messages
+        self.bytes = bytes
     }
 }
 
@@ -98,6 +112,8 @@ public final class TranscriptTail {
 
     public let url: URL
     public private(set) var problem: Problem?
+    /// Whether the first call reached the limit before it had all of the last `window.seconds`.
+    public private(set) var leftOutRecent = false
     private let window: TranscriptWindow
     private var offset: UInt64 = 0
     private var buffer = LineBuffer()
@@ -146,11 +162,11 @@ public final class TranscriptTail {
 
     // Why not map the file into memory: Kazami would crash if the file got shorter meanwhile.
     private func readBack(_ handle: FileHandle, from end: UInt64, now: Date) throws -> [TranscriptEntry] {
-        var reader = BackwardLineReader(handle: handle, end: end)
+        var reader = BackwardLineReader(handle: handle, end: end, limit: window.bytes)
         let unfinished = try reader.next() ?? Data()
         let since = now.addingTimeInterval(-window.seconds)
         var found: [[TranscriptEntry]] = []
-        var said = 0, coversTime = false, turnEnded = false, atTurnStart = false
+        var said = 0, fromTurnStart = 0, coversTime = false, turnEnded = false, atTurnStart = false
         // Why not stop in the middle of a turn: what the agent said in a heartbeat would show in
         // the chat without the prompt that hides it.
         while !(coversTime && said >= window.messages && atTurnStart) {
@@ -174,10 +190,13 @@ public final class TranscriptTail {
                     }
                 }
                 if !entries.isEmpty { found.append(entries) }
+                if atTurnStart { fromTurnStart = found.count }
                 return true
             }
             if !more { break }
         }
+        leftOutRecent = reader.isCut && !coversTime
+        if reader.isCut, fromTurnStart > 0 { found.removeLast(found.count - fromTurnStart) }
         offset = end
         buffer = LineBuffer()
         _ = buffer.append(unfinished)

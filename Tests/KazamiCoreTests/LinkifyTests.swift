@@ -38,6 +38,28 @@ import Testing
         #expect(linked.last?.1.isFileURL == true)
     }
 
+    @Test(arguments: [
+        ("[https://example.com/login](https://other.example.net/a)", "https://example.com/login（other.example.net）"),
+        ("[Example.com](https://example.com.other.example.net) を見る", "Example.com（example.com.other.example.net） を見る"),
+        ("[**example.com** の案内](https://other.example.net)", "example.com の案内（other.example.net）"),
+        ("[example.com](https://example.com@other.example.net/)", "example.com（other.example.net）"),
+        ("[a.example.com](https://other.example.net/1) [b.example.com](https://other.example.net/2)",
+         "a.example.com（other.example.net） b.example.com（other.example.net）"),
+        ("[example.com](https://www.example.com/a) [案内](https://other.example.net) https://example.com/b.html",
+         "example.com 案内 https://example.com/b.html"),
+        ("http://localhost:3000/index.html と http://127.0.0.1:3000/app.js と http://intranet/docs/readme.md を見て",
+         "http://localhost:3000/index.html と http://127.0.0.1:3000/app.js と http://intranet/docs/readme.md を見て"),
+        ("[my_host.example.com](https://my_host.example.com./) [docs/readme.md](http://intranet/docs/readme.md)", "my_host.example.com docs/readme.md"),
+        ("[http://localhost/a](https://other.example.net) [HTTPS://Example.com:443/](https://example.com/)", "http://localhost/a（other.example.net） HTTPS://Example.com:443/"),
+        ("[https://example.com@other.example.net/](https://other.example.net/)", "https://example.com@other.example.net/（other.example.net）"),
+        ("https://bücher.example/a", "https://bücher.example/a"),
+    ]) func aLinkThatNamesAnotherHostShowsItsOwn(markdown: String, shown: String) throws {
+        var a = try AttributedString(markdown: markdown, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        Linkify.apply(to: &a) { _ in false }
+        #expect(String(a.characters) == shown)
+        #expect(!a.runs.contains { $0.link != nil && String(a[$0.range].characters).contains("（") })
+    }
+
     @Test func runningTerminalsAreLinkedByIDAndName() {
         let words = Linkify.terminalWords([
             TerminalSummary(address: "t180", name: "fix-login"),

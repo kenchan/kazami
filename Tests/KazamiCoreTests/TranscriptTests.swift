@@ -333,6 +333,52 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         #expect(c.messages.map(\.text) == ["hello", "hi"])
     }
 
+    @Test func aBusyDayFitsInTheLimit() throws {
+        let content = said("old", "old", hoursAgo: 23) + String(repeating: imageResult(), count: 110) + said("new", "new", hoursAgo: 1)
+        #expect(texts(try opened(content)) == ["old", "new"])
+    }
+
+    @Test func readsNoFurtherBackThanItsLimit() throws {
+        let content = said("old", "old", hoursAgo: 3) + imageResult() + said("new", "new", hoursAgo: 2)
+        #expect(texts(try opened(content)) == ["old", "new"])
+        #expect(texts(try opened(content, window: TranscriptWindow(bytes: 100_000))) == ["new"])
+        #expect(try opened(imageResult(), window: TranscriptWindow(bytes: 100_000)).isEmpty)
+    }
+
+    @Test func saysWhenTheLimitLeavesOutSomethingRecent() throws {
+        func leftOut(_ hours: [Double], bytes: UInt64) throws -> Bool {
+            let url = tempFile()
+            defer { try? FileManager.default.removeItem(at: url) }
+            try (said("0", "a", hoursAgo: hours[0]) + imageResult() + hours.dropFirst().map { said("\($0)", "b", hoursAgo: $0) }.joined())
+                .write(to: url, atomically: true, encoding: .utf8)
+            let tail = TranscriptTail(url: url, window: TranscriptWindow(bytes: bytes))
+            _ = tail.poll()
+            return tail.leftOutRecent
+        }
+        #expect(try leftOut([3, 2], bytes: 100_000))
+        #expect(try !leftOut([3, 2], bytes: 10_000_000))
+        #expect(try !leftOut([50, 40, 2], bytes: 100_000))
+    }
+
+    @Test func aChatCutAtTheLimitStartsWithATurn() throws {
+        let content = said("p", "\(HeartbeatPrompt.marker) 見回り", hoursAgo: 3) + imageResult()
+            + said("o", by: "assistant", "見ています", hoursAgo: 3) + said("u", "hello", hoursAgo: 2) + said("a", by: "assistant", "hi", hoursAgo: 2)
+        #expect(texts(try opened(content, window: TranscriptWindow(bytes: 100_000))) == ["hello", "hi"])
+    }
+
+    @Test func goesOnReadingAfterItWasCutInsideAnUnfinishedLine() throws {
+        let url = tempFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        try String(repeating: "A", count: 5_000).write(to: url, atomically: true, encoding: .utf8)
+        let tail = TranscriptTail(url: url, window: TranscriptWindow(bytes: 1_000))
+        #expect(tail.poll().isEmpty)
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(("\n" + userLine("1", "next")).utf8))
+        try handle.close()
+        #expect(texts(tail.poll()) == ["next"])
+    }
+
     @Test func aFileThatOpensButCannotBeReadIsAProblem() {
         let tail = TranscriptTail(url: FileManager.default.temporaryDirectory)
         #expect(tail.poll().isEmpty)

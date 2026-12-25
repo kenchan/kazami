@@ -600,6 +600,7 @@ final class AgentSession: ObservableObject {
         state.sessionID = id
         try? home.saveState(state)
         conversation.apply(tail?.poll() ?? [])
+        if tail?.leftOutRecent == true { addLocalNote("記録が大きいので、24時間以内の会話の一部を読んでいません。返事を待っている問いが、一覧に出ていないことがあります") }
         ingestPatrolFindings()
     }
 
