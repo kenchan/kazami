@@ -122,7 +122,7 @@ NEEDS = [
     ("外に出る", r"(送信|返信|投稿|公開|コメント|デプロイ|リリース|(?<![a-z])push)" + DOES + r"|(?<!見)送(る|って|り、|ります)|`[^`]*(?<![a-z])push(?![a-z])[^`]*`"),
 ]
 RUN_LIMIT = datetime.timedelta(minutes=10)
-MODELS = {"kazami-patrol-actions": "sonnet", "kazami-patrol-routines": "sonnet"}
+MODEL = "sonnet"
 SUBAGENTS = "opus"
 WINDOW = 200000
 CATALOG = __CATALOG__
@@ -277,7 +277,7 @@ def limits(name, command):
             del given[key]
     # Why --settings counts too: next to it the subagents cannot be given a model, and would run on this one.
     chosen = has(command, "--model") or has(command, "--settings")
-    model = given.get("model", None if chosen else MODELS.get(name))
+    model = given.get("model", None if chosen else MODEL)
     return {"model": model, "subagents": given.get("subagentModel", SUBAGENTS if model else None),
             "size": given.get("autocompact", None if has(command, "--autocompact") else WINDOW)}
 

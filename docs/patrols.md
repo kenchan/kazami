@@ -39,7 +39,7 @@ for each child, by its terminal name. These are the defaults:
 "agents": {
   "kazami-patrol-actions": { "model": "sonnet", "subagentModel": "opus", "autocompact": 200000 },
   "kazami-patrol-routines": { "model": "sonnet", "subagentModel": "opus", "autocompact": 200000 },
-  "kazami-patrol-watches": { "autocompact": 200000 }
+  "kazami-patrol-watches": { "model": "sonnet", "subagentModel": "opus", "autocompact": 200000 }
 }
 ```
 
