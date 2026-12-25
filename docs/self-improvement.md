@@ -45,14 +45,16 @@ bubble says that the change in size is not counted.
 The material has one line for each patrol child: its model, its subagents' model and its auto-compact
 window, the tokens it and its subagents used, how often it woke up and started a subagent, and how many
 suggestions it made and you declined. The script counts them from the transcripts, over the last 7 days or
-since the last change to that child, and says from when. It knows a child's transcript once it has seen the child run.
+since the last change to that child, and says from when. It knows a child's transcript once it has seen the child run. The settings are those
+in `kazami.json` and the defaults, which a child started before a change does not have yet; the models in brackets are the ones that ran.
 
 A proposal may change these settings, up or down ([Patrols](patrols.md#models-and-context)). Nothing
 changes by itself: after 「やって」 kazami-agent edits `agents` in `kazami.json` and starts the child again,
-with the values from `bin/kazami-self edits <number>`. The script writes the old and the new values into the
-bubble. A proposal that makes a child cheaper, or that the script cannot compare, says that missed things
+with the values from `bin/kazami-self edits <number>`. The script writes the old and the new values and
+what it counted into the bubble. A proposal that makes a child cheaper, or that the script cannot compare, says that missed things
 hardly show in the numbers. The change is then checked like any other, and when it did not work the next
-proposal is to put the old values back. A child has one such change at a time.
+proposal is to put the old values back. A child has one such change at a time. The model of the routines child's
+subagents cannot be proposed, since this run is one of them.
 
 ## Runs
 

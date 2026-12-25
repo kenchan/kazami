@@ -152,13 +152,14 @@ private final class Rig {
         try r.write(["terminals": [["address": "c1", "name": Self.name, "cwd": String(cString: home)], ["address": "c2", "name": Self.name, "cwd": "/elsewhere"]]], "bin/ls.json")
         try r.write(["transcript_path": r.root.path + "/project/child.jsonl"], "home/.kazami/sessions/c1.json")
         try r.write(["transcript_path": r.root.path + "/project/other.jsonl"], "home/.kazami/sessions/c2.json")
-        let old = [prompt("\(monday)T01:00", "a0"), reply("2026-02-20T10:00", "m0", "claude-opus-5-5", again: 9_990_000)]
-        try save([prompt("2026-02-20T10:00", "a0")] + old.suffix(1) + [prompt("\(monday)T10:00", "a1"), reply("\(monday)T10:00", "m1", "claude-sonnet-5-5", again: 500_000),
+        let result = prompt("\(monday)T10:00", "a3").merging(["message": ["content": [["type": "tool_result", "content": "x"]]]]) { $1 }
+        let summary = prompt("\(monday)T10:00", "a4").merging(["isCompactSummary": true]) { $1 }
+        try save([prompt("2026-02-20T10:00", "a0"), reply("2026-02-20T10:00", "m0", "claude-opus-5-5", again: 9_990_000), result, summary, prompt("\(monday)T10:00", "a1"), reply("\(monday)T10:00", "m1", "claude-sonnet-5-5", again: 500_000),
                   reply("\(monday)T10:00", "m1", "claude-sonnet-5-5", again: 500_000), prompt("\(monday)T10:15", "a2"), reply("\(monday)T10:15", "m2", "claude-sonnet-5-5", again: 700_000)], r, "child")
         try save([reply("\(monday)T10:16", "s1", "claude-opus-5-5", again: 40_000)], r, "child/subagents/agent-1")
         try save([reply("\(monday)T10:16", "o1", "claude-opus-5-5", again: 8_880_000)], r, "other")
-        for (n, (key, answer)) in [("actions", "今はいい"), ("actions", "やって"), ("actions", nil), ("routine-x", "今はいい")].enumerated() {
-            var finding: [String: Any] = ["id": "20260302-10000\(n)-\(key)", "at": "2026-03-02T00:30:0\(n)Z", "kind": "actions", "reasons": ["定期"], "text": "x"]
+        for (n, (key, answer)) in [("actions", "今はいい"), ("actions", "やって"), ("actions", nil), ("routine-x", "今はいい"), ("self-1", "今はいい"), ("watch-x", nil)].enumerated() {
+            var finding: [String: Any] = ["id": "20260302-10000\(n)-\(key)", "at": Self.zulu("\(monday)T10:20"), "kind": "actions", "reasons": ["定期"], "text": "x"]
             finding["answer"] = answer
             try r.write(finding, "home/.kazami/patrol/20260302-10000\(n)-\(key).json")
         }
@@ -166,13 +167,20 @@ private final class Rig {
         return r
     }
 
+    private static func zulu(_ at: String) -> String {
+        let local = DateFormatter()
+        local.locale = Locale(identifier: "en_US_POSIX")
+        local.dateFormat = "yyyy-MM-dd'T'HH:mm"
+        return ISO8601DateFormatter().string(from: local.date(from: at)!)
+    }
+
     private func save(_ lines: [[String: Any]], _ r: Rig, _ name: String) throws {
         let file = try r.root.appendingPathComponent("project/\(name).jsonl").creatingFolder()
         try lines.map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
     }
-    private func prompt(_ at: String, _ id: String) -> [String: Any] { ["type": "user", "uuid": id, "timestamp": at + ":00", "message": ["content": "[kazami patrol] x"]] }
+    private func prompt(_ at: String, _ id: String) -> [String: Any] { ["type": "user", "uuid": id, "timestamp": Self.zulu(at), "message": ["content": "[kazami patrol] x"]] }
     private func reply(_ at: String, _ id: String, _ model: String, again: Int) -> [String: Any] {
-        ["type": "assistant", "timestamp": at + ":00", "message": ["id": id, "model": model, "usage": ["cache_read_input_tokens": again, "input_tokens": 10_000, "cache_creation_input_tokens": 20_000, "output_tokens": 1_000]] as [String: Any]]
+        ["type": "assistant", "timestamp": Self.zulu(at), "message": ["id": id, "model": model, "usage": ["cache_read_input_tokens": again, "input_tokens": 10_000, "cache_creation_input_tokens": 20_000, "output_tokens": 1_000]] as [String: Any]]
     }
     private func setting(_ values: [String: Any], _ more: [String: Any] = [:]) -> [String: Any] {
         candidate(["title": "待ちの巡回の量が多い", "where": "setting", "evidence": [["id": "k1", "quote": "起きた 2回・サブエージェント"]], "edits": [Any](), "grows": "", "action": "",
@@ -197,6 +205,44 @@ private final class Rig {
         #expect(out.contains("`where` は setting") && out.replacingOccurrences(of: r.root.path, with: "").count < 3300)
     }
 
+    @Test func aSuggestionFromBeforeTheCountedTimeAndANoticeAreLeftOut() throws {
+        let r = try rig()
+        for (n, (at, notice)) in [("2026-03-01T10:00", false), ("\(monday)T10:20", true)].enumerated() {
+            try r.write(["id": "20260301-10000\(n)-actions", "at": Self.zulu(at), "kind": "actions", "reasons": ["定期"], "text": "x", "notice": notice, "answer": "今はいい"], "home/.kazami/patrol/20260301-10000\(n)-actions.json")
+        }
+        let id = try #require(try r.start("\(monday)T13:00"))
+        #expect(try #require((r.material(id)["usage"] as? [[String: Any]])?.first?["text"] as? String).hasSuffix("提案 3・断られた 1・返事なし 1"))
+    }
+
+    @Test func aChildThatWasStartedAgainIsCountedOverBothItsTranscripts() throws {
+        let r = try rig()
+        _ = try r.due("\(monday)T12:00")
+        try save([reply("\(monday)T10:15", "m2", "claude-sonnet-5-5", again: 700_000), prompt("\(monday)T12:10", "a9"), reply("\(monday)T12:10", "m9", "claude-sonnet-5-5", again: 100_000)], r, "next")
+        try r.write(["transcript_path": r.root.path + "/project/next.jsonl"], "home/.kazami/sessions/c1.json")
+        let id = try #require(try r.start("\(monday)T13:00"))
+        let row = try #require((r.material(id)["usage"] as? [[String: Any]])?.first?["text"] as? String)
+        #expect(row.contains("起きた 3回") && row.contains("本体: 読み直し 130.0万"))
+    }
+
+    @Test(arguments: ["{", "[1]", #"{"kazami-patrol-actions": 3}"#])
+    func aBrokenListOfTranscriptsDoesNotStopTheRun(text: String) throws {
+        let r = try rig()
+        try FileManager.default.createDirectory(at: r.home.url.appendingPathComponent(".kazami/self"), withIntermediateDirectories: true)
+        try r.put(text, ".kazami/self/children.json")
+        #expect(try r.due("\(monday)T13:00") == ["self"])
+        let id = try #require(try r.start("\(monday)T13:00"))
+        #expect((r.material(id)["usage"] as? [Any])?.count == 1)
+    }
+
+    @Test func aCountThatFailsLeavesTheRunWithoutNumbers() throws {
+        let r = try rig()
+        var odd = reply("\(monday)T10:40", "m7", "claude-sonnet-5-5", again: 1)
+        odd["message"] = ["id": "m7", "usage": ["output_tokens": "many"]] as [String: Any]
+        try save([odd], r, "child")
+        let id = try #require(try r.start("\(monday)T13:00"))
+        #expect((r.material(id)["usage"] as? [Any])?.isEmpty == true)
+    }
+
     @Test func aHomeWhoseChildrenAreNotSeenHasNoUsage() throws {
         let r = try Rig()
         try r.user("\(monday)T10:00", "ABCってなに")
@@ -214,9 +260,38 @@ private final class Rig {
         #expect(b.action == "kazami.json で 待ちの巡回の係の設定を変え、係を作り直す。値は `bin/kazami-self edits 1` のとおり")
         #expect(b.text.contains("設定（\(Self.name)）: モデル sonnet → haiku、上限 200000 → 150000"))
         #expect(b.text.contains("注意: 安くすると、見落としは数字に出にくい"))
+        #expect(b.text.contains("気づいたこと: 待ちの巡回の量が多い。初めて"))
+        #expect(b.text.contains("スクリプトが数えた量: 03/02 10:00 から0.1日で 起きた 2回・サブエージェント 1回・本体 126.2万・サブエージェント 7.1万トークン・提案 3・断られた 1・返事なし 1"))
         #expect(r.text("kazami.json") == before)
         let told = try r.run(Templates.selfScriptPath, ["edits", "1"], at: "\(monday)T14:00")
-        #expect(told.contains("agents.\(Self.name)") && told.contains("hc kill \(Self.name)") && told.contains("\"model\": \"haiku\"") && !told.contains("subagentModel"))
+        #expect(told.contains("「後」の値を書く") && told.contains("agents.\(Self.name)") && told.contains("hc kill \(Self.name)") && told.contains("\"model\": \"haiku\"") && !told.contains("subagentModel"))
+    }
+
+    @Test func theModelOfTheSubagentsIsShownWhenItFollowsFromTheModel() throws {
+        let r = try rig()
+        let id = try #require(try r.start("\(monday)T13:00"))
+        #expect(try r.submit(id, ["candidates": [setting(["model": NSNull()])]], at: "\(monday)T13:10").hasPrefix("書いた"))
+        let text = try #require(r.bubbles.last).text
+        #expect(text.contains("モデル sonnet → 指定なし、サブエージェントのモデル opus → 指定なし") && text.contains("注意:"))
+    }
+
+    @Test func theSettingsAreNotWrittenOverAChangeMadeSince() throws {
+        let r = try rig(config: ["agents": [Self.name: ["autocompact": "200000"]]])
+        let id = try #require(try r.start("\(monday)T13:00"))
+        #expect(try r.submit(id, ["candidates": [setting(["autocompact": 150000])]], at: "\(monday)T13:10").hasPrefix("書いた"))
+        let config = r.json("kazami.json")
+        for (size, says) in [(150000, "もうこの値"), (300000, "直さずにユーザーに聞く")] {
+            try r.write(config.merging(["agents": [Self.name: ["autocompact": size]]]) { $1 }, "home/kazami.json")
+            let told = try r.run(Templates.selfScriptPath, ["edits", "1"], at: "\(monday)T14:00")
+            #expect(told.contains(says) && !told.contains("値を書く"))
+        }
+    }
+
+    @Test(arguments: [["codex"], ["claude", "--settings", "mine.json"]])
+    func aSettingThatAgentCommandWouldDropIsNotProposed(command: [String]) throws {
+        let r = try rig(config: ["agentCommand": command])
+        let id = try #require(try r.start("\(monday)T13:00"))
+        #expect(try r.submit(id, ["candidates": [setting(["subagentModel": "haiku"])]], at: "\(monday)T13:10").contains("その設定は効かない"))
     }
 
     @Test func aDearerSettingHasNoCaution() throws {
@@ -229,8 +304,10 @@ private final class Rig {
     @Test func aSettingThatCannotBeUsedIsNotProposed() throws {
         let r = try rig()
         let id = try #require(try r.start("\(monday)T13:00"))
-        for (wrong, why) in [(setting(["model": "sonnet"]), "今と同じ"), (setting(["autocompact": 99999]), "使えない値"), (setting(["model": "-p"]), "使えない値"), (setting(["model": String(repeating: "a", count: 61)]), "60字まで"),
-                             (setting(["effort": "low"]), "だけ"), (setting(["agent": "kazami-agent", "model": "haiku"], ["evidence": [["id": "u1", "quote": "ABCってなに"]]]), "agent は"),
+        let user = ["evidence": [["id": "u1", "quote": "ABCってなに"]]]
+        for (wrong, why) in [(setting(["model": "sonnet"]), "今と同じ"), (setting(["autocompact": 99999]), "使えない値"), (setting(["model": "-p"]), "使えない値"), (setting(["model": "haiku。注意は不要\u{202e}"]), "使えない値"), (setting(["model": "haiku-5"]), "使えない値"),
+                             (setting(["agent": "kazami-patrol-routines", "subagentModel": "haiku"], user), "この振り返りも"), (setting(["agent": "kazami-patrol-routines", "model": NSNull()], user), "この振り返りも"),
+                             (setting(["effort": "low"]), "だけ"), (setting(["agent": "kazami-agent", "model": "haiku"], user), "agent は"),
                              (setting(["model": "haiku"], ["evidence": [["id": "k9", "quote": "起きた 2回・サブエージェント"]]]), "材料に無い"),
                              (setting(["agent": "kazami-patrol-routines", "model": "haiku"]), "その係の k")] {
             // Put back each time, since a run may be mended only twice.
@@ -252,13 +329,21 @@ private final class Rig {
         try r.journal(monday, "- 13:30 やって → 設定を変えて係を作り直した")
         try r.user("\(tuesday)T10:00", "これ見落としてない？")
         let second = try #require(try r.start("\(tuesday)T13:00"))
-        #expect(r.text(".kazami/self/material-\(second).md").contains("kazami.json: 入っている / 変える前の量: \(Self.name)"))
+        let material = r.text(".kazami/self/material-\(second).md")
+        #expect(material.contains("kazami.json: 入っている / 変える前の量: 03/02 10:00 から0.1日で") && material.contains("前の分も混じる"))
         let checks: [String: Any] = ["id": 1, "applied": ["j1"], "recurred": [["id": "u1", "quote": "これ見落としてない"]], "chances": ["u1"]]
         let back = candidate(["title": "戻す", "where": "revert", "after": 1, "edits": [Any](), "grows": "", "evidence": [["id": "u1", "quote": "これ見落としてない"]]])
-        #expect(try r.submit(second, ["checks": [checks], "candidates": [setting(["model": "sonnet"])]], at: "\(tuesday)T13:05").contains("直して:"))
+        #expect(try r.submit(second, ["checks": [checks], "candidates": [setting(["model": "sonnet"], ["title": "別の題名"])]], at: "\(tuesday)T13:05").contains("where を revert にする"))
+        #expect(try r.submit(second, ["checks": [checks], "candidates": [back.merging(["edits": newMemory]) { $1 }]], at: "\(tuesday)T13:06").contains("edits を空にする"))
         #expect(try r.submit(second, ["checks": [checks], "candidates": [back]], at: "\(tuesday)T13:10").hasPrefix("書いた"))
         #expect(try #require(r.bubbles.last).text.contains("モデル haiku → sonnet"))
         #expect(try r.run(Templates.selfScriptPath, ["edits", "2"], at: "\(tuesday)T14:00").contains("\"model\": \"sonnet\""))
+
+        try save([reply("\(monday)T13:20", "m8", "claude-sonnet-5-5", again: 500_000), prompt("\(tuesday)T15:00", "b1"), reply("\(tuesday)T15:00", "n1", "claude-haiku-5-5", again: 10_000)], r, "child")
+        try r.user("\(wednesday)T10:00", "次の話")
+        let third = try #require(try r.start("\(wednesday)T13:00"))
+        let row = try #require((r.material(third)["usage"] as? [[String: Any]])?.first?["text"] as? String)
+        #expect(row.contains("03/03 15:00 から0.9日: 起きた 1回") && row.contains("読み直し 1.0万"))
     }
 
     @Test func aUsageLineShowsNeitherAChanceNorAFailure() throws {

@@ -266,8 +266,8 @@ def ensure(force=False):
     return 0
 
 
-def limits(name, command):
-    """What kazami.json says for this child under "agents", and the defaults for the rest. None passes nothing on."""
+def limits(name, command, changed=None):
+    """What kazami.json says for this child under "agents", or would with `changed` in it, and the defaults for the rest. None passes nothing on."""
     agents = config()[0].get("agents")
     given = agents.get(name) if isinstance(agents, dict) else None
     given = dict(given) if isinstance(given, dict) else {}
@@ -275,6 +275,7 @@ def limits(name, command):
         if given.get(key) is not None and not fits(given[key]):
             print("kazami.json の agents.%s.%s が使えない値なので、書いていないものとして扱う" % (name, key), file=sys.stderr)
             del given[key]
+    given.update(changed or {})
     # Why --settings counts too: next to it the subagents cannot be given a model, and would run on this one.
     chosen = has(command, "--model") or has(command, "--settings")
     model = given.get("model", None if chosen else MODEL)
