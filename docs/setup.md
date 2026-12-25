@@ -37,7 +37,10 @@ The agents that kazami-agent starts get its `PATH`. Nothing else is taken from t
 `claude` that is signed in through a variable set in `.zshrc`, such as an API key, is not signed in here.
 
 `bin/kazami-child <name> <directory> <file with the task>` is how kazami-agent starts an agent for a
-task. Kazami keeps the script up to date, except one that was in the home before Kazami had its own.
+task. `--model <model>` and `--autocompact <tokens>` in front of the name set the model and the auto-compact window
+of that one agent, whose subagents run on the same model; without them it starts with `agentCommand` as it is. They are left out, with a note, when
+`agentCommand` is not `claude` or, for the window, when it is older than 2.1.221. If your home keeps a list of children to
+start again, write both there and have kazami-agent pass them on. Kazami keeps the script up to date, except one that was in the home before Kazami had its own.
 That one stays as it is, and does not hand on `PATH` unless it does so itself. To get Kazami's, move it away and
 start Kazami again.
 

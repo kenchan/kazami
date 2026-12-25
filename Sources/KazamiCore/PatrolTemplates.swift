@@ -122,6 +122,9 @@ NEEDS = [
     ("外に出る", r"(送信|返信|投稿|公開|コメント|デプロイ|リリース|(?<![a-z])push)" + DOES + r"|(?<!見)送(る|って|り、|ります)|`[^`]*(?<![a-z])push(?![a-z])[^`]*`"),
 ]
 RUN_LIMIT = datetime.timedelta(minutes=10)
+MODEL = "sonnet"
+SUBAGENTS = "opus"
+WINDOW = 200000
 CATALOG = __CATALOG__
 
 
@@ -263,8 +266,25 @@ def ensure(force=False):
     return 0
 
 
+def limits(name, command):
+    """What kazami.json says for this child under "agents", and the defaults for the rest. None passes nothing on."""
+    agents = config()[0].get("agents")
+    given = agents.get(name) if isinstance(agents, dict) else None
+    given = dict(given) if isinstance(given, dict) else {}
+    for key, fits in (("model", is_model), ("subagentModel", is_model), ("autocompact", is_size)):
+        if given.get(key) is not None and not fits(given[key]):
+            print("kazami.json の agents.%s.%s が使えない値なので、書いていないものとして扱う" % (name, key), file=sys.stderr)
+            del given[key]
+    # Why --settings counts too: next to it the subagents cannot be given a model, and would run on this one.
+    chosen = has(command, "--model") or has(command, "--settings")
+    model = given.get("model", None if chosen else MODEL)
+    return {"model": model, "subagents": given.get("subagentModel", SUBAGENTS if model else None),
+            "size": given.get("autocompact", None if has(command, "--autocompact") else WINDOW)}
+
+
 def start_child(name, prompt):
     command = config()[0].get("agentCommand") or ["claude"]
+    command = limited(command, HOME, **limits(name, command))
     return hc("run", "--bg", "--json", "--keep", "--name", name, "--label", "kazami.patrol=%s" % HOME,
               "--cwd", HOME, "--", *launch([*command, prompt]))
 

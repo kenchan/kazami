@@ -29,6 +29,34 @@ subagent and keeps one line per run, and recreates its scheduled tasks every mor
 since Claude Code ends a recurring task after 30 days. A changed `intervalMinutes` counts
 from the next morning (08:07), or when the child is started again.
 
+### Models and context
+
+A child reads its whole conversation again each time it wakes up, so it runs on a cheaper model and is
+compacted early. The subagents, which do the thinking, stay on Opus. `agents` in `kazami.json` changes this
+for each child, by its terminal name. These are the defaults:
+
+```json
+"agents": {
+  "kazami-patrol-actions": { "model": "sonnet", "subagentModel": "opus", "autocompact": 200000 },
+  "kazami-patrol-routines": { "model": "sonnet", "subagentModel": "opus", "autocompact": 200000 },
+  "kazami-patrol-watches": { "model": "sonnet", "subagentModel": "opus", "autocompact": 200000 }
+}
+```
+
+- `model` and `subagentModel` take what `claude --model` takes. A child with a `model` has its subagents on
+  `opus` unless `subagentModel` says otherwise.
+- `autocompact` is how many tokens the conversation may fill before Claude Code compacts it: 100000 or more, or `"auto"`.
+- `null` passes nothing on, so that Claude Code's own setting counts. A value that cannot be used counts as not written.
+- An option that `agentCommand` already has wins over the default, but not over `agents`. With `--settings`
+  in `agentCommand`, the default `model` is not used and `subagentModel` never is, since claude reads only one `--settings`.
+- When `agentCommand` starts anything but `claude`, nothing is added.
+- `autocompact` needs Claude Code 2.1.221. An older one is started without it.
+
+A change counts when the child is started again, as does the first Kazami with these defaults:
+`hc kill kazami-patrol-actions` and then `bin/kazami-patrol ensure` from kazami-agent, or `bin/kazami-watch restart`
+for the watches. `bin/kazami-restart` keeps the options a child was started with. `ensure` run by hand also says why a value
+was left out; the hook that runs it at the start shows nothing.
+
 Only one 待ちの巡回 runs at a time, and one subagent runs it. A trigger that comes while
 one runs waits for the next run. A run that has not ended after 10 minutes (the Mac slept,
 or the subagent never came back) no longer holds up the next one, and its suggestion is
