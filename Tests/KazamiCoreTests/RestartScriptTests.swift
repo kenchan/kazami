@@ -423,6 +423,13 @@ private final class Rig {
         #expect(try rig.list("far").contains("このマシンで動いている端末に無い: far"))
     }
 
+    @Test func aPatrolChildKeepsItsModelsAndItsWindow() throws {
+        let rig = try Rig(["--model", "sonnet", "--settings", #"{"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "opus"}}"#, "--autocompact", "200000", "[kazami patrol] x"], model: "claude-sonnet-5-5")
+        defer { rig.close() }
+        try rig.settings(model: "opus")
+        #expect(try rig.list().contains(#"exec claude --settings '{"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "opus"}}' --autocompact 200000 --permission-mode auto --model sonnet --resume s1"#))
+    }
+
     @Test func optionsAreReadUpToThePromptAndKeptAsTheyWere() throws {
         let rig = try Rig(["--resume", "--effort", "low", "--settings", #"{"a":"b\\c"}"#, "--", "--unknown"])
         defer { rig.close() }

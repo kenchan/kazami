@@ -223,9 +223,12 @@ private struct Rig {
         let file = rig.home.url.appendingPathComponent("CLAUDE.md")
         let now = try String(contentsOf: file, encoding: .utf8)
         #expect(now.contains(Templates.childTaskFile) && now.contains(Templates.childOutsideRule))
-        #expect(Templates.legacyChildLines.count == 2)
+        #expect(Templates.legacyChildLines.count == 3)
         let old = now.replacingOccurrences(of: Templates.childTaskFile, with: Templates.legacyChildTaskFile)
-            .replacingOccurrences(of: Templates.childOutsideRule, with: "")
+            .replacingOccurrences(of: Templates.childOutsideRule, with: "").replacingOccurrences(of: Templates.childLimitsRule, with: "")
+        try now.replacingOccurrences(of: Templates.childLimitsRule, with: "").write(to: file, atomically: true, encoding: .utf8)
+        try rig.home.ensure()
+        #expect(try String(contentsOf: file, encoding: .utf8) == now)
         try old.write(to: file, atomically: true, encoding: .utf8)
         try rig.home.ensure()
         #expect(try String(contentsOf: file, encoding: .utf8) == now)
@@ -261,5 +264,102 @@ private struct Rig {
         for script in [Templates.patrolScript(), Templates.childScript, Templates.selfScript, Templates.restartScript] {
             #expect(script.hasPrefix("#!/usr/bin/python3\n"))
         }
+    }
+}
+
+@Suite struct AgentLimitsTests {
+    static let opus = #"--settings {"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "opus"}}"#
+
+    /// What `ensure` starts each patrol child with, up to its prompt, by the end of its name.
+    private func children(_ config: String = "{}", claude version: String = "2.1.221 (Claude Code)", program: String = "claude") throws -> (started: [String: String], err: String) {
+        let rig = try Rig()
+        defer { rig.close() }
+        try rig.hc()
+        try rig.program("user/.local/bin/\(program)", "echo '\(version)'")
+        try config.write(to: rig.home.url.appendingPathComponent("kazami.json"), atomically: true, encoding: .utf8)
+        let ran = try rig.python(Templates.patrolScriptPath, ["ensure"])
+        #expect(ran.status == 0)
+        var started: [String: String] = [:]
+        for call in rig.ran.joined(separator: " ").components(separatedBy: "run --bg ").dropFirst() {
+            let name = try #require(call.components(separatedBy: "--name kazami-patrol-").last?.components(separatedBy: " ").first)
+            let command = try #require(call.components(separatedBy: " [kazami patrol]").first)
+            started[name] = String(command[try #require(command.range(of: " \(program)")).lowerBound...].dropFirst())
+        }
+        #expect(started.count == 2)
+        return (started, ran.err)
+    }
+
+    @Test func thePatrolChildrenRunOnSonnetWithSubagentsOnOpus() throws {
+        let started = try children().started
+        #expect(started["actions"] == "claude --model sonnet \(Self.opus) --autocompact 200000")
+        #expect(started["routines"] == started["actions"])
+    }
+
+    @Test func eachChildCanHaveItsOwn() throws {
+        let started = try children(#"{"agents":{"kazami-patrol-actions":{"model":"haiku","subagentModel":"sonnet","autocompact":300000},"kazami-patrol-routines":{"model":null,"autocompact":null}}}"#).started
+        #expect(started["actions"] == #"claude --model haiku --settings {"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"}} --autocompact 300000"#)
+        #expect(started["routines"] == "claude")
+    }
+
+    @Test func whatAgentCommandSaysWinsOverTheDefaultsButNotOverAgents() throws {
+        let own = #""agentCommand":["claude","--model=opus","--autocompact","400000","--verbose"]"#
+        #expect(try children("{\(own)}").started["actions"] == "claude --model=opus --autocompact 400000 --verbose")
+        let both = try children(#"{\#(own),"agents":{"kazami-patrol-actions":{"model":"sonnet","autocompact":"auto"}}}"#).started
+        #expect(both["actions"] == "claude --model sonnet \(Self.opus) --autocompact auto --verbose")
+        #expect(both["routines"] == "claude --model=opus --autocompact 400000 --verbose")
+    }
+
+    @Test func settingsOfTheUsersOwnAreNotReplaced() throws {
+        let own = #""agentCommand":["claude","--settings","mine.json"]"#
+        #expect(try children("{\(own)}").started["actions"] == "claude --autocompact 200000 --settings mine.json")
+        let both = try children(#"{\#(own),"agents":{"kazami-patrol-actions":{"model":"sonnet"}}}"#)
+        #expect(both.started["actions"] == "claude --model sonnet --autocompact 200000 --settings mine.json")
+        #expect(both.err.contains("--settings"))
+    }
+
+    @Test(arguments: ["2.1.220 (Claude Code)", "2.0.999 (Claude Code)", "?"])
+    func aClaudeThatMayNotKnowAutocompactStartsWithoutIt(version: String) throws {
+        let ran = try children(claude: version)
+        #expect(ran.started["actions"] == "claude --model sonnet \(Self.opus)")
+        #expect(ran.err.contains("2.1.221"))
+    }
+
+    @Test func anotherProgramGetsNothing() throws {
+        #expect(try children(#"{"agentCommand":["codex","--full-auto"]}"#, program: "codex").started["actions"] == "codex --full-auto")
+    }
+
+    @Test(arguments: [#"{"agents":{"kazami-patrol-actions":{"model":"-p","autocompact":99999}}}"#, #"{"agents":{"kazami-patrol-actions":{"model":["x"],"autocompact":true}}}"#,
+                      #"{"agents":{"kazami-patrol-actions":"sonnet"}}"#, #"{"agents":["sonnet"]}"#])
+    func aValueThatCannotBeUsedCountsAsNotWritten(config: String) throws {
+        #expect(try children(config).started["actions"] == "claude --model sonnet \(Self.opus) --autocompact 200000")
+    }
+
+    @Test func savingTheConfigKeepsAgents() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let agents = #"{"kazami-patrol-actions":{"autocompact":200000,"model":null,"more":[true,1.5,"x"]}}"#
+        try #"{"name":"a","agents":\#(agents)}"#.write(to: rig.home.url.appendingPathComponent("kazami.json"), atomically: true, encoding: .utf8)
+        var config = rig.home.loadConfig()
+        config.name = "b"
+        try rig.home.saveConfig(config)
+        let saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: rig.home.url.appendingPathComponent("kazami.json"))) as? [String: Any])
+        #expect(saved["name"] as? String == "b")
+        #expect(saved["agents"] as? NSDictionary == (try JSONSerialization.jsonObject(with: Data(agents.utf8)) as? NSDictionary))
+    }
+
+    @Test func aChildGetsTheModelAndTheWindowItIsGiven() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        try rig.hc()
+        try rig.program("user/.local/bin/claude", "echo '2.1.300 (Claude Code)'")
+        try rig.program("user/.local/bin/herdr-app", "exit 1")
+        try "x".write(to: rig.root.appendingPathComponent("task"), atomically: true, encoding: .utf8)
+        let rest = ["review", rig.user.path, rig.root.path + "/task"]
+        for wrong in [["--autocompact", "99999"], ["--model", "a b"], ["--model", ""], ["--other", "x"]] {
+            #expect(try rig.python(Templates.childScriptPath, wrong + rest).status == 2)
+        }
+        #expect(rig.ran == [""])
+        #expect(try rig.python(Templates.childScriptPath, ["--autocompact", "150000", "--model", "sonnet"] + rest).out == "t7\n")
+        #expect(Array(rig.ran.suffix(7)) == ["claude", "--model", "sonnet", "--autocompact", "150000", "x", ""])
     }
 }

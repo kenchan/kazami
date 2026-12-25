@@ -10,7 +10,7 @@ newer is not stopped, and the report names the `claude` found there. The termina
 address, so names, labels, Herdr tabs, and parents and children stay as they were. The
 session keeps its scheduled tasks, except a one-time task that comes due in the seconds it
 is down. The permission mode stays the one on the screen, and the model stays of the same
-kind (an Opus conversation gets the current Opus).
+kind (an Opus conversation gets the current Opus). Options such as `--autocompact` and `--settings` stay too.
 
 A working agent is given ten minutes to finish. One that waits for an answer, has background
 work or has an unsent draft is left alone and listed in the report that kazami-agent gets at

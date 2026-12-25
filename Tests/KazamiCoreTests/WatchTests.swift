@@ -215,6 +215,18 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
         #expect(try rig.text("slack").contains("enabled: true"))
     }
 
+    @Test func theChildGetsItsWindowAndTheModelItIsGiven() throws {
+        let rig = try Rig()
+        defer { rig.done() }
+        try "#!/bin/sh\necho '2.1.300 (Claude Code)'\n".write(to: rig.bin.appendingPathComponent("claude"), atomically: false, encoding: .utf8)
+        try rig.add("slack")
+        #expect(try rig.run(["on", "slack"]).status == 0)
+        #expect(rig.changes()[0].contains(" claude --autocompact 200000 [kazami patrol]"))
+        try #"{"agents":{"kazami-patrol-watches":{"model":"sonnet"}}}"#.write(to: rig.home.url.appendingPathComponent("kazami.json"), atomically: true, encoding: .utf8)
+        #expect(try rig.run(["restart"]).status == 0)
+        #expect(rig.changes()[0].contains(#" claude --model sonnet --settings {"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "opus"}} --autocompact 200000 [kazami patrol]"#))
+    }
+
     @Test func aChangeReachesTheChildThatIsThere() throws {
         let rig = try Rig()
         defer { rig.done() }
