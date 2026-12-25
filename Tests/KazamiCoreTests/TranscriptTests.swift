@@ -345,6 +345,21 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         #expect(try opened(imageResult(), window: TranscriptWindow(bytes: 100_000)).isEmpty)
     }
 
+    @Test func saysWhenTheLimitLeavesOutSomethingRecent() throws {
+        func leftOut(_ hours: [Double], bytes: UInt64) throws -> Bool {
+            let url = tempFile()
+            defer { try? FileManager.default.removeItem(at: url) }
+            try (said("0", "a", hoursAgo: hours[0]) + imageResult() + hours.dropFirst().map { said("\($0)", "b", hoursAgo: $0) }.joined())
+                .write(to: url, atomically: true, encoding: .utf8)
+            let tail = TranscriptTail(url: url, window: TranscriptWindow(bytes: bytes))
+            _ = tail.poll()
+            return tail.leftOutRecent
+        }
+        #expect(try leftOut([3, 2], bytes: 100_000))
+        #expect(try !leftOut([3, 2], bytes: 10_000_000))
+        #expect(try !leftOut([50, 40, 2], bytes: 100_000))
+    }
+
     @Test func aChatCutAtTheLimitStartsWithATurn() throws {
         let content = said("p", "\(HeartbeatPrompt.marker) 見回り", hoursAgo: 3) + imageResult()
             + said("o", by: "assistant", "見ています", hoursAgo: 3) + said("u", "hello", hoursAgo: 2) + said("a", by: "assistant", "hi", hoursAgo: 2)

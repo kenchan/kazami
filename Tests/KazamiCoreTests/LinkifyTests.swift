@@ -47,6 +47,12 @@ import Testing
          "a.example.com（other.example.net） b.example.com（other.example.net）"),
         ("[example.com](https://www.example.com/a) [案内](https://other.example.net) https://example.com/b.html",
          "example.com 案内 https://example.com/b.html"),
+        ("http://localhost:3000/index.html と http://127.0.0.1:3000/app.js と http://intranet/docs/readme.md を見て",
+         "http://localhost:3000/index.html と http://127.0.0.1:3000/app.js と http://intranet/docs/readme.md を見て"),
+        ("[my_host.example.com](https://my_host.example.com./) [docs/readme.md](http://intranet/docs/readme.md)", "my_host.example.com docs/readme.md"),
+        ("[http://localhost/a](https://other.example.net) [HTTPS://Example.com:443/](https://example.com/)", "http://localhost/a（other.example.net） HTTPS://Example.com:443/"),
+        ("[https://example.com@other.example.net/](https://other.example.net/)", "https://example.com@other.example.net/（other.example.net）"),
+        ("https://bücher.example/a", "https://bücher.example/a"),
     ]) func aLinkThatNamesAnotherHostShowsItsOwn(markdown: String, shown: String) throws {
         var a = try AttributedString(markdown: markdown, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
         Linkify.apply(to: &a) { _ in false }

@@ -107,22 +107,38 @@ public enum Linkify {
         showHosts(in: &attributed)
     }
 
-    // The first host in a text, with the rest of its address.
-    private static let hostPattern = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9.-])([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?![A-Za-z0-9-])\S*"#)
+    // An address with its kind, up to its path, or a word like a domain that is not a file in a path.
+    private static let hostPattern = try! NSRegularExpression(
+        pattern: #"https?://([^\s/?#<>"'`「」『』（）、。，]+)\S*|(?<![A-Za-z0-9._-])(?<![^/]/)([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.[A-Za-z]{2,})(?![A-Za-z0-9_-])\S*"#,
+        options: .caseInsensitive)
 
-    /// The host a web link leads to, when its text names another one.
+    /// The host a web link leads to, when its text names another one. A file name like README.md
+    /// counts as a host, because it can be one. A bare name counts only in ASCII.
     static func hiddenHost(of url: URL, text: String) -> String? {
-        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = url.host?.lowercased() else { return nil }
-        let named = hostPattern.matches(in: text, range: NSRange(text.startIndex..., in: text))
-            .compactMap { Range($0.range(at: 1), in: text).map { text[$0].lowercased() } }
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = url.host.map(plainHost) else { return nil }
+        let named = hostPattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { m in
+            Range(m.range(at: 1), in: text).map { hostNamed(by: trimmed(String(text[$0]))) } ?? Range(m.range(at: 2), in: text).map { plainHost(String(text[$0])) }
+        }
         return named.allSatisfy { $0 == host || "www.\($0)" == host || $0 == "www.\(host)" } ? nil : host
+    }
+
+    // Why not the host of a text with an @: a reader takes what is before it for the host.
+    private static func hostNamed(by authority: String) -> String {
+        authority.contains("@") ? authority : plainHost(URL(string: "https://\(authority)")?.host ?? authority)
+    }
+
+    private static func plainHost(_ host: String) -> String {
+        host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
     }
 
     /// Writes the host after each link whose text names another one.
     private static func showHosts(in attributed: inout AttributedString) {
-        for (link, range) in attributed.runs[\.link].reversed() {
-            guard let link, let host = hiddenHost(of: link, text: String(attributed[range].characters)) else { continue }
-            attributed.insert(AttributedString("（\(host)）"), at: range.upperBound)
+        let found = attributed.runs[\.link].compactMap { link, range in
+            link.flatMap { hiddenHost(of: $0, text: String(attributed[range].characters)) }
+                .map { (attributed.characters.distance(from: attributed.startIndex, to: range.upperBound), $0) }
+        }
+        for (end, host) in found.reversed() {
+            attributed.insert(AttributedString("（\(host)）"), at: attributed.characters.index(attributed.startIndex, offsetBy: end))
         }
     }
 }

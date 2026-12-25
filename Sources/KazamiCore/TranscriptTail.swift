@@ -112,6 +112,8 @@ public final class TranscriptTail {
 
     public let url: URL
     public private(set) var problem: Problem?
+    /// Whether the first call reached the limit before it had all of the last `window.seconds`.
+    public private(set) var leftOutRecent = false
     private let window: TranscriptWindow
     private var offset: UInt64 = 0
     private var buffer = LineBuffer()
@@ -193,6 +195,7 @@ public final class TranscriptTail {
             }
             if !more { break }
         }
+        leftOutRecent = reader.isCut && !coversTime
         if reader.isCut, fromTurnStart > 0 { found.removeLast(found.count - fromTurnStart) }
         offset = end
         buffer = LineBuffer()
