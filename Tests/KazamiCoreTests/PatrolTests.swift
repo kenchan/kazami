@@ -180,7 +180,10 @@ private func home() throws -> AgentHome {
             c.addFinding(ChatMessage(id: "patrol-\(Int(seconds))", speaker: .note, text: "提案", timestamp: at(seconds)))
         }
         c.addLocalNote("知らせ", at: at(100))
-        c.apply([])
+        c.apply([.queued("あとで"),
+                 .message(ChatMessage(id: "hb", speaker: .user, text: HeartbeatPrompt.marker, timestamp: at(5))),
+                 .message(ChatMessage(id: "ok", speaker: .agent, text: HeartbeatPrompt.okToken, timestamp: at(6))),
+                 .turnEnded])
         #expect(c.messages.prefix(3).map(\.id) == ["patrol-10", "patrol-36", "patrol-60"])
         let arrived = c.arrived
 

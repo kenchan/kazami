@@ -110,7 +110,8 @@ public struct Conversation: Sendable {
         let newFindings = add(entries)
         guard messages.count > count else { return newFindings }
         transcriptShown = true
-        messages.removeAll { message in early.contains { $0.id == message.id } }
+        let ids = Set(early.map(\.id))
+        messages.removeAll { ids.contains($0.id) }
         early.forEach { place($0) }
         return newFindings
     }
