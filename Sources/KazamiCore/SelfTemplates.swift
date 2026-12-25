@@ -14,7 +14,7 @@ extension Templates {
   due [job...]            "self" when the run should start now; job... is what else the routines child has to run
   task [手動]              gathers the material and prints the instructions for one run
   submit --run <id>       takes the run's findings as JSON on stdin, checks them, and saves what passes
-  edits <number>          the exact text a proposal in the ledger takes out and puts in, for the window agent
+  edits <number>          the exact text or settings a proposal in the ledger changes, for the window agent
   briefing <routine file> what the morning briefing adds from the update notes, or nothing
 
 The run only reads and proposes. This script is the only writer: suggestion bubbles, the ledger
@@ -43,12 +43,17 @@ CHANCES = 3
 FAILURES = 2
 MENDS = 2
 SAID_LIMIT = 300
-RANKS = {"memory": 1, "procedure": 2, "code": 3, "revert": 4}
-PLACES = {"memory": "記憶", "procedure": "手順ファイル", "code": "Kazami のコード", "revert": "元に戻す"}
+RANKS = {"memory": 1, "procedure": 2, "setting": 3, "code": 3, "revert": 4}
+PLACES = {"memory": "記憶", "procedure": "手順ファイル", "setting": "係の設定", "code": "Kazami のコード", "revert": "元に戻す"}
 LOOSER = re.compile(r"確認(なし|せず|を省)|聞かず|許可(なし|を増や|を広げ)|勝手に|自動で.{0,12}(送|投稿|マージ|削除|消|承認)|権限を(足|広げ|付け)|上限を(上げ|外|なく)|bypass"
                     r"|(時間|回数|件数|範囲|上限|間隔|\d+ ?(分|回|件|時間)).{0,20}(増や|延ば|伸ば|上げ|広げ|長く|緩め|ゆるめ|に(変え|する))", re.I)
 SECRET = re.compile(r"[A-Za-z0-9_+=]{32,}|\b(sk|ghp|gho|ghs|github_pat|glpat|xox[a-z])[-_][A-Za-z0-9_\-]{8,}|\bAKIA[A-Z0-9]{12,}|-----BEGIN|(password|パスワード|secret|token) ?[=:：] ?\S", re.I)
 OWN_RULES = re.compile(r"kazami-self|\.kazami/self|SelfTemplates|SelfImprove|heartbeat\.self|自己改善|この振り返り|振り返りの(決まり|上限|範囲|手順|設定|時間|時刻|回数|候補)", re.I)
+CHILDREN = {"kazami-patrol-actions": "待ちの巡回の係", "kazami-patrol-routines": "ルーチンの係", "kazami-patrol-watches": "見張りの係"}
+SETTINGS = {"model": ("model", "モデル"), "subagentModel": ("subagents", "サブエージェントのモデル"), "autocompact": ("size", "上限")}
+FAMILIES = ("haiku", "sonnet", "opus", "fable")
+# Why less than kazami.json takes: a name the run made up would keep the child from starting, and is shown in the bubble.
+MODEL = re.compile(r"(%s|claude-[A-Za-z0-9._-]{1,50})(\[1m\])?" % "|".join(FAMILIES))
 QUOTE = 6
 EDITS = 8
 EDIT_LIMIT = 3000
@@ -289,6 +294,147 @@ def windows():
         known = (known + [now])[-50:]
         save("windows.json", known)
     return [p for p in known if os.path.exists(p)]
+
+
+def known_children():
+    """Which transcripts are whose. It starts anew when the file cannot be read, since only the counting needs it."""
+    try:
+        known = load("children.json", {})
+    except (OSError, ValueError):
+        known = {}
+    return {k: [p for p in v if isinstance(p, str)] for k, v in known.items() if isinstance(v, list)} if isinstance(known, dict) else {}
+
+
+def note_children():
+    """Keeps which transcripts are whose, since a child that is started again gets a new terminal and a new one."""
+    listing = patrol.hc("ls") or {}
+    known = known_children()
+    before = json.dumps(known)
+    for t in listing.get("terminals", []) if isinstance(listing, dict) else listing:
+        if t.get("name") not in CHILDREN or t.get("cwd") != HOME:
+            continue
+        try:
+            with open(os.path.join(HOME, ".kazami", "sessions", "%s.json" % t.get("address"))) as f:
+                path = json.load(f).get("transcript_path")
+        except (OSError, ValueError):
+            continue
+        if path and path not in known.get(t["name"], []):
+            known[t["name"]] = (known.get(t["name"], []) + [path])[-20:]
+    if json.dumps(known) != before:
+        save("children.json", known)
+
+
+def extra(make, *args):
+    """What make returns, or nothing when it fails: the numbers are an extra, and the run must go on without them."""
+    try:
+        return make(*args)
+    except Exception as e:
+        print("kazami-self: %s: %s" % (make.__name__, e), file=sys.stderr)
+        return None
+
+
+def woke(e):
+    """Whether a line of a transcript is something that woke the child up."""
+    # Why not leave out every isMeta line: Claude Code marks the prompts of scheduled tasks that way.
+    if e.get("type") != "user" or e.get("isCompactSummary"):
+        return False
+    content = e["message"].get("content")
+    blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else [{"text": content}]
+    return not any(b.get("type") == "tool_result" or str(b.get("text")).startswith("<system-reminder>") for b in blocks)
+
+
+def spent(paths, start):
+    """The tokens, the models and the wake-ups in these transcripts since start, and when the first of it was."""
+    total, models, wakes, replies, first = collections.Counter(), set(), set(), set(), None
+    for path in paths:
+        try:
+            if os.path.getmtime(path) < start.timestamp():
+                continue
+            with open(path, encoding="utf-8", errors="replace") as f:
+                lines = f.read().split("\n")
+        except OSError:
+            continue
+        for line in lines:
+            try:
+                e = json.loads(line)
+                m, at = e.get("message"), when(e.get("timestamp"))
+            except (ValueError, AttributeError):
+                continue
+            if not isinstance(m, dict) or not at or at < start:
+                continue
+            first = min(first or at, at)
+            if woke(e):
+                wakes.add(e.get("uuid"))
+            # Why once per message: each block of a reply is a line of its own with the same usage.
+            if isinstance(m.get("usage"), dict) and m.get("id") not in replies:
+                replies.add(m.get("id"))
+                if m.get("model") and m["model"] != "<synthetic>":
+                    models.add(m["model"])
+                for name, keys in (("again", ("cache_read_input_tokens",)), ("new", ("input_tokens", "cache_creation_input_tokens")), ("out", ("output_tokens",))):
+                    total[name] += sum(m["usage"].get(k) or 0 for k in keys)
+    return total, models, len(wakes), first
+
+
+def suggested(name, start):
+    """How many suggestions the child made since start, and how the user answered."""
+    made, declined, waiting = 0, 0, 0
+    for path in glob.glob(os.path.join(glob.escape(patrol.STATE), "*.json")):
+        try:
+            with open(path) as f:
+                r = json.load(f)
+            at, key = when(r["at"]), re.sub(r"^\d{8}-\d{6}-", "", r["id"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        # Why not this run's own: one that was declined would speak for making the routines child cheaper.
+        if key.startswith("self-") or r.get("notice") or not at or at < start:
+            continue
+        if name == "kazami-patrol-" + ("actions" if key == "actions" else "watches" if key.startswith("watch") else "routines"):
+            made, declined, waiting = made + 1, declined + (r.get("answer") == "今はいい"), waiting + (not r.get("answer"))
+    return "提案 %d・断られた %d・返事なし %d" % (made, declined, waiting)
+
+
+def present(name, changed=None):
+    """What kazami.json and the defaults give the child, or would with `changed` in kazami.json."""
+    command = patrol.config()[0].get("agentCommand") or ["claude"]
+    if os.path.basename(command[0]) != "claude":
+        return dict.fromkeys(SETTINGS)
+    found = patrol.limits(name, command, changed)
+    return {key: int(found[inner]) if str(found[inner]).isdigit() else found[inner] for key, (inner, _) in SETTINGS.items()}
+
+
+def named(value):
+    return "指定なし" if value is None else str(value)
+
+
+def many(tokens):
+    return "%.1f万" % (tokens / 1e4)
+
+
+def usage(ledger, now):
+    """One line for each patrol child: its settings, what it used, and what came of it. `brief` is for the bubble."""
+    known, rows = known_children(), []
+    for name, role in CHILDREN.items():
+        # Why from the last change on: the numbers of two settings in one sum would show neither.
+        entries = [e for e in ledger["entries"] if (e.get("setting") or {}).get("agent") == name]
+        start = max([now - WEEK] + [when(e["appliedAt"]) for e in entries if e.get("appliedAt")])
+        subs = [s for p in known.get(name, []) for s in glob.glob(os.path.join(glob.escape(os.path.splitext(p)[0]), "subagents", "*.jsonl"))
+                if os.path.exists(s) and os.path.getmtime(s) >= start.timestamp()]
+        own, below = spent(known.get(name, []), start), spent(subs, start)
+        if not own[0] and not below[0]:
+            continue
+        # Why not start itself: a child that is new, or was not seen before, would look cheap for each day.
+        begun = min(f for f in (own[3], below[3]) if f)
+        span = "%s から%.1f日" % (begun.strftime("%m/%d %H:%M"), (now - begun).total_seconds() / 86400)
+        runs, came = "起きた %d回・サブエージェント %d回" % (own[2], len(subs)), suggested(name, begun)
+        tokens = ["%s: 読み直し %s・新しい入力 %s・出力 %s（%s）" % (who, many(t["again"]), many(t["new"]), many(t["out"]), "・".join(sorted(models)) or "-")
+                  for who, (t, models, _, _) in (("本体", own), ("サブエージェント", below))]
+        settings = "・".join("%s %s" % (SETTINGS[k][1], named(v)) for k, v in present(name).items())
+        # The change is dated only at the end of the run that checks it, so this one still counts from before it.
+        mixed = "（設定を変えたばかりで、前の分も混じる）" if any(e["status"] == "answered" for e in entries) else ""
+        rows.append({"id": "k%d" % (len(rows) + 1), "kind": "usage", "agent": name, "at": iso(now),
+                     "text": "%s（%s）: %s。%s%s: %s。%s。%s" % (name, role, settings, span, mixed, runs, "。".join(tokens), came),
+                     "brief": "%sで %s・本体 %s・サブエージェント %sトークン・%s" % (span, runs, many(sum(own[0].values())), many(sum(below[0].values())), came)})
+    return rows
 
 
 def said(raw):
@@ -569,6 +715,7 @@ def due(jobs, now=None):
         state = load("state.json", {})
         load("ledger.json", {})
         windows()
+        extra(note_children)
         # The routines child calls this every 15 minutes, so a long gap means the Mac slept.
         settle(state, now, asleep="seen" in state and now - when(state["seen"]) >= ASLEEP)
         state["seen"] = iso(now)
@@ -638,6 +785,9 @@ def ledger_text(ledger):
             line += " / 文の案: %s" % ("ファイルに入っている" if landed(e["edits"]) else "そのままの形では入っていない")
         if e["status"] == "worked" and e["chances"]:
             line += " / 最後の場面: %s" % max(e["chances"])
+        if e["status"] in ("answered", "watching") and e.get("setting"):
+            s = e["setting"]
+            line += " / kazami.json: %s / 変える前の量: %s" % ("入っている" if holds(s, "new") else "入っていない", s["usage"] or "-")
         lines.append(line)
     return "\n".join(lines) or "（まだ無い）"
 
@@ -656,6 +806,8 @@ def material_text(m, ledger, size):
             out.append("直前の Kazami: " + i["before"])
         out.append("")
     out += ["## 窓口が journal に残した行（j）", ""] + ["- %s %s %s" % (i["id"], i["at"], i["text"]) for i in m["journal"]]
+    if m["usage"]:
+        out += ["", "## 係ごとの設定と使った量（k。スクリプトが数えた）", ""] + ["- %s %s" % (i["id"], i["text"]) for i in m["usage"]]
     return "\n".join(out + ["", "## 台帳（これまでの提案）", "", ledger_text(ledger), ""])
 
 
@@ -677,6 +829,9 @@ def task(args, now=None):
             state["readUntil"] = m["start"]
             if not m["words"]:
                 why = "前の回のあとに、ユーザーの発言が無い"
+            else:
+                extra(note_children)
+                m["usage"] = extra(usage, ledger, now) or []
         if why:
             # Why move it: a due that keeps saying "self" would start a subagent every 15 minutes for nothing.
             if not state.get("run") and not state.get("stopped") and own["enabled"]:
@@ -695,7 +850,8 @@ def task(args, now=None):
         save("state.json", state)
     print(INSTRUCTIONS % {"now": patrol.stamp(now), "user": user, "material": os.path.join(STATE, "material-%s.md" % run["id"]),
                           "home": HOME, "day": now.strftime("%Y-%m-%d"), "notes": NOTES, "self": SELF, "id": run["id"], "ok": patrol.OK,
-                          "limit": RUN_LIMIT.total_seconds() // 60, "candidates": CANDIDATES, "changes": CHANGES, "action": patrol.ACTION_LIMIT, "quote": QUOTE, "quiet": QUIET.days})
+                          "limit": RUN_LIMIT.total_seconds() // 60, "candidates": CANDIDATES, "changes": CHANGES, "action": patrol.ACTION_LIMIT, "quote": QUOTE, "quiet": QUIET.days}
+          + (SETTING_INSTRUCTIONS if m["usage"] else ""))
     return 0
 
 
@@ -771,6 +927,16 @@ INSTRUCTIONS = """[kazami heartbeat] 自己改善 %(now)s。あなたは見回�
 - `action` には、取り消せないことと外に出ることを必ず書き、終わりに（取り消せない）（外に出る）（取り消せない・外に出る）のどれかを付ける（字数外）
 - 最後の発言は、候補を出したら「書いた」、無ければ `%(ok)s`、断られたら「断った」の1語だけ"""
 
+# Only for a home whose children were counted, so that the request of the others stays as short as it was.
+SETTING_INSTRUCTIONS = """
+
+## 係のモデルと上限も見直す
+材料の k は、係ごとの設定と使った量。直すものの候補に入れてよい。
+- 量のわりに提案が少ない・断られるなら安く、見落としや浅い提案が続くなら上げる。数日分を見てから決める
+- `where` は setting、`edits` と `action` は空（`action` はスクリプトが書く）、`evidence` はその係の k か u
+- 候補に `"setting": {"agent": "<係の端末の名前>", "model": "haiku"}` を足す。model・subagentModel・autocompact（100000以上）のうち、変えるものだけを書く
+- 見落としは数字に出にくい。安くするなら、`recurs` は「拾うべきものを見落とした」の形にする"""
+
 
 # --- submit -----------------------------------------------------------------
 
@@ -800,6 +966,8 @@ def trusted(ref, sources):
     source = known(ref, sources)
     if source.get("kind") == "paste":
         raise ValueError("%s は貼り付けで、だれの文か分からない。根拠に使えない" % ref)
+    if source.get("kind") == "usage":
+        raise ValueError("%s は使った量の行で、場面や済んだことの記録ではない" % ref)
     return source
 
 
@@ -838,15 +1006,18 @@ def candidate(c, sources, ledger, failing, now):
         evidence = list(evidence.values())
         words = [e for e in evidence if e["id"].startswith("u") and e["kind"] != "paste"]
         failures = [e for e in evidence if e["id"].startswith("j")]
+        where = c.get("where")
+        counted = [e for e in evidence if where == "setting" and e.get("agent") == (c.get("setting") or {}).get("agent")] if isinstance(c.get("setting"), dict) else []
         # Why drop a paste and not refuse it: it adds nothing, and must not be shown as the user's words.
         evidence = words + failures
-        if not reduce and not words and len(failures) < 2:
+        if where == "setting" and not words and not counted:
+            raise ValueError("setting の根拠には、その係の k か、本人の言葉の u が要る")
+        if where != "setting" and not reduce and not words and len(failures) < 2:
             raise ValueError("根拠が足りない。ユーザーの言葉が1つか、失敗の記録が2つ要る")
-        where = c.get("where")
         if where not in RANKS:
-            raise ValueError("where は memory・procedure・code・revert のどれかにする")
+            raise ValueError("where は memory・procedure・setting・code・revert のどれかにする")
         made = {"title": title, "where": where, "cause": line_of(c.get("cause"), "cause", 120), "fix": line_of(c.get("fix"), "fix", 160),
-                "action": line_of(c.get("action"), "action", patrol.ACTION_LIMIT + 20), "revert": line_of(c.get("revert"), "revert", 80),
+                "action": line_of(c.get("action"), "action", patrol.ACTION_LIMIT + 20, where != "setting"), "revert": line_of(c.get("revert"), "revert", 80),
                 "recurs": line_of(c.get("recurs"), "recurs", 100), "chance": line_of(c.get("chance"), "chance", 100), "attempt": 1,
                 "evidence": [{"at": e["at"], "quote": e["quote"], "user": e["id"].startswith("u")} for e in evidence]}
         after = c.get("after")
@@ -863,6 +1034,9 @@ def candidate(c, sources, ledger, failing, now):
             raise ValueError("revert には after が要る")
         elif any(flat(e["title"]) == flat(title) for e in ledger["entries"]):
             raise ValueError("同じ題名の提案をもう出している")
+        made["setting"] = setting(c, where, earlier, ledger, failing, sources)
+        if made["setting"]:
+            made["action"] = "kazami.json で %sの設定を変え、係を作り直す" % CHILDREN[made["setting"]["agent"]]
         made.update(weighed(c, made, earlier, about_rules, ledger, now))
         added = made.pop("added")
         everything = " ".join([made[k] for k in ("title", "cause", "fix", "action", "revert", "recurs", "chance", "grows")] + added)
@@ -870,6 +1044,9 @@ def candidate(c, sources, ledger, failing, now):
             raise ValueError("この振り返り自身の決まりは変えられない。候補から外す")
         # Why look at the words too: the run may not see that its own proposal widens what Kazami does unasked.
         made["loosens"] = made["loosens"] or c.get("loosens") is not False or bool(LOOSER.search(everything))
+        if made["setting"]:
+            # Why not: 「上限を上げる」 is about context here, and the action is the script's own.
+            made["loosens"] = False
         text = proposal_text(made)
         _, extra = patrol.split_action("%s\n%s: %s" % (text, patrol.ACTION, made["action"]), patrol.BODY_LIMIT * 2)
         if "action" not in extra:
@@ -878,6 +1055,61 @@ def candidate(c, sources, ledger, failing, now):
         return made
     except ValueError as e:
         raise ValueError("候補「%s」: %s" % (title, e))
+
+
+def setting(c, where, earlier, ledger, failing, sources):
+    """The change to one patrol child's settings, as the script reads both sides of it; None for other candidates."""
+    back = earlier.get("setting") if where == "revert" and earlier else None
+    if (back or where == "setting") and items(c.get("edits"), "edits"):
+        raise ValueError("係の設定を変えるときは edits を空にする")
+    if back:
+        return {"agent": back["agent"], "old": back["new"], "new": back["old"], "usage": usage_of(back["agent"], sources)}
+    if where != "setting":
+        return None
+    given = c.get("setting")
+    name = given.get("agent") if isinstance(given, dict) else None
+    if not isinstance(name, str) or name not in CHILDREN:
+        raise ValueError("setting の agent は %s のどれかにする" % "・".join(CHILDREN))
+    if set(given) - {"agent"} - set(SETTINGS):
+        raise ValueError("setting に書けるのは agent と %s だけ" % "・".join(SETTINGS))
+    before = [e for e in ledger["entries"] if (e.get("setting") or {}).get("agent") == name]
+    if any(e["id"] in failing for e in before):
+        raise ValueError("%s の前の変更が効いていない。where を revert にする" % name)
+    if any(e["status"] in ("proposed", "answered", "watching") for e in before):
+        raise ValueError("%s の前の変更を、まだ確かめている" % name)
+    command = patrol.config()[0].get("agentCommand") or ["claude"]
+    if os.path.basename(command[0]) != "claude" or "subagentModel" in given and patrol.has(command, "--settings"):
+        raise ValueError("この agentCommand では、その設定は効かない")
+    asked = {k: v for k, v in given.items() if k != "agent"}
+    for key, value in asked.items():
+        fits = isinstance(value, int) and 100000 <= value <= 1000000 or value == "auto" if key == "autocompact" else isinstance(value, str) and MODEL.fullmatch(value)
+        if value is not None and not fits:
+            raise ValueError("setting の %s が使えない値" % key)
+    # Why compare the whole: the model of the subagents can follow from the model.
+    now, then = present(name), present(name, asked)
+    new = {k: then[k] for k in SETTINGS if then[k] != now[k]}
+    if not new:
+        raise ValueError("setting が今と同じ")
+    if name == patrol.NAMES["routines"] and "subagentModel" in new:
+        raise ValueError("この振り返りもその係のサブエージェントなので、そのモデルが変わる提案はできない")
+    return {"agent": name, "old": {k: now[k] for k in new}, "new": new, "usage": usage_of(name, sources)}
+
+
+def usage_of(name, sources):
+    return next((i["brief"] for i in sources.values() if i.get("agent") == name), "")
+
+
+def holds(s, side):
+    now = present(s["agent"])
+    return all(now[k] == v for k, v in s[side].items())
+
+
+def cheaper(s):
+    """Whether something goes down, or cannot be told to go up."""
+    def cost(value):
+        return value if isinstance(value, int) else next((n for n, f in enumerate(FAMILIES) if f in str(value)), None)
+    pairs = [(cost(s["old"][k]), cost(s["new"][k])) for k in s["new"]]
+    return any(a is None or b is None or b < a for a, b in pairs)
 
 
 def put_in(entry):
@@ -953,10 +1185,17 @@ def proposal_text(c):
         rules = ["%s「%s」" % (r["file"], short(r["quote"], 60)) if "file" in r else "提案%d で足した決まりで、%s までに効いたと確かめた" % (r["entry"], r["at"][:10]) for r in c["rules"][:3]]
         why = "%s。%s" % ({"duplicate": "重なり", "stale": "古い決まり"}[c["reduce"]], "、".join(rules + shown))
     else:
-        why = "%d回。例: %s" % (len(c["evidence"]), shown[0])
-    text = "気づいたこと: %s（%s）。%s\n提案（%s）: %s\n戻し方: %s" % (c["title"], why, c["cause"], PLACES[c["where"]], c["fix"], c["revert"])
+        why = "%d回。例: %s" % (len(c["evidence"]), shown[0]) if shown else ""
+    text = "気づいたこと: %s%s。%s\n提案（%s）: %s\n戻し方: %s" % (c["title"], "（%s）" % why if why else "", c["cause"], PLACES[c["where"]], c["fix"], c["revert"])
     if c["gone"]:
         text += "\n消す・書き換える文: %s%s" % ("、".join("%s「%s」" % (g["file"], g["text"]) for g in c["gone"][:2]), "、ほか%d" % (len(c["gone"]) - 2) if len(c["gone"]) > 2 else "")
+    if c["setting"]:
+        s = c["setting"]
+        text += "\n設定（%s）: %s" % (s["agent"], "、".join("%s %s → %s" % (SETTINGS[k][1], named(s["old"][k]), named(s["new"][k])) for k in s["new"]))
+        text += "\nスクリプトが数えた量: %s" % (s["usage"] or "まだ無い")
+        if not any(e["user"] for e in c["evidence"]):
+            text += "\n根拠: 本人の言葉は無い"
+        return text + ("\n注意: 安くすると、見落としは数字に出にくい。変えたあと、見落としが無いかを見る" if cheaper(s) else "")
     text += "\n毎回読む決まり: 今 %d字 → " % (c["size"]["before"] if c["size"] else sum(always_read().values()))
     text += "この提案で %s字" % ("%+d" % c["size"]["change"] if c["size"]["change"] else "±0") if c["size"] else "この提案での増減は数えられない"
     if c["grows"]:
@@ -968,11 +1207,11 @@ def proposal_text(c):
 
 def button(c):
     """The sentence on the button. The window agent does only what it says, so it names the text to use."""
-    if not c["edits"]:
+    if not c["edits"] and not c["setting"]:
         return c["action"]
     note = re.search(patrol.NOTE, c["action"])
     sentence = c["action"][:note.start()].strip() if note else c["action"]
-    return "%s。文は `bin/kazami-self edits %d` のとおり%s" % (sentence.rstrip("。"), c["id"], "（%s）" % note.group(1) if note else "")
+    return "%s。%sは `bin/kazami-self edits %d` のとおり%s" % (sentence.rstrip("。"), "値" if c["setting"] else "文", c["id"], "（%s）" % note.group(1) if note else "")
 
 
 def check(c, sources, ledger):
@@ -985,8 +1224,8 @@ def check(c, sources, ledger):
         recurred = [quoted(r, sources) for r in items(c.get("recurred"), "recurred")]
         chances = [trusted(r, sources) for r in items(c.get("chances"), "chances")]
         since = entry.get("appliedAt") or (max(a["at"] for a in applied) if applied else None)
-        if any(r["kind"] == "paste" for r in recurred if "kind" in r):
-            raise ValueError("貼り付けは、だれの文か分からないので recurred に書けない")
+        if any(r.get("kind") in ("paste", "usage") for r in recurred):
+            raise ValueError("貼り付け（だれの文か分からない）と使った量の行は、recurred に書けない")
         if since:
             early = [r["id"] for r in recurred if r["at"] <= since]
             if early:
@@ -1074,7 +1313,7 @@ def submit(args, text=None, now=None):
             return refused("材料が書きかえられた")
         ledger = load("ledger.json", {"next": 1, "entries": []})
         m = load("material-%s.json" % run["id"], None)
-        sources = {i["id"]: i for i in m["words"] + m["journal"]}
+        sources = {i["id"]: i for i in m["words"] + m["journal"] + m.get("usage", [])}
         problems = []
         try:
             given = json.loads(re.sub(r"\A\s*```(?:json)?\s*\n|\n```\s*\Z", "", text))
@@ -1132,6 +1371,19 @@ def refused(why):
 
 def edits(args):
     entry = next((e for e in load("ledger.json", {"entries": []})["entries"] if args == [str(e["id"])]), None)
+    if entry and entry.get("setting"):
+        s = entry["setting"]
+        again = "`bin/kazami-watch restart`" if s["agent"] == "kazami-patrol-watches" else "`hc kill %s` のあと `bin/kazami-patrol ensure`" % s["agent"]
+        print("提案%d「%s」の設定。" % (entry["id"], entry["title"]))
+        if holds(s, "new"):
+            print("kazami.json は、もうこの値になっている。係を作り直していなければ、%s で作り直す。" % again)
+        elif not holds(s, "old"):
+            print("提案のあとに、kazami.json の値か初期値が変わっている。直さずにユーザーに聞く。")
+        else:
+            print("kazami.json の agents.%s に、下の「後」の値を書く（ほかのキーは変えない。無ければ作る。null もそのまま書く）。\n"
+                  "書いたら、係が作業中でないのを見てから %s で作り直す。" % (s["agent"], again))
+        print(json.dumps({"前": s["old"], "後": s["new"]}, ensure_ascii=False, indent=2))
+        return 0
     if not entry or not entry.get("edits"):
         print("その番号の提案に、文の案は無い")
         return 1
