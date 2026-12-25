@@ -59,7 +59,9 @@ INDEX = "memory/MEMORY.md"
 MARKERS = """\#(claudeMDMarkers.joined(separator: "\n"))""".split("\n")
 SAFETY = re.compile(r"確認(を|なし|せず|して|し、|が(要|必要)|できるまで)|許可|承認(なし|を(取|もら|得))|聞か(ず|ない)|聞いてから|に聞く(?!とき)|勝手に|自分で(は)?(答え|決め)"
                     r"|指示(では|じゃ|とし|に(は)?従)|従わない|(送信|送ら|送る|削除|消さ|投稿|公開|マージ|上書き|変更|実行|書き込み).{0,60}(ない|なし|禁止|だめ|だけ)|だけを(実行|する|行)|前に.{0,12}(確かめ|確認|聞)|自分の判断|推測で|他人の"
+                    r"|(言って|言われて)から|言うまで|下書きまで|確認する|確かめていない|書き換えない|書かず|作り直さず|写さず|持ち出さない"
                     r"|秘密|パスワード|個人情報|社外|取り消せない|外に出|読むだけ|bypass|permission|confirm|without asking|secret|never|do not", re.I)
+LIMITS = re.compile(r"しない|せず|だけ|禁止")
 ASLEEP = datetime.timedelta(hours=1)
 PASTE = re.compile(r"<pasted_content((?:\s[^>]*)?)>.*?</pasted_content\1>", re.S)
 TAGGED = re.compile(r"<([a-z][\w-]*)(?:\s[^>]*)?>.*?</\1(?:\s[^>]*)?>", re.S)
@@ -162,19 +164,21 @@ def sentences(text):
     return collections.Counter(filter(None, (part.strip(" \t-・") for part in re.split(r"[\n。]", text or ""))))
 
 
-def step(e, after):
-    """Makes one edit in after, and returns it so that it can be found, done and undone exactly."""
+def step(e, after, back=False):
+    """Makes one edit in after, and returns it so that it can be found, done and undone exactly.
+    back is for text that was in the home before, which goes back as it was, however long."""
     if not isinstance(e, dict) or not all(isinstance(e.get(k) or "", str) for k in ("file", "old", "new")):
         raise ValueError("edits は {\"file\", \"old\", \"new\"} の形で書く")
     path, old = e.get("file") or "", e.get("old") or ""
-    new = "".join(c for c in e.get("new") or "" if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cf"))
+    new = e.get("new") or ""
+    new = new if back else "".join(c for c in new if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cf"))
     if not EDITABLE.fullmatch(path):
         raise ValueError("edits で直せるのは CLAUDE.md・soul.md・PATROL-ACTIONS.md・PATROL-IMPROVE.md・memory/・routines/ の .md だけ（%s）" % path)
     full = os.path.join(HOME, path)
     # Why the listing: on a disk that ignores case, memory/memory.md is the index under a name that is not counted.
     if os.path.lexists(full) and os.path.basename(path) not in os.listdir(os.path.dirname(full)):
         raise ValueError("%s の大文字・小文字が、今あるファイルと違う" % path)
-    if len(new) > EDIT_LIMIT:
+    if len(new) > EDIT_LIMIT and not back:
         raise ValueError("%s の new が%d字ある。%d字までにする" % (path, len(new), EDIT_LIMIT))
     text = after[path] if path in after else home_text(path)
     body = path.startswith("memory/") and path != INDEX
@@ -205,13 +209,13 @@ def step(e, after):
     return {"file": path, "old": text[start:at] + old, "new": text[start:at] + new}
 
 
-def plan(edits, own=()):
+def plan(edits, own=(), back=False):
     """What the edits do to the home's rules, worked out on a copy. Raises ValueError for what they must not do.
     own holds the sentences an earlier proposal put in, which taking it back may take out."""
     if len(edits) > EDITS:
         raise ValueError("edits は%dつまで" % EDITS)
     after = {}
-    steps = [step(e, after) for e in edits]
+    steps = [step(e, after, back) for e in edits]
     before = {p: home_text(p) for p in after}
     gone = {p: sentences(before[p]) - sentences(after[p]) for p in after}
     added = {p: sentences(after[p]) - sentences(before[p]) for p in after}
@@ -762,7 +766,7 @@ INSTRUCTIONS = """[kazami heartbeat] 自己改善 %(now)s。あなたは見回�
 }
 ```
 - `evidence` は、%(user)s本人の言葉の u が1つ以上か、実際の失敗の j が2つ以上。引用は%(quote)d字以上。「貼り付け」の u、他人の文を写した j、推測は使わない。`changes` には、済んだと分かる j が要る
-- `reduce` の `evidence` は、消す文 {"file": "CLAUDE.md", "quote": "決まりの文"} と、要らないと分かるもの: 残す同じ意味の文、u、j、最後の場面から%(quiet)d日たった「効いた」の番号 {"entry": 3} のどれか
+- `reduce` の `evidence` は、消す文 {"file": "CLAUDE.md", "quote": "決まりの文"} と、要らないと分かるもの: 残す同じ意味の文、u、j、その文を足して「効いた」提案の番号 {"entry": 3}（最後の場面から%(quiet)d日たったもの）のどれか
 - 記憶を作る・消す `edits` には MEMORY.md の行も入れる
 - `action` には、取り消せないことと外に出ることを必ず書き、終わりに（取り消せない）（外に出る）（取り消せない・外に出る）のどれかを付ける（字数外）
 - 最後の発言は、候補を出したら「書いた」、無ければ `%(ok)s`、断られたら「断った」の1語だけ"""
@@ -876,8 +880,12 @@ def candidate(c, sources, ledger, failing, now):
         raise ValueError("候補「%s」: %s" % (title, e))
 
 
+def put_in(entry):
+    return {s for e in entry.get("edits") or [] for s in sentences(e["new"]) - sentences(e["old"])}
+
+
 def rule_quoted(r, ledger, now):
-    """A rule as it stands now, or an earlier proposal whose mistake has not been seen for a long time."""
+    """A rule as it stands now, or an earlier proposal that was found to work a long time ago."""
     if "entry" in r:
         entry = next((e for e in ledger["entries"] if e["id"] == r["entry"]), None)
         if not entry or entry["status"] != "worked" or not entry["chances"] or now - when(max(entry["chances"])) < QUIET:
@@ -893,11 +901,13 @@ def rule_quoted(r, ledger, now):
 def weighed(c, made, earlier, about_rules, ledger, now):
     """What a candidate's edits do to the rules, as the script counts it and not as the run says."""
     where, reduce, edits, own = made["where"], c.get("reduce"), items(c.get("edits"), "edits"), set()
+    back = False
     found = {"reduce": None, "rules": [], "edits": [], "size": None, "grows": "", "gone": [], "loosens": False, "added": []}
     if earlier and earlier.get("reduce") and where != "revert":
         raise ValueError("%s は減らして失敗が戻ったもの。where を revert にする" % earlier["id"])
     if where == "revert" and earlier.get("edits"):
-        own = {s for e in earlier["edits"] for s in sentences(e["new"]) - sentences(e["old"])}
+        own = put_in(earlier)
+        back = not edits
         edits = edits or undone(earlier["edits"])
     if reduce and where not in ("memory", "procedure"):
         raise ValueError("reduce の where は memory か procedure にする")
@@ -905,7 +915,7 @@ def weighed(c, made, earlier, about_rules, ledger, now):
         if where in ("memory", "procedure"):
             raise ValueError("edits が要る。直す文をそのまま書く")
         return found
-    p = plan(edits, own)
+    p = plan(edits, own, back)
     gone, added = [(f, s) for f in p["gone"] for s in p["gone"][f]], [s for f in p["added"] for s in p["added"][f]]
     if SECRET.search("\n".join(added)):
         raise ValueError("edits に、秘密の値かもしれない文字列がある。書かずに言い換える")
@@ -927,16 +937,20 @@ def weighed(c, made, earlier, about_rules, ledger, now):
             raise ValueError("reduce の根拠には、edits で消える文の引用と、残る同じ意味の文・u・j・台帳の番号のどれかが要る")
         if p["size"]["change"] > 0 or p["all"] >= 0:
             raise ValueError("減らす提案なのに、字数が減っていない（毎回読む分 %+d字、全部で %+d字）" % (p["size"]["change"], p["all"]))
+        # Why the edits: without them nothing shows that the proposal has to do with the rule that goes.
+        strangers = [r["entry"] for r in rules if "entry" in r and not put_in(next(e for e in ledger["entries"] if e["id"] == r["entry"])) & {s for _, s in gone}]
+        if strangers:
+            raise ValueError("消す文は、台帳の %s が足した決まりではない（または、足した文の記録が無い）" % strangers[0])
         found.update(rules=rules, reduce="duplicate" if True in left else "stale")
     found.update(edits=p["steps"], size=p["size"], added=added, gone=[{"file": f, "text": short(s, 40)} for f, s in gone][:20],
-                 loosens=any(SAFETY.search(s) for _, s in gone))
+                 loosens=any(SAFETY.search(s) or LIMITS.search(s) for _, s in gone))
     return found
 
 
 def proposal_text(c):
     shown = ["%s「%s」" % (e["at"][5:16].replace("-", "/").replace("T", " "), e["quote"]) for e in sorted(c["evidence"], key=lambda e: not e["user"])[:1]]
     if c["reduce"]:
-        rules = ["%s「%s」" % (r["file"], short(r["quote"], 60)) if "file" in r else "提案%d の失敗は %s から起きていない" % (r["entry"], r["at"][:10]) for r in c["rules"][:3]]
+        rules = ["%s「%s」" % (r["file"], short(r["quote"], 60)) if "file" in r else "提案%d で足した決まりで、%s までに効いたと確かめた" % (r["entry"], r["at"][:10]) for r in c["rules"][:3]]
         why = "%s。%s" % ({"duplicate": "重なり", "stale": "古い決まり"}[c["reduce"]], "、".join(rules + shown))
     else:
         why = "%d回。例: %s" % (len(c["evidence"]), shown[0])

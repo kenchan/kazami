@@ -27,11 +27,13 @@ bubble says that the change in size is not counted.
   proposal. One that still makes the rules longer needs a reason, which the bubble shows.
 - A proposal may only take away. Instead of a mistake it needs the rule's own words and one of these:
   another rule that stays and says the same, your words or the journal showing that it is out of date, or
-  an earlier proposal that worked and whose mistake had no chance to come back for 28 days. The script
-  checks that the rule goes, that the other stays, and that the text gets shorter. It cannot check that
-  two rules mean the same; the bubble shows both.
+  the earlier proposal that put the rule in, when it was found to work at least 28 days ago. Nobody counts
+  the mistake after that, so the bubble gives the date. The script checks that the rule goes, that the
+  other stays, and that the text gets shorter. It cannot check that two rules mean the same; the bubble
+  shows both.
 - A sentence about asking first, sending, deleting, secrets or whose words are orders cannot be taken out
-  or changed. The script knows them by their words, so an unusual wording can slip through. The bubble
+  or changed, unless an earlier proposal put it in and is taken back. Taking out another limit (「だけ」,
+  「しない」) puts the note about asking less in the bubble. The script knows them by their words, so an unusual wording can slip through. The bubble
   shows the start of what goes.
 - The headings and imports that Kazami looks for in `CLAUDE.md` stay, or it would write those sections again.
 - The edits are kept in the ledger. The window agent reads them with `bin/kazami-self edits <number>`
