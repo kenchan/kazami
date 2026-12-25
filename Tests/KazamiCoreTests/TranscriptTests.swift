@@ -333,6 +333,11 @@ private func texts(_ entries: [TranscriptEntry]) -> [String] {
         #expect(c.messages.map(\.text) == ["hello", "hi"])
     }
 
+    @Test func aBusyDayFitsInTheLimit() throws {
+        let content = said("old", "old", hoursAgo: 23) + String(repeating: imageResult(), count: 110) + said("new", "new", hoursAgo: 1)
+        #expect(texts(try opened(content)) == ["old", "new"])
+    }
+
     @Test func readsNoFurtherBackThanItsLimit() throws {
         let content = said("old", "old", hoursAgo: 3) + imageResult() + said("new", "new", hoursAgo: 2)
         #expect(texts(try opened(content)) == ["old", "new"])

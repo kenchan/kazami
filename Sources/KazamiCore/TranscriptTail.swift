@@ -97,7 +97,7 @@ public struct TranscriptWindow: Sendable {
     public var messages: Int
     public var bytes: UInt64
 
-    public init(seconds: TimeInterval = Conversation.questionLifetime, messages: Int = 200, bytes: UInt64 = 64 << 20) {
+    public init(seconds: TimeInterval = Conversation.questionLifetime, messages: Int = 200, bytes: UInt64 = 256 << 20) {
         self.seconds = seconds
         self.messages = messages
         self.bytes = bytes
