@@ -123,7 +123,7 @@ def watches():
 
 
 def write(path, text, new=False):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     if new:
         with open(path, "x", encoding="utf-8") as f:
             f.write(text)

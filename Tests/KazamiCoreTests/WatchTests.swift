@@ -151,6 +151,36 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
 }
 
 @Suite struct WatchCommandTests {
+    private func mode(_ url: URL) throws -> Int {
+        try #require(try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int)
+    }
+
+    @Test func otherAccountsCannotReadWhatIsKeptFromOutside() throws {
+        let rig = try Rig()
+        defer { rig.done() }
+        #expect(try rig.run(["add", "slack"]).status == 0)
+        #expect(try mode(rig.home.url.appendingPathComponent("watches")) == 0o700)
+        try rig.home.appendPatrolLog("- one", path: "patrol-log/watches.md", title: "x")
+        #expect(try mode(rig.home.url.appendingPathComponent("patrol-log")) == 0o700)
+    }
+
+    @Test func foldersOfAnOlderHomeAreClosedButNotWhatALinkLeadsTo() throws {
+        let rig = try Rig()
+        defer { rig.done() }
+        let fm = FileManager.default, url = rig.home.url
+        let outside = url.appendingPathComponent("outside")
+        for folder in [url.appendingPathComponent("watches"), url.appendingPathComponent("patrol-log"), outside] {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try fm.removeItem(at: url.appendingPathComponent("memory"))
+        try fm.createSymbolicLink(at: url.appendingPathComponent("memory"), withDestinationURL: outside)
+        let folders = [".kazami", "journal", "patrol-log", "watches"].map(url.appendingPathComponent)
+        for folder in folders + [outside] { try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        try rig.home.ensure()
+        for folder in folders { #expect(try mode(folder) == 0o700) }
+        #expect(try mode(outside) == 0o755)
+    }
+
     @Test func aWatchStartsNothingUntilItIsTurnedOn() throws {
         let rig = try Rig()
         defer { rig.done() }

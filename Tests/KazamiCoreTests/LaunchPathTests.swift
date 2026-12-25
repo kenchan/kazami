@@ -217,6 +217,20 @@ private struct Rig {
         #expect(try String(contentsOf: file, encoding: .utf8) == old)
     }
 
+    @Test func theOlderLinesAboutAChildsTaskAreReplaced() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let file = rig.home.url.appendingPathComponent("CLAUDE.md")
+        let now = try String(contentsOf: file, encoding: .utf8)
+        #expect(now.contains(Templates.childTaskFile) && now.contains(Templates.childOutsideRule))
+        #expect(Templates.legacyChildLines.count == 2)
+        let old = now.replacingOccurrences(of: Templates.childTaskFile, with: Templates.legacyChildTaskFile)
+            .replacingOccurrences(of: Templates.childOutsideRule, with: "")
+        try old.write(to: file, atomically: true, encoding: .utf8)
+        try rig.home.ensure()
+        #expect(try String(contentsOf: file, encoding: .utf8) == now)
+    }
+
     @Test func aTaskThatStartsWithADashIsNoOptionAndAnEmptyOneIsRefused() throws {
         let rig = try Rig()
         defer { rig.close() }

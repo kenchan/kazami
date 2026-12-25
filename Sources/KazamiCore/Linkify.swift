@@ -104,6 +104,26 @@ public enum Linkify {
             if attributed[start..<end].runs.contains(where: { $0.link != nil }) { continue }
             attributed[start..<end].link = m.url
         }
+        showHosts(in: &attributed)
+    }
+
+    // The first host in a text, with the rest of its address.
+    private static let hostPattern = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9.-])([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?![A-Za-z0-9-])\S*"#)
+
+    /// The host a web link leads to, when its text names another one.
+    static func hiddenHost(of url: URL, text: String) -> String? {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = url.host?.lowercased() else { return nil }
+        let named = hostPattern.matches(in: text, range: NSRange(text.startIndex..., in: text))
+            .compactMap { Range($0.range(at: 1), in: text).map { text[$0].lowercased() } }
+        return named.allSatisfy { $0 == host || "www.\($0)" == host || $0 == "www.\(host)" } ? nil : host
+    }
+
+    /// Writes the host after each link whose text names another one.
+    private static func showHosts(in attributed: inout AttributedString) {
+        for (link, range) in attributed.runs[\.link].reversed() {
+            guard let link, let host = hiddenHost(of: link, text: String(attributed[range].characters)) else { continue }
+            attributed.insert(AttributedString("（\(host)）"), at: range.upperBound)
+        }
     }
 }
 

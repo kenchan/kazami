@@ -330,7 +330,7 @@ extension AgentHome {
     // lost in between, and one byte that is not UTF-8 would make the whole file look empty.
     private func append(_ line: String, to file: URL, heading: String) throws {
         let fm = FileManager.default
-        try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         if !fm.fileExists(atPath: file.path) { try Data("\(heading)\n".utf8).write(to: file, options: .withoutOverwriting) }
         let descriptor = open(file.path, O_RDWR | O_APPEND)
         guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
