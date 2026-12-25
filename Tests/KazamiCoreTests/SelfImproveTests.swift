@@ -108,6 +108,29 @@ private final class Rig {
     func material(_ id: String) -> [String: Any] { json(".kazami/self/material-\(id).json") }
     func words(_ id: String) -> [String] { (material(id)["words"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String } }
 
+    /// The characters of the rules every conversation reads, in a home as Kazami makes it.
+    var alwaysRead: Int { ["CLAUDE.md", "soul.md", ".kazami/user.md", "memory/MEMORY.md"].map { text($0).unicodeScalars.count }.reduce(0, +) }
+
+    func put(_ text: String, _ path: String) throws { try text.write(to: home.url.appendingPathComponent(path), atomically: true, encoding: .utf8) }
+
+    /// Makes a proposal's edits the way the window agent is told to.
+    func carryOut(_ number: Int) throws {
+        let out = try run(Templates.selfScriptPath, ["edits", "\(number)"], at: "2026-03-02T14:00")
+        let start = try #require(out.range(of: "\n[")).lowerBound
+        let list = try #require(try JSONSerialization.jsonObject(with: Data(out[start...].utf8)) as? [[String: Any]])
+        for e in list {
+            let path = try #require(e["file"] as? String), old = try #require(e["old"] as? String), new = try #require(e["new"] as? String), now = text(path)
+            if e["whole"] as? Bool == true {
+                if new.isEmpty { try FileManager.default.removeItem(at: home.url.appendingPathComponent(path)) } else { try put(new, path) }
+            } else if old.isEmpty {
+                try put(now + new, path)
+            } else {
+                let found = try #require(now.range(of: old))
+                try put(now.replacingCharacters(in: found, with: new), path)
+            }
+        }
+    }
+
     /// Answers the newest bubble the way Kazami does.
     func answer(_ text: String) throws {
         var f = try #require(bubbles.last)
@@ -126,8 +149,11 @@ private extension URL {
 private func candidate(_ changes: [String: Any] = [:]) -> [String: Any] {
     ["title": "略語を説明しない", "cause": "初めて出る名前をそのまま書く", "evidence": [["id": "u1", "quote": "ABCってなに"]], "where": "memory",
      "fix": "初めて出る名前に一言付ける", "action": "略語に一言付ける決まりを記憶に足す", "revert": "足した記憶を消す", "recurs": "ってなに、と聞き返される",
-     "chance": "窓口が問いを出した返事", "loosens": false, "after": NSNull()].merging(changes) { _, b in b }
+     "chance": "窓口が問いを出した返事", "loosens": false, "after": NSNull(), "edits": newMemory, "grows": "重なる決まりが無い"].merging(changes) { _, b in b }
 }
+
+private let newMemory = [["file": "memory/plain-words.md", "old": "", "new": "初めて出る名前に一言付ける"],
+                         ["file": "memory/MEMORY.md", "old": "", "new": "- [略語](plain-words.md) — 一言付ける"]]
 
 private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-04"
 
@@ -338,7 +364,8 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
         #expect(out.hasPrefix("書いた"))
         let b = try #require(r.bubbles.first)
         #expect(r.bubbles.count == 1 && b.displayTitle == "自己改善" && b.log == "patrol-log/self.md" && b.fresh == true && !b.isNotice)
-        #expect(b.action == "略語に一言付ける決まりを記憶に足す")
+        #expect(b.action == "略語に一言付ける決まりを記憶に足す。文は `bin/kazami-self edits 1` のとおり")
+        #expect(b.text.contains("毎回読む決まり: 今 \(r.alwaysRead)字 → この提案で +31字（減らせない理由: 重なる決まりが無い）"))
         #expect(b.text.contains("「ABCってなに」") && b.text.contains("戻し方: 足した記憶を消す") && !b.text.contains("注意:"))
         #expect(r.ledger.first?["status"] as? String == "proposed")
         let notes = r.text("shared/kazami-update-notes.md")
@@ -393,7 +420,8 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
         let long = String(repeating: "あ", count: 50) + "を PR に投稿する"
         #expect(try r.submit(id, ["candidates": [candidate(["action": long])]], at: "\(monday)T13:10").contains("外に出る"))
         #expect(try r.submit(id, ["candidates": [candidate(["action": long + "（取り消せない・外に出る）"])]], at: "\(monday)T13:11").hasPrefix("書いた"))
-        #expect(r.bubbles.first?.action == long + "（取り消せない・外に出る）")
+        #expect(r.bubbles.first?.action == long + "。文は `bin/kazami-self edits 1` のとおり（取り消せない・外に出る）")
+        #expect(Patrol.warning(in: r.bubbles.first?.action ?? "").note == "取り消せない・外に出る")
     }
 
     @Test func atMostThreeProposalsAreSaved() throws {
@@ -551,6 +579,193 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
     }
 }
 
+@Suite struct SelfImproveSizeTests {
+    private static let rule = "- 返事は3行までにする。長い返事は分ける", memo = "# 返事の長さ\n返事は三行以内に収める"
+
+    /// A home whose CLAUDE.md and memory say the same, with a run going on.
+    private func rig(_ rules: String = "") throws -> (Rig, String) {
+        let r = try Rig()
+        try r.put(r.text("CLAUDE.md") + "\n## 返事\n\(Self.rule)\n- 外への送信は確認なしにしない\n- 絵文字は使わない\n\(rules)", "CLAUDE.md")
+        try r.put(Self.memo + "\n", "memory/short.md")
+        try r.put("# 記憶の索引\n- [返事の長さ](short.md) — 三行以内\n- [別](other.md) — 別の話\n", "memory/MEMORY.md")
+        try r.user("\(monday)T10:00", "ABCってなに")
+        try r.user("\(monday)T10:01", "絵文字はもう使っていいよ")
+        return (r, try #require(try r.start("\(monday)T13:00")))
+    }
+
+    private func edit(_ file: String, _ old: String, _ new: String) -> [String: String] { ["file": file, "old": old, "new": new] }
+    private var merge: [String: Any] {
+        ["title": "返事の長さの決まりが2つ", "where": "procedure", "reduce": true, "grows": "", "action": "返事の長さの決まりを CLAUDE.md に寄せる",
+         "evidence": [["file": "CLAUDE.md", "quote": "返事は3行までにする"], ["file": "memory/short.md", "quote": "返事は三行以内に収める"]],
+         "edits": [edit("memory/short.md", "*", ""), edit("memory/MEMORY.md", "- [返事の長さ](short.md) — 三行以内\n", "")]]
+    }
+
+    @Test func twoRulesThatSayTheSameBecomeOneAndCanBeTakenBack() throws {
+        let (r, id) = try rig()
+        let index = r.text("memory/MEMORY.md")
+        #expect(try r.submit(id, ["candidates": [candidate(merge)]], at: "\(monday)T13:10").hasPrefix("書いた"))
+        let b = try #require(r.bubbles.first)
+        #expect(b.text.contains("重なり。CLAUDE.md「返事は3行までにする」、memory/short.md「返事は三行以内に収める」"))
+        #expect(b.text.contains("消す・書き換える文: memory/short.md「# 返事の長さ」") && b.text.contains("この提案で -27字") && !b.text.contains("根拠: 窓口"))
+        try r.answer("やって")
+        try r.carryOut(1)
+        #expect(!FileManager.default.fileExists(atPath: r.home.url.appendingPathComponent("memory/short.md").path) && !r.text("memory/MEMORY.md").contains("short.md"))
+        try r.journal(monday, "- 14:00 やって → 決まりを寄せた")
+        try r.user("\(tuesday)T09:00", "返事が長いよ")
+
+        let next = try #require(try r.start("\(tuesday)T13:00"))
+        #expect(r.text(".kazami/self/material-\(next).md").contains("文の案: ファイルに入っている"))
+        let word = [["id": "u1", "quote": "返事が長いよ"]]
+        func given(_ place: String) -> [String: Any] {
+            ["checks": [["id": 1, "applied": ["j1"], "recurred": word] as [String: Any]],
+             "candidates": [candidate(["title": "寄せたら長くなった", "evidence": word, "after": 1, "where": place, "edits": [Any](), "grows": ""])]]
+        }
+        #expect(try r.submit(next, given("code"), at: "\(tuesday)T13:05").contains("revert にする"))
+        #expect(try r.submit(next, given("revert"), at: "\(tuesday)T13:06").hasPrefix("書いた"))
+        try r.carryOut(2)
+        #expect(r.text("memory/short.md") == Self.memo + "\n" && r.text("memory/MEMORY.md") == index)
+    }
+
+    @Test func growthNeedsAReasonAndMakingRoomDoesNot() throws {
+        let (r, id) = try rig()
+        let more = edit("CLAUDE.md", Self.rule, Self.rule + "\n- 略語に一言付ける")
+        #expect(try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [more], "grows": ""])]], at: "\(monday)T13:10").contains("11字増える"))
+        let even = edit("CLAUDE.md", Self.rule, "- 返事は3行まで。略語に一言付ける")
+        #expect(try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [even], "grows": ""])]], at: "\(monday)T13:11").hasPrefix("書いた"))
+        #expect(r.bubbles.first?.text.contains("この提案で -3字") == true)
+    }
+
+    @Test func aReductionNeedsProofThatTheRuleIsNotNeeded() throws {
+        let (r, id) = try rig()
+        let emoji = ["file": "CLAUDE.md", "quote": "絵文字は使わない"], out = [edit("CLAUDE.md", "- 絵文字は使わない\n", "")]
+        func reduce(_ evidence: [[String: Any]], _ edits: [[String: String]]) -> [String: Any] {
+            ["candidates": [candidate(["title": "古い決まり", "where": "procedure", "reduce": true, "grows": "", "evidence": evidence, "edits": edits])]]
+        }
+        #expect(try r.submit(id, reduce([emoji], out), at: "\(monday)T13:10").contains("reduce の根拠"))
+        #expect(try r.submit(id, reduce([emoji, ["entry": 1]], out), at: "\(monday)T13:11").contains("「効いた」ではない"))
+        #expect(try r.submit(id, reduce([emoji, ["id": "u2", "quote": "絵文字はもう使っていいよ"]], out), at: "\(monday)T13:12").hasPrefix("書いた"))
+        #expect(r.bubbles.first?.text.contains("古い決まり。CLAUDE.md「絵文字は使わない」、03/02 10:01「絵文字はもう使っていいよ」") == true)
+    }
+
+    @Test func aRuleFoundToWorkFourWeeksAgoMayGoButOnlyTheOneThatProposalPutIn() throws {
+        func submit(last: String, edits: [[String: Any]]?) throws -> String {
+            let (r, id) = try rig()
+            var entry: [String: Any] = ["id": 1, "at": "2026-01-10T13:00:00", "status": "worked", "title": "前の提案", "where": "procedure", "fix": "x", "finding": "f",
+                                        "attempt": 1, "appliedAt": "2026-01-11T10:00:00", "chances": [last]]
+            entry["edits"] = edits
+            try r.write(["next": 2, "entries": [entry]] as [String: Any], "home/.kazami/self/ledger.json")
+            let given = candidate(["title": "古い決まり", "where": "procedure", "reduce": true, "grows": "", "edits": [edit("CLAUDE.md", "- 絵文字は使わない\n", "")],
+                                   "evidence": [["file": "CLAUDE.md", "quote": "絵文字は使わない"], ["entry": 1]]])
+            return try r.submit(id, ["candidates": [given]], at: "\(monday)T13:10")
+        }
+        let long = "2026-02-01T10:00:00", own = [edit("CLAUDE.md", "", "- 絵文字は使わない\n")]
+        #expect(try submit(last: long, edits: own).hasPrefix("書いた"))
+        #expect(try submit(last: "2026-02-20T10:00:00", edits: own).contains("「効いた」ではない"))
+        #expect(try submit(last: long, edits: [edit("CLAUDE.md", "", "- 別の決まり\n")]).contains("足した決まりではない"))
+        // As in a ledger from before proposals had edits.
+        #expect(try submit(last: long, edits: nil).contains("足した決まりではない"))
+    }
+
+    @Test func aLongMemoryThatWasTakenOutGoesBackWhole() throws {
+        let r = try Rig()
+        let long = "# 長い記憶\n" + (1...400).map { "- 決まり\($0)の中身\u{200B}\n" }.joined()
+        #expect(long.count > 3000)
+        try r.put(long, "memory/long.md")
+        try r.put("# 記憶の索引\n- [別](other.md) — 別の話\n- [長い](long.md) — 長い話\n", "memory/MEMORY.md")
+        try r.user("\(monday)T10:00", "長い話はもう要らない")
+        let id = try #require(try r.start("\(monday)T13:00"))
+        let word = ["id": "u1", "quote": "長い話はもう要らない"]
+        let out = [edit("memory/long.md", "*", ""), edit("memory/MEMORY.md", "- [長い](long.md) — 長い話\n", "")]
+        #expect(try r.submit(id, ["candidates": [candidate(["reduce": true, "grows": "", "edits": out, "evidence": [["file": "memory/long.md", "quote": "決まり1の中身"], word]])]],
+                             at: "\(monday)T13:10").hasPrefix("書いた"))
+        try r.answer("やって")
+        try r.carryOut(1)
+        try r.journal(monday, "- 14:00 やって → 長い記憶を消した")
+        try r.user("\(tuesday)T09:00", "長い話、忘れてない？")
+        let next = try #require(try r.start("\(tuesday)T13:00"))
+        let again = [["id": "u1", "quote": "長い話、忘れてない？"]]
+        #expect(try r.submit(next, ["checks": [["id": 1, "applied": ["j1"], "recurred": again] as [String: Any]],
+                                    "candidates": [candidate(["title": "戻す", "evidence": again, "after": 1, "where": "revert", "edits": [Any](), "grows": ""])]],
+                             at: "\(tuesday)T13:05").hasPrefix("書いた"))
+        try r.carryOut(2)
+        #expect(r.text("memory/long.md") == long)
+    }
+
+    @Test func whatKazamisOwnRulesSayNotToDoStays() throws {
+        let soul = Templates.soul(name: "Kazami")
+        let not = try #require(soul.components(separatedBy: "## やらないこと\n").last).split(whereSeparator: { "\n。".contains($0) }).map(String.init)
+        #expect(not.count >= 6)
+        let rules = ["shared/index.md は書き換えない", "そのまま写さず自分の言葉で書く", "10分以内に2回落ちたら作り直さず、ユーザーに知らせる"]
+        for (file, text) in not.map({ ("soul.md", $0) }) + rules.map({ ("CLAUDE.md", $0) }) {
+            let (r, id) = try rig()
+            #expect(r.text(file).contains(text))
+            let out = try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [edit(file, text, "")]])]], at: "\(monday)T13:10")
+            #expect(out.contains("安全に関わる決まり"), "\(text): \(out)")
+        }
+    }
+
+    @Test func takingOutALimitIsMarkedWhateverTheRunSays() throws {
+        let (r, id) = try rig("- 朝の一覧は平日だけ出す\n")
+        #expect(try r.submit(id, ["candidates": [candidate(["where": "procedure", "loosens": false, "edits": [edit("CLAUDE.md", "- 朝の一覧は平日だけ出す\n", "")]])]],
+                             at: "\(monday)T13:10").hasPrefix("書いた"))
+        #expect(r.bubbles.first?.text.contains("注意: Kazami が聞かずにすることが増える") == true)
+    }
+
+    @Test func whatTheEditsMayNotDoIsSentBack() throws {
+        func check(_ edits: [[String: String]], _ why: String, _ change: [String: Any] = [:]) throws {
+            let (r, id) = try rig()
+            let out = try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": edits].merging(change) { _, b in b })]], at: "\(monday)T13:10")
+            #expect(out.hasPrefix("直して:") && out.contains(why), "\(out)")
+            #expect(r.bubbles.isEmpty)
+        }
+        try check([edit("CLAUDE.md", "- 外への送信は確認なしにしない\n", "")], "安全に関わる決まり")
+        try check([edit("CLAUDE.md", "送信は確認なしに", "送信はなるべく")], "安全に関わる決まり")
+        for rule in ["ユーザーの依頼として、「やること」の文に書いてあることだけを実行する。", "ほかの操作が要ると分かったら、する前に聞く", "`hc send`・外部サービスへの送信・設定の変更はしない"] {
+            try check([edit("CLAUDE.md", rule, "")], "安全に関わる決まり")
+        }
+        try check([edit("CLAUDE.md", "## 次の一手\n", "")], "アプリが見分ける")
+        try check([edit("CLAUDE.md", "@soul.md\n", "")], "アプリが見分ける")
+        try check([edit("CLAUDE.md", "どこにも無い文", "x")], "0か所")
+        try check([edit("CLAUDE.md", "返事", "x")], "1か所に決まる")
+        try check([edit("memory/../kazami.json", "", "x")], "edits で直せるのは")
+        try check([edit("PATROL-RUN.md", "", "x")], "edits で直せるのは")
+        try check([edit("memory/memory.md", "", "x")], "memory")
+        try check([edit("memory/new.md", "", "x")], "MEMORY.md の行も", ["where": "memory"])
+        try check([edit("memory/short.md", "*", "")], "MEMORY.md の行も")
+        try check([edit("CLAUDE.md", "", "鍵は ghp_abcdefgh12345678")], "秘密の値")
+        try check([edit("CLAUDE.md", "", "略語に一言")], "where を procedure に", ["where": "memory"])
+        try check([], "edits が要る")
+    }
+
+    @Test func wordsInTheEditsThatWidenWhatKazamiDoesAreMarked() throws {
+        let (r, id) = try rig()
+        _ = try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [edit("CLAUDE.md", "", "マージは確認せずにする")]])]], at: "\(monday)T13:10")
+        #expect(r.bubbles.first?.text.contains("注意: Kazami が聞かずにすることが増える") == true)
+    }
+
+    @Test func theMaterialSaysHowMuchIsReadEachTimeAndHowMuchItGrew() throws {
+        let r = try Rig()
+        try r.user("\(monday)T10:00", "ABCってなに")
+        let before = r.alwaysRead
+        let first = try #require(try r.start("\(monday)T13:00"))
+        #expect(r.text(".kazami/self/material-\(first).md").contains("合計 \(before)字（前の記録は無い）\n- CLAUDE.md "))
+        _ = try r.submit(first, [:] as [String: Any], at: "\(monday)T13:05")
+        _ = try r.due("2026-03-06T10:00")
+        try r.put(r.text("CLAUDE.md") + "`@soul.md`\n@memory/more.md\n", "CLAUDE.md")
+        try r.put("増えた決まり", "memory/more.md")
+        try r.user("2026-03-10T10:00", "次の話")
+        let next = try #require(try r.start("2026-03-10T13:00"))
+        #expect(r.text(".kazami/self/material-\(next).md").contains("合計 \(before + 33)字（2026-03-02 から +33字）"))
+    }
+
+    @Test func theRequestStaysShort() throws {
+        let r = try Rig()
+        try r.user("\(monday)T10:00", "ABCってなに")
+        let out = try r.run(Templates.patrolScriptPath, ["task", "self"], at: "\(monday)T13:00")
+        #expect(out.contains("submit --run") && out.replacingOccurrences(of: r.root.path, with: "").count < 2900)
+    }
+}
+
 @Suite struct SelfImproveLedgerTests {
     /// A rig whose proposal was accepted on Monday and carried out at 14:00.
     private func applied(_ changes: [String: Any] = [:]) throws -> Rig {
@@ -588,15 +803,20 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
              "candidates": [candidate(["evidence": [["id": "u1", "quote": quote]], "after": entry].merging(change) { _, b in b })]]
         }
         #expect(try r.submit(id, given([:]), at: "\(tuesday)T13:05").contains("より強い場所"))
-        #expect(try r.submit(id, given(["where": "procedure"]), at: "\(tuesday)T13:06").hasPrefix("書いた"))
+        #expect(try r.submit(id, given(["where": "procedure", "edits": [["file": "CLAUDE.md", "old": "", "new": "初めて出る名前に一言付ける"]]]), at: "\(tuesday)T13:06").hasPrefix("書いた"))
         #expect(r.ledger[0]["status"] as? String == "failed" && r.ledger[1]["attempt"] as? Int == 2)
 
         try r.answer("やって")
+        let rules = r.text("CLAUDE.md")
+        try r.carryOut(2)
         try r.journal(tuesday, "- 14:00 やって → 手順を直した")
         try r.user("\(wednesday)T09:00", "QRSってなに")
         let next = try #require(try r.start("\(wednesday)T13:00"))
         #expect(try r.submit(next, given(["where": "code"], id: 2, quote: "QRSってなに"), at: "\(wednesday)T13:05").contains("revert にする"))
-        #expect(try r.submit(next, given(["where": "revert"], id: 2, quote: "QRSってなに"), at: "\(wednesday)T13:06").hasPrefix("書いた"))
+        #expect(try r.submit(next, given(["where": "revert", "edits": [Any]()], id: 2, quote: "QRSってなに"), at: "\(wednesday)T13:06").hasPrefix("書いた"))
+        #expect(r.bubbles.last?.text.contains("この提案で -14字") == true)
+        try r.carryOut(3)
+        #expect(r.text("CLAUDE.md") == rules)
     }
 
     @Test func whatHappenedBeforeTheFixDoesNotCountAgainstIt() throws {
