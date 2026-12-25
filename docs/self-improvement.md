@@ -12,6 +12,34 @@ What the subagent returns is saved only when every quote is really there, nothin
 secret, there is a way to undo the change, and the proposal does not touch the loop's own limits. A
 proposal that seems to widen what Kazami does without asking says so in its bubble.
 
+## Keeping the rules short
+
+Every conversation reads the home's `CLAUDE.md` and what it imports with `@` (`soul.md`,
+`.kazami/user.md`, `memory/MEMORY.md`). The script counts their characters. The material of each run
+starts with the count and how much it grew in the last week.
+
+A proposal for a memory or a procedure file carries its exact edits: which text of which file goes, and
+what comes in its place. The script tries them on a copy, so the size in the bubble (「この提案で −300字」)
+is counted and not what the subagent says. A proposal for Kazami's code has no such edits, and its
+bubble says that the change in size is not counted.
+
+- The subagent is told to mend, merge or replace a rule before it adds one, and to make room in the same
+  proposal. One that still makes the rules longer needs a reason, which the bubble shows.
+- A proposal may only take away. Instead of a mistake it needs the rule's own words and one of these:
+  another rule that stays and says the same, your words or the journal showing that it is out of date, or
+  an earlier proposal that worked and whose mistake had no chance to come back for 28 days. The script
+  checks that the rule goes, that the other stays, and that the text gets shorter. It cannot check that
+  two rules mean the same; the bubble shows both.
+- A sentence about asking first, sending, deleting, secrets or whose words are orders cannot be taken out
+  or changed. The script knows them by their words, so an unusual wording can slip through. The bubble
+  shows the start of what goes.
+- The headings and imports that Kazami looks for in `CLAUDE.md` stay, or it would write those sections again.
+- The edits are kept in the ledger. The window agent reads them with `bin/kazami-self edits <number>`
+  after 「やって」, and the next run sees whether the files say what was proposed. If the mistake comes back
+  after a rule was taken away, the next proposal is to put the same text back.
+
+## Runs
+
 - Runs on `heartbeat.self.schedule`, 13:00 on weekdays. A run missed while the Mac slept starts at
   the next chance until `latest` (15:30), and after that waits for the next day. It starts only when
   no routine is due, and not in the 20 minutes before 効率化の巡回. A day on which you said nothing has no
