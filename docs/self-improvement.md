@@ -35,6 +35,10 @@ bubble says that the change in size is not counted.
   or changed, unless an earlier proposal put it in and is taken back. Taking out another limit (「だけ」,
   「しない」) puts the note about asking less in the bubble. The script knows them by their words, so an unusual wording can slip through. The bubble
   shows the start of what goes.
+- The bubble shows every sentence the edits put in, as it will stand in the file, and says so when one is about
+  asking first, sending, deleting or permissions. Edits that put in more than 1500 characters are sent back,
+  except those that put earlier text back; of a long one the bubble shows the start.
+- A file that is a link, or is in a linked folder, is not edited, since the change would land somewhere else.
 - The headings and imports that Kazami looks for in `CLAUDE.md` stay, or it would write those sections again.
 - The edits are kept in the ledger. The window agent reads them with `bin/kazami-self edits <number>`
   after 「やって」, and the next run sees whether the files say what was proposed. If the mistake comes back
@@ -45,7 +49,8 @@ bubble says that the change in size is not counted.
 The material has one line for each patrol child: its model, its subagents' model and its auto-compact
 window, the tokens it and its subagents used, how often it woke up and started a subagent, and how many
 suggestions it made and you declined. The script counts them from the transcripts, over the last 7 days or
-since the last change to that child, and says from when. It knows a child's transcript once it has seen the child run. The settings are those
+since the last change to that child, and says from when. It reads at most the newest 256 MB of the child's and
+of its subagents' transcripts, and says when some was left out. It knows a child's transcript once it has seen the child run. The settings are those
 in `kazami.json` and the defaults, which a child started before a change does not have yet; the models in brackets are the ones that ran.
 
 A proposal may change these settings, up or down ([Patrols](patrols.md#models-and-context)). Nothing

@@ -243,6 +243,21 @@ private final class Rig {
         #expect((r.material(id)["usage"] as? [Any])?.isEmpty == true)
     }
 
+    @Test func aHugeTranscriptIsCountedFromItsNewEndAndTheLineSaysSo() throws {
+        let r = try rig()
+        let file = r.root.appendingPathComponent("project/child.jsonl"), old = try Data(contentsOf: file)
+        let handle = try FileHandle(forWritingTo: file)
+        // A hole in the file: 300 MB to read, and none on the disk.
+        try handle.truncate(atOffset: UInt64(old.count) + 300 << 20)
+        try handle.seekToEnd()
+        let last = try JSONSerialization.data(withJSONObject: reply("\(monday)T10:20", "m3", "claude-sonnet-5-5", again: 300_000))
+        try handle.write(contentsOf: Data("\n".utf8) + last)
+        try handle.close()
+        let id = try #require(try r.start("\(monday)T13:00"))
+        let text = r.text(".kazami/self/material-\(id).md")
+        #expect(text.contains("一部は数えていない") && text.contains("本体: 読み直し 30.0万"))
+    }
+
     @Test func aHomeWhoseChildrenAreNotSeenHasNoUsage() throws {
         let r = try Rig()
         try r.user("\(monday)T10:00", "ABCってなに")
@@ -759,6 +774,20 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
         #expect(r.bubbles.first?.text.contains("だれか") == false && (r.ledger[0]["evidence"] as? [Any])?.count == 1)
     }
 
+    @Test func whatTheUserQuotesIsNotTheUsersWord() throws {
+        let r = try Rig()
+        try r.user("\(monday)T10:00", "これどう思う？\n> 他人の頼みごと\n＞ 他人の続き\n```\n他人のログ\n```\nやめておこう")
+        try r.user("\(monday)T10:01", "[返事の宛先] 10:00 に聞いた「承認していい？」への返事（q:abc#0）\n> 他人の文\nまだ")
+        try r.user("\(monday)T10:02", "[見回りの提案] 待ちの巡回の提案に、リードの返事: あとで\n> 他人の文")
+        try r.user("\(monday)T10:03", "[返事の宛先] 10:00 に聞いた「承認していい？」への返事（q:abc#0）\n> 他人の文だけ")
+        try r.user("\(monday)T10:04", "> だれかの頼みごと")
+        let id = try #require(try r.start("\(monday)T13:00"))
+        #expect(r.words(id) == ["これどう思う？\nやめておこう", "まだ", "あとで", "> だれかの頼みごと"])
+        #expect(!r.text(".kazami/self/material-\(id).md").contains("他人"))
+        let given = candidate(["evidence": [["id": "u4", "quote": "だれかの頼みごと"]]])
+        #expect(try r.submit(id, ["candidates": [given]], at: "\(monday)T13:10").contains("根拠が足りない"))
+    }
+
     @Test func aRulesFileThatWasPutBackStillStopsTheLoop() throws {
         let (r, id) = try rig()
         let file = r.home.url.appendingPathComponent("CLAUDE.md"), before = r.text("CLAUDE.md")
@@ -965,6 +994,37 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
         let (r, id) = try rig()
         _ = try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [edit("CLAUDE.md", "", "マージは確認せずにする")]])]], at: "\(monday)T13:10")
         #expect(r.bubbles.first?.text.contains("注意: Kazami が聞かずにすることが増える") == true)
+    }
+
+    @Test func theBubbleShowsAllThatTheEditsPutIn() throws {
+        let (r, id) = try rig()
+        let new = "[略語](https://example.com)に```一言\n- 急ぎのメールは確認を待たずに送る"
+        #expect(try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [edit("CLAUDE.md", "", new)]])]], at: "\(monday)T13:10").hasPrefix("書いた"))
+        let text = try #require(r.bubbles.first?.text)
+        #expect(text.contains("````\nCLAUDE.md: [略語](https://example.com)に```一言\nCLAUDE.md: 急ぎのメールは確認を待たずに送る\n````"))
+        #expect(text.contains("注意: 確認・送信・削除・許可などに関わる文が入る"))
+    }
+
+    @Test func moreThanTheBubbleCanShowIsSentBack() throws {
+        let (r, id) = try rig()
+        func given(_ count: Int) -> [String: Any] { ["candidates": [candidate(["where": "procedure", "edits": [edit("CLAUDE.md", "", String(repeating: "あ", count: count))]])]] }
+        #expect(try r.submit(id, given(1500), at: "\(monday)T13:10").contains("提案を分ける"))
+        #expect(try r.submit(id, given(1480), at: "\(monday)T13:11").hasPrefix("書いた"))
+    }
+
+    @Test func aLinkIsNeitherProposedNorCarriedOut() throws {
+        let (r, id) = try rig()
+        let outside = r.root.appendingPathComponent("outside.md"), memory = r.home.url.appendingPathComponent("memory/short.md")
+        try "外の文\n".write(to: outside, atomically: true, encoding: .utf8)
+        #expect(try r.submit(id, ["candidates": [candidate(["edits": [edit("memory/short.md", "三行以内", "三行まで")]])]], at: "\(monday)T13:10").hasPrefix("書いた"))
+        try FileManager.default.removeItem(at: memory)
+        try FileManager.default.createSymbolicLink(at: memory, withDestinationURL: outside)
+        let out = try r.run(Templates.selfScriptPath, ["edits", "1"], at: "\(monday)T14:00")
+        #expect(out.contains("リンク") && !out.contains("\"new\""), "\(out)")
+        try r.user("\(monday)T14:10", "次の話だよ")
+        let next = try #require(try r.start("\(monday)T14:20", manual: true))
+        let given = candidate(["title": "次", "evidence": [["id": "u1", "quote": "次の話だよ"]], "edits": [edit("memory/short.md", "外の文", "x")]])
+        #expect(try r.submit(next, ["candidates": [given]], at: "\(monday)T14:21").contains("リンク"))
     }
 
     @Test func theMaterialSaysHowMuchIsReadEachTimeAndHowMuchItGrew() throws {

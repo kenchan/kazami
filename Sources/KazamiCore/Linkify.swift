@@ -109,17 +109,38 @@ public enum Linkify {
 
     // An address with its kind, up to its path, or a word like a domain that is not a file in a path.
     private static let hostPattern = try! NSRegularExpression(
-        pattern: #"https?://([^\s/?#<>"'`「」『』（）、。，]+)\S*|(?<![A-Za-z0-9._-])(?<![^/]/)([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.[A-Za-z]{2,})(?![A-Za-z0-9_-])\S*"#,
+        pattern: #"https?://([^\s/?#<>"'`「」『』（）、。，]+)\S*|(?<![\p{Latin}\p{Cyrillic}\p{Greek}0-9._-])(?<![^/]/)([\p{Latin}\p{Cyrillic}\p{Greek}0-9_-]+(?:\.[\p{Latin}\p{Cyrillic}\p{Greek}0-9_-]+)*\.[\p{Latin}\p{Cyrillic}\p{Greek}]{2,})(?![\p{Latin}\p{Cyrillic}\p{Greek}0-9_-])\S*"#,
         options: .caseInsensitive)
 
     /// The host a web link leads to, when its text names another one. A file name like README.md
-    /// counts as a host, because it can be one. A bare name counts only in ASCII.
+    /// counts as a host, because it can be one. A bare name counts in the letters that can pass for ASCII.
     static func hiddenHost(of url: URL, text: String) -> String? {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = url.host.map(plainHost) else { return nil }
+        let text = asRead(text)
         let named = hostPattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { m in
-            Range(m.range(at: 1), in: text).map { hostNamed(by: trimmed(String(text[$0]))) } ?? Range(m.range(at: 2), in: text).map { plainHost(String(text[$0])) }
+            Range(m.range(at: 1), in: text).map { hostNamed(by: trimmed(String(text[$0]))) } ?? Range(m.range(at: 2), in: text).map { hostNamed(by: String(text[$0])) }
         }
         return named.allSatisfy { $0 == host || "www.\($0)" == host || $0 == "www.\(host)" } ? nil : host
+    }
+
+    /// The text as a reader sees it: without what is not drawn, and with wide or styled letters and dots as plain ones.
+    // Why not NFKC on all of it: it turns （ and ： into the signs an address goes on with.
+    private static func asRead(_ text: String) -> String {
+        var read = ""
+        for scalar in text.precomposedStringWithCanonicalMapping.unicodeScalars {
+            let kind = scalar.properties.generalCategory
+            if scalar.properties.isDefaultIgnorableCodePoint || kind == .format || kind == .nonspacingMark || kind == .enclosingMark { continue }
+            let plain = String(scalar).precomposedStringWithCompatibilityMapping
+            if scalar == "ꓸ" || plain == "." {
+                read += "."
+            } else if !scalar.isASCII, plain == "-" || plain.unicodeScalars.allSatisfy({ $0.isASCII && CharacterSet.alphanumerics.contains($0) }) {
+                read += plain
+            } else {
+                read.unicodeScalars.append(scalar)
+            }
+        }
+        // Why only between such letters: elsewhere it ends a Japanese sentence.
+        return read.replacingOccurrences(of: #"(?<=[\p{Latin}\p{Cyrillic}\p{Greek}0-9_-])[。｡](?=[\p{Latin}\p{Cyrillic}\p{Greek}0-9])"#, with: ".", options: .regularExpression)
     }
 
     // Why not the host of a text with an @: a reader takes what is before it for the host.

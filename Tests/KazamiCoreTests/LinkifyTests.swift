@@ -53,6 +53,14 @@ import Testing
         ("[http://localhost/a](https://other.example.net) [HTTPS://Example.com:443/](https://example.com/)", "http://localhost/a（other.example.net） HTTPS://Example.com:443/"),
         ("[https://example.com@other.example.net/](https://other.example.net/)", "https://example.com@other.example.net/（other.example.net）"),
         ("https://bücher.example/a", "https://bücher.example/a"),
+        ("[example．com](https://other.example.net/)", "example．com（other.example.net）"),
+        ("[example。com](https://other.example.net/)", "example。com（other.example.net）"),
+        ("[ｅｘａｍｐｌｅ.ｃｏｍ](https://other.example.net/)", "ｅｘａｍｐｌｅ.ｃｏｍ（other.example.net）"),
+        ("[example\u{200B}.com](https://other.example.net/)", "example\u{200B}.com（other.example.net）"),
+        ("[ехамрlе.сом](https://other.example.net/)", "ехамрlе.сом（other.example.net）"),
+        ("[example．com](https://example.com/) [bücher.example](https://bücher.example/)", "example．com bücher.example"),
+        ("[https://example.com。次の案内](https://example.com/)（参考）", "https://example.com。次の案内（参考）"),
+        ("[example.comを見る。次へ](https://example.com/)", "example.comを見る。次へ"),
     ]) func aLinkThatNamesAnotherHostShowsItsOwn(markdown: String, shown: String) throws {
         var a = try AttributedString(markdown: markdown, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
         Linkify.apply(to: &a) { _ in false }
