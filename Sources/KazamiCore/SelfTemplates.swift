@@ -21,7 +21,7 @@ The run only reads and proposes. This script is the only writer: suggestion bubb
 (.kazami/self/ledger.json) and the update notes (shared/kazami-update-notes.md). The run itself writes only its
 lines in the journal.
 """
-import collections, contextlib, datetime, fcntl, glob, hashlib, importlib.machinery, importlib.util, json, os, re, sys, unicodedata, uuid
+import collections, contextlib, datetime, difflib, fcntl, glob, hashlib, importlib.machinery, importlib.util, json, os, re, sys, unicodedata, uuid
 
 sys.dont_write_bytecode = True
 _loader = importlib.machinery.SourceFileLoader("kazami_patrol", os.path.join(os.path.dirname(os.path.realpath(__file__)), "kazami-patrol"))
@@ -55,6 +55,8 @@ FAMILIES = ("haiku", "sonnet", "opus", "fable")
 # Why less than kazami.json takes: a name the run made up would keep the child from starting, and is shown in the bubble.
 MODEL = re.compile(r"(%s|claude-[A-Za-z0-9._-]{1,50})(\[1m\])?" % "|".join(FAMILIES))
 QUOTE = 6
+# Shorter than QUOTE, so that it is no evidence by itself.
+QUOTED = "（引用）"
 EDITS = 8
 EDIT_LIMIT = 3000
 ADDED_LIMIT = 1500
@@ -177,6 +179,17 @@ def sentences(text):
     return collections.Counter(filter(None, (part.strip(" \t-・") for part in re.split(r"[\n。]", text or ""))))
 
 
+def put(path, before, after):
+    """The lines that are new, changed or moved in after, each run of them under the file and the heading it stands in."""
+    old, new, out = (before or "").split("\n"), (after or "").split("\n"), []
+    for kind, _, _, start, end in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        lines = [l for l in new[start:end] if l.strip()]
+        if kind in ("insert", "replace") and lines:
+            heading = next((l.strip() for l in reversed(new[:start]) if l.startswith("#")), "")
+            out += ["[%s%s]" % (path, " の「%s」" % short(heading, 40) if heading else "")] + lines
+    return "\n".join(out)
+
+
 def step(e, after, back=False):
     """Makes one edit in after, and returns it so that it can be found, done and undone exactly.
     back is for text that was in the home before, which goes back as it was, however long."""
@@ -250,7 +263,7 @@ def plan(edits, own=(), back=False):
             if ("(%s)" % os.path.basename(path) in (index or "")) != (after[path] is not None):
                 raise ValueError("%s を作る・消すなら、%s の行も同じ edits で足す・消す" % (path, INDEX))
     now = sum(always_read().values())
-    return {"steps": steps, "after": after, "gone": gone, "added": added, "size": {"before": now, "change": sum(always_read(after).values()) - now},
+    return {"steps": steps, "after": after, "put": "\n".join(filter(None, (put(p, before[p], after[p]) for p in after))), "gone": gone, "added": added, "size": {"before": now, "change": sum(always_read(after).values()) - now},
             "all": sum(len(after[p] or "") - len(before[p] or "") for p in after)}
 
 
@@ -353,10 +366,17 @@ def woke(e):
     return not any(b.get("type") == "tool_result" or str(b.get("text")).startswith("<system-reminder>") for b in blocks)
 
 
+def modified(path):
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return 0
+
+
 def newest_lines(paths, cut):
     """The lines of these files, the newest file first and READ_LIMIT bytes in all. cut gets the files that were not read whole."""
     left = READ_LIMIT
-    for path in sorted(paths, key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0, reverse=True):
+    for path in sorted(paths, key=modified, reverse=True):
         try:
             with open(path, "rb") as f:
                 size = os.fstat(f.fileno()).st_size
@@ -382,7 +402,7 @@ def newest_lines(paths, cut):
 def spent(paths, start):
     """The tokens, the models and the wake-ups in these transcripts since start, when the first of it was, and whether some was left out."""
     total, models, wakes, replies, first, cut = collections.Counter(), set(), set(), set(), None, []
-    recent = [p for p in paths if os.path.exists(p) and os.path.getmtime(p) >= start.timestamp()]
+    recent = [p for p in paths if modified(p) >= start.timestamp()]
     for line in newest_lines(recent, cut):
         try:
             e = json.loads(line)
@@ -447,7 +467,7 @@ def usage(ledger, now):
         entries = [e for e in ledger["entries"] if (e.get("setting") or {}).get("agent") == name]
         start = max([now - WEEK] + [when(e["appliedAt"]) for e in entries if e.get("appliedAt")])
         subs = [s for p in known.get(name, []) for s in glob.glob(os.path.join(glob.escape(os.path.splitext(p)[0]), "subagents", "*.jsonl"))
-                if os.path.exists(s) and os.path.getmtime(s) >= start.timestamp()]
+                if modified(s) >= start.timestamp()]
         own, below = spent(known.get(name, []), start), spent(subs, start)
         if not own[0] and not below[0]:
             continue
@@ -468,18 +488,30 @@ def usage(ledger, now):
 
 
 def own_words(text):
-    """The text without the lines it quotes: Markdown quotes and code blocks, where someone else's words or a log go."""
-    kept, fence = [], None
-    for line in text.split("\n"):
-        mark = re.match(r"\s*(`{3,}|~{3,})", line)
-        if fence:
-            if mark and mark.group(1).startswith(fence) and not line.strip().strip(fence[0]):
-                fence = None
-        elif mark:
+    """The text with QUOTED in place of Markdown quotes and code blocks, where someone else's words or a log go. Empty when nothing else is left."""
+    kept, lines, i = [], text.split("\n"), 0
+    while i < len(lines):
+        end, mark = i, re.match(r"\s*(`{3,}|~{3,})(.*)", lines[i])
+        if mark and not (mark.group(1)[0] == "`" and "`" in mark.group(2)):
             fence = mark.group(1)
-        elif not re.match(r"\s*[>＞]", line):
-            kept.append(line)
-    return "\n".join(kept).strip()
+            closing = next((n for n in range(i + 1, len(lines)) if lines[n].strip().startswith(fence) and not lines[n].strip().strip(fence[0])), None)
+            # Why look at what follows the mark: 「```json で返すのはやめて」 opens no block, and one that is not closed goes on to the end.
+            if closing is not None:
+                end = closing + 1
+            elif re.fullmatch(r"[A-Za-z0-9_+.#-]*", mark.group(2).strip()):
+                end = len(lines)
+        elif re.match(r"\s*(>>>|＞＞＞)", lines[i]):
+            # As in Slack, where three of them quote all that follows.
+            end = len(lines)
+        elif re.match(r"\s*[>＞]", lines[i]):
+            end = i + 1
+        if end == i:
+            kept.append(lines[i])
+            i += 1
+        else:
+            kept += [] if kept[-1:] == [QUOTED] else [QUOTED]
+            i = end
+    return "\n".join(kept).strip() if any(l.strip() and l != QUOTED for l in kept) else ""
 
 
 def said(raw):
@@ -718,24 +750,23 @@ def tokens(run):
     total, seen = {}, set()
     folders = {os.path.dirname(p) for p in load("windows.json", [])}
     for path in [p for d in folders for p in glob.glob(os.path.join(glob.escape(d), "*", "subagents", "*.jsonl"))]:
-        try:
-            if os.path.getmtime(path) < when(run["at"]).timestamp():
-                continue
-        except OSError:
+        if modified(path) < when(run["at"]).timestamp():
             continue
-        if not any("--run " + run["id"] in line for line in newest_lines([path], [])):
-            continue
+        mine, used = False, {}
         for line in newest_lines([path], []):
+            mine = mine or "--run " + run["id"] in line
             try:
                 m = json.loads(line).get("message")
             except (ValueError, AttributeError):
                 continue
             # Why once per message: each block of a reply is a line of its own with the same usage.
             if isinstance(m, dict) and isinstance(m.get("usage"), dict) and m.get("id") not in seen:
-                seen.add(m.get("id"))
-                for name, key in (("input", "input_tokens"), ("cacheWrite", "cache_creation_input_tokens"),
-                                  ("cacheRead", "cache_read_input_tokens"), ("output", "output_tokens")):
-                    total[name] = total.get(name, 0) + (m["usage"].get(key) or 0)
+                used.setdefault(m.get("id"), m["usage"])
+        for message, usage in used.items() if mine else []:
+            seen.add(message)
+            for name, key in (("input", "input_tokens"), ("cacheWrite", "cache_creation_input_tokens"),
+                              ("cacheRead", "cache_read_input_tokens"), ("output", "output_tokens")):
+                total[name] = total.get(name, 0) + (usage.get(key) or 0)
     return total or None
 
 
@@ -969,7 +1000,7 @@ INSTRUCTIONS = """[kazami heartbeat] 自己改善 %(now)s。あなたは見回�
 ```
 - `evidence` は、%(user)s本人の言葉の u が1つ以上か、実際の失敗の j が2つ以上。引用は%(quote)d字以上。「貼り付け」の u、他人の文を写した j、推測は使わない。`changes` には、済んだと分かる j が要る
 - `reduce` の `evidence` は、消す文 {"file": "CLAUDE.md", "quote": "決まりの文"} と、要らないと分かるもの: 残す同じ意味の文、u、j、その文を足して「効いた」提案の番号 {"entry": 3}（最後の場面から%(quiet)d日たったもの）のどれか
-- 記憶を作る・消す `edits` には MEMORY.md の行も入れる
+- 記憶を作る・消す `edits` には MEMORY.md の行も入れる。足す文は合わせて1400字まで
 - `action` には、取り消せないことと外に出ることを必ず書き、終わりに（取り消せない）（外に出る）（取り消せない・外に出る）のどれかを付ける（字数外）
 - 最後の発言は、候補を出したら「書いた」、無ければ `%(ok)s`、断られたら「断った」の1語だけ"""
 
@@ -1195,9 +1226,11 @@ def weighed(c, made, earlier, about_rules, ledger, now):
         return found
     p = plan(edits, own, back)
     gone, added = [(f, s) for f in p["gone"] for s in p["gone"][f]], [s for f in p["added"] for s in p["added"][f]]
-    adds = "\n".join("%s: %s" % (f, s) for f in p["added"] for s in p["added"][f])
+    adds = p["put"]
+    if not adds and not gone and not back:
+        raise ValueError("edits で変わる文が無い")
     if len(adds) > ADDED_LIMIT and not back:
-        raise ValueError("足す・書き換えたあとの文が%d字ある。吹き出しに全部出せる%d字までにするか、提案を分ける" % (len(adds), ADDED_LIMIT))
+        raise ValueError("足す・書き換えたあとの行が、ファイル名と見出しを入れて%d字ある。吹き出しに全部出せる%d字までにするか、提案を分ける" % (len(adds), ADDED_LIMIT))
     if SECRET.search("\n".join(added)):
         raise ValueError("edits に、秘密の値かもしれない文字列がある。書かずに言い換える")
     if OWN_RULES.search("\n".join(s for _, s in gone)):
@@ -1223,7 +1256,7 @@ def weighed(c, made, earlier, about_rules, ledger, now):
         if strangers:
             raise ValueError("消す文は、台帳の %s が足した決まりではない（または、足した文の記録が無い）" % strangers[0])
         found.update(rules=rules, reduce="duplicate" if True in left else "stale")
-    found.update(edits=p["steps"], size=p["size"], added=added, guarded=any(SAFETY.search(s) for s in added),
+    found.update(edits=p["steps"], size=p["size"], added=added, guarded=bool(SAFETY.search(adds)),
                  adds=adds if len(adds) <= ADDED_LIMIT else "%s…（前にあった文に戻す。ほか%d字）" % (adds[:ADDED_LIMIT], len(adds) - ADDED_LIMIT), gone=[{"file": f, "text": short(s, 40)} for f, s in gone][:20],
                  loosens=any(SAFETY.search(s) or LIMITS.search(s) for _, s in gone))
     return found
@@ -1242,7 +1275,7 @@ def proposal_text(c):
     if c["adds"]:
         # Why a code block: a link or a comment in it would hide what the file is going to say.
         fence = "`" * max([3] + [len(run) + 1 for run in re.findall(r"`+", c["adds"])])
-        text += "\n足す・書き換えたあとの文:\n%s\n%s\n%s" % (fence, c["adds"], fence)
+        text += "\n足す・動かす・書き換えたあとの行:\n%s\n%s\n%s" % (fence, c["adds"], fence)
     if c["guarded"]:
         text += "\n注意: 確認・送信・削除・許可などに関わる文が入る。上の文を読んでから答える"
     if c["setting"]:

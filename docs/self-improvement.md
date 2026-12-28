@@ -7,7 +7,8 @@ nothing itself. 効率化の巡回 is about your work; this is about Kazami's.
 
 `bin/kazami-self` does everything but the thinking. It picks your own words out of kazami-agent's
 transcript and the "request → what I did" lines in `journal/`, and gives them to one subagent. Text you
-paste on its own is marked, because nobody can tell whose it is, and is not enough for a proposal.
+paste on its own is marked, because nobody can tell whose it is, and is not enough for a proposal. Quotes (`>`)
+and code blocks in your message are left out and leave a mark; a message that is only a quote counts as a paste.
 What the subagent returns is saved only when every quote is really there, nothing looks like a
 secret, there is a way to undo the change, and the proposal does not touch the loop's own limits. A
 proposal that seems to widen what Kazami does without asking says so in its bubble.
@@ -35,8 +36,8 @@ bubble says that the change in size is not counted.
   or changed, unless an earlier proposal put it in and is taken back. Taking out another limit (「だけ」,
   「しない」) puts the note about asking less in the bubble. The script knows them by their words, so an unusual wording can slip through. The bubble
   shows the start of what goes.
-- The bubble shows every sentence the edits put in, as it will stand in the file, and says so when one is about
-  asking first, sending, deleting or permissions. Edits that put in more than 1500 characters are sent back,
+- The bubble shows every line the edits put in, change or move, with its file and heading, and says so when one is
+  about asking first, sending, deleting or permissions. More than 1500 characters of this are sent back,
   except those that put earlier text back; of a long one the bubble shows the start.
 - A file that is a link, or is in a linked folder, is not edited, since the change would land somewhere else.
 - The headings and imports that Kazami looks for in `CLAUDE.md` stay, or it would write those sections again.

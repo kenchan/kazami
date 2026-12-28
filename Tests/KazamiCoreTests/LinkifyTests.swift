@@ -55,6 +55,8 @@ import Testing
         ("https://bücher.example/a", "https://bücher.example/a"),
         ("[example．com](https://other.example.net/)", "example．com（other.example.net）"),
         ("[example。com](https://other.example.net/)", "example。com（other.example.net）"),
+        ("[example‧com](https://other.example.net/) [example︒com](https://other.example.net/)", "example‧com（other.example.net） example︒com（other.example.net）"),
+        ("[Slack・Teams](https://example.com/)", "Slack・Teams"),
         ("[ｅｘａｍｐｌｅ.ｃｏｍ](https://other.example.net/)", "ｅｘａｍｐｌｅ.ｃｏｍ（other.example.net）"),
         ("[example\u{200B}.com](https://other.example.net/)", "example\u{200B}.com（other.example.net）"),
         ("[ехамрlе.сом](https://other.example.net/)", "ехамрlе.сом（other.example.net）"),

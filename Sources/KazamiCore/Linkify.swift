@@ -131,7 +131,7 @@ public enum Linkify {
             let kind = scalar.properties.generalCategory
             if scalar.properties.isDefaultIgnorableCodePoint || kind == .format || kind == .nonspacingMark || kind == .enclosingMark { continue }
             let plain = String(scalar).precomposedStringWithCompatibilityMapping
-            if scalar == "ꓸ" || plain == "." {
+            if "ꓸ‧·ㆍ".unicodeScalars.contains(scalar) || plain == "." {
                 read += "."
             } else if !scalar.isASCII, plain == "-" || plain.unicodeScalars.allSatisfy({ $0.isASCII && CharacterSet.alphanumerics.contains($0) }) {
                 read += plain
@@ -140,7 +140,7 @@ public enum Linkify {
             }
         }
         // Why only between such letters: elsewhere it ends a Japanese sentence.
-        return read.replacingOccurrences(of: #"(?<=[\p{Latin}\p{Cyrillic}\p{Greek}0-9_-])[。｡](?=[\p{Latin}\p{Cyrillic}\p{Greek}0-9])"#, with: ".", options: .regularExpression)
+        return read.replacingOccurrences(of: #"(?<=[\p{Latin}\p{Cyrillic}\p{Greek}0-9_-])[。｡︒](?=[\p{Latin}\p{Cyrillic}\p{Greek}0-9])"#, with: ".", options: .regularExpression)
     }
 
     // Why not the host of a text with an @: a reader takes what is before it for the host.
