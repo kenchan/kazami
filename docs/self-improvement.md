@@ -7,7 +7,8 @@ nothing itself. 効率化の巡回 is about your work; this is about Kazami's.
 
 `bin/kazami-self` does everything but the thinking. It picks your own words out of kazami-agent's
 transcript and the "request → what I did" lines in `journal/`, and gives them to one subagent. Text you
-paste on its own is marked, because nobody can tell whose it is, and is not enough for a proposal.
+paste on its own is marked, because nobody can tell whose it is, and is not enough for a proposal. Quotes (`>`)
+and code blocks in your message are left out and leave a mark; a message that is only a quote counts as a paste.
 What the subagent returns is saved only when every quote is really there, nothing looks like a
 secret, there is a way to undo the change, and the proposal does not touch the loop's own limits. A
 proposal that seems to widen what Kazami does without asking says so in its bubble.
@@ -35,6 +36,10 @@ bubble says that the change in size is not counted.
   or changed, unless an earlier proposal put it in and is taken back. Taking out another limit (「だけ」,
   「しない」) puts the note about asking less in the bubble. The script knows them by their words, so an unusual wording can slip through. The bubble
   shows the start of what goes.
+- The bubble shows every line the edits put in, change or move, with its file and heading, and says so when one is
+  about asking first, sending, deleting or permissions. More than 1500 characters of this are sent back,
+  except those that put earlier text back; of a long one the bubble shows the start.
+- A file that is a link, or is in a linked folder, is not edited, since the change would land somewhere else.
 - The headings and imports that Kazami looks for in `CLAUDE.md` stay, or it would write those sections again.
 - The edits are kept in the ledger. The window agent reads them with `bin/kazami-self edits <number>`
   after 「やって」, and the next run sees whether the files say what was proposed. If the mistake comes back
@@ -45,7 +50,8 @@ bubble says that the change in size is not counted.
 The material has one line for each patrol child: its model, its subagents' model and its auto-compact
 window, the tokens it and its subagents used, how often it woke up and started a subagent, and how many
 suggestions it made and you declined. The script counts them from the transcripts, over the last 7 days or
-since the last change to that child, and says from when. It knows a child's transcript once it has seen the child run. The settings are those
+since the last change to that child, and says from when. It reads at most the newest 256 MB of the child's and
+of its subagents' transcripts, and says when some was left out. It knows a child's transcript once it has seen the child run. The settings are those
 in `kazami.json` and the defaults, which a child started before a change does not have yet; the models in brackets are the ones that ran.
 
 A proposal may change these settings, up or down ([Patrols](patrols.md#models-and-context)). Nothing
