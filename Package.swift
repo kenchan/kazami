@@ -5,7 +5,8 @@ let package = Package(
     name: "Kazami",
     platforms: [.macOS(.v14)],
     targets: [
-        .target(name: "KazamiCore"),
+        // Why not .copy: the app would need the resource bundle next to its program, and stops without it.
+        .target(name: "KazamiCore", resources: [.embedInCode("Python/kazami-watch.py")]),
         .target(name: "KazamiArt", dependencies: ["KazamiCore"]),
         .executableTarget(name: "Kazami", dependencies: ["KazamiCore", "KazamiArt"]),
         .executableTarget(name: "kazami-art", dependencies: ["KazamiArt"]),

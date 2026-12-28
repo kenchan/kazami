@@ -6,6 +6,11 @@
 macOS 26 SDK even when they have a newer one, since the macOS 27 SDK needs a part of Xcode.
 Set `SDKROOT` to choose another.
 
+The source of `bin/kazami-watch` is `Sources/KazamiCore/Python/kazami-watch.py`. The build puts it into the program, and Kazami
+fills in `__KINDS__`, `__LOG__` and `__UNSET__` when it writes the script to a home, so the file does not run as it is.
+It fills them in wherever they stand, so do not name them in a comment. Keep `#!` on the first line.
+The other scripts are still strings in Swift.
+
 `make test` also runs `Tests/python/kazami_watch.py`, which calls the functions of `bin/kazami-watch` in one Python process.
 To run only that, give it a folder that has the scripts. It works on a copy of them:
 
