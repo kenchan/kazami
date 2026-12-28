@@ -6,6 +6,16 @@
 macOS 26 SDK even when they have a newer one, since the macOS 27 SDK needs a part of Xcode.
 Set `SDKROOT` to choose another.
 
+`make test` also runs `Tests/python/kazami_watch.py`, which calls the functions of `bin/kazami-watch` in one Python process.
+To run only that, give it a folder that has the scripts. It works on a copy of them:
+
+```sh
+/usr/bin/python3 Tests/python/kazami_watch.py ~/kazami/bin
+```
+
+The scripts in a home are those of the installed Kazami. For the ones in your checkout, use `swift test --filter WatchFunctionTests`
+with the flags of `make test`.
+
 ## Merge and install
 
 `scripts/install-app` merges reviewed pull requests, updates `main`, runs `make test` and
