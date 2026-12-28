@@ -415,6 +415,13 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
         #expect(!bubble.text.contains("キー") && bubble.text.hasSuffix("https://example.com/1") && bubble.fresh == true)
     }
 
+    @Test func aRunAskedForByHandLooksAlsoOutsideTheHours() throws {
+        let rig = try Rig()
+        defer { rig.done() }
+        try rig.turnedOn()
+        #expect(try rig.run(["task", "slack", "手動"], at: "2026-12-26T10:00:00").out.contains("--run "))
+    }
+
     @Test func theChildGetsItsJobsAndSaysThatItsToolsFail() throws {
         let rig = try Rig()
         defer { rig.done() }

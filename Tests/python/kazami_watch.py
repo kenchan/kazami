@@ -10,22 +10,33 @@ import contextlib, datetime, glob, importlib.machinery, importlib.util, io, json
 NOON = "2026-12-23T10:00:00"
 FOUND = "急ぐのは1件。\nA さんが相談のチャンネルで日程の返事を求めている https://example.com/1\nキー: https://example.com/1\nやること: 下書き"
 watch = None
+home = None
 
 
 def load(source):
-    global watch
+    global watch, home
     home = os.path.realpath(tempfile.mkdtemp(prefix="kazami-watch-functions-"))
-    unittest.addModuleCleanup(shutil.rmtree, home)
     os.mkdir(os.path.join(home, "bin"))
     for name in ("kazami-watch", "kazami-patrol"):
         shutil.copy(os.path.join(source, name), os.path.join(home, "bin", name))
     loader = importlib.machinery.SourceFileLoader("kazami_watch", os.path.join(home, "bin", "kazami-watch"))
     watch = importlib.util.module_from_spec(importlib.util.spec_from_loader("kazami_watch", loader))
     loader.exec_module(watch)
+    if not watch.HOME == watch.patrol.HOME == home:
+        raise RuntimeError("the script works in %s, and the tests would empty it" % watch.HOME)
 
 
 def setUpModule():
-    load(SOURCE)
+    try:
+        load(SOURCE)
+    except BaseException:
+        tearDownModule()
+        raise
+
+
+# Why not addModuleCleanup: Python 3.9 runs those only in a module that has a tearDownModule.
+def tearDownModule():
+    shutil.rmtree(home)
 
 
 class WatchCase(unittest.TestCase):
@@ -45,7 +56,7 @@ class WatchCase(unittest.TestCase):
     def put(self, id="slack", schedule="weekdays every 15m 09:00-19:00", enabled=True, steps="- 検索の道具"):
         os.makedirs(watch.FOLDER, exist_ok=True)
         with open(os.path.join(watch.FOLDER, id + ".md"), "w", encoding="utf-8") as f:
-            f.write("---\ntitle: %s\nschedule: %s\nenabled: %s\n---\n%s\n" % (id, schedule, "true" if enabled else "false", steps))
+            f.write("---\ntitle: %s の見張り\nschedule: %s\nenabled: %s\n---\n%s\n" % (id, schedule, "true" if enabled else "false", steps))
 
     def said(self, function, *args):
         out = io.StringIO()
@@ -103,7 +114,7 @@ class Files(WatchCase):
         self.at(NOON)
         self.assertIn("見張り slack", self.said(watch.crons))
         listed = self.said(watch.listing)
-        for part in ("動かない: watches/broken.md", "動かない: 時刻は", "slack（slack）: 入っている"):
+        for part in ("動かない: watches/broken.md", "動かない: 時刻は", "slack（slack の見張り）: 入っている"):
             self.assertIn(part, listed)
 
     def test_asking_for_a_run_while_one_goes_on_says_so(self):
