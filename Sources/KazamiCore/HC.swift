@@ -218,7 +218,7 @@ public struct HCClient: Sendable {
     }
 
     public func send(_ terminal: String, text: String) async throws {
-        _ = try await run(hcPath, ["send", "--json", terminal, text])
+        _ = try await run(hcPath, ["send", "--json", "--", terminal, text])
     }
 
     /// Shows the agent's own terminal in Herdr, so its sub-agents list under it, and
