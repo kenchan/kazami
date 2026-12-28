@@ -55,11 +55,12 @@ private struct Rig {
         return calls().filter { !$0.hasPrefix("ls") && !$0.hasPrefix("get") }
     }
 
+    /// Starts the script itself, as the agents do, so that its first line and its mode count.
     @discardableResult
     func run(_ args: [String], stdin: String = "", at time: String = "2026-12-23T10:00:00", script: String = Templates.watchScriptPath) throws -> (out: String, status: Int32) {
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        p.arguments = [home.url.appendingPathComponent(script).path] + args
+        p.executableURL = home.url.appendingPathComponent(script)
+        p.arguments = args
         p.environment = ["PATH": "\(bin.path):/usr/bin:/bin", "HC_TERMINAL_ID": "w1", "KAZAMI_PATROL_NOW": time, "HOME": home.url.path]
         let input = Pipe(), output = Pipe()
         p.standardInput = input

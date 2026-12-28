@@ -261,7 +261,7 @@ private struct Rig {
     }
 
     @Test func theScriptsDoNotDependOnThePython3OfTheUsersPath() {
-        for script in [Templates.patrolScript(), Templates.childScript, Templates.selfScript, Templates.restartScript] {
+        for script in [Templates.patrolScript(), Templates.childScript, Templates.selfScript, Templates.restartScript, Templates.watchScript] {
             #expect(script.hasPrefix("#!/usr/bin/python3\n"))
         }
     }

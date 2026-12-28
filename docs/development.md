@@ -8,6 +8,7 @@ Set `SDKROOT` to choose another.
 
 The source of `bin/kazami-watch` is `Sources/KazamiCore/Python/kazami-watch.py`. The build puts it into the program, and Kazami
 fills in `__KINDS__`, `__LOG__` and `__UNSET__` when it writes the script to a home, so the file does not run as it is.
+It fills them in wherever they stand, so do not name them in a comment. Keep `#!` on the first line.
 The other scripts are still strings in Swift.
 
 `make test` also runs `Tests/python/kazami_watch.py`, which calls the functions of `bin/kazami-watch` in one Python process.
