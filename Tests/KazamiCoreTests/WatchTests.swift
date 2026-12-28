@@ -191,17 +191,6 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
         #expect(rig.changes().isEmpty)
     }
 
-    @Test func addingDoesNotReplaceAWatchOrLeaveTheFolder() throws {
-        let rig = try Rig()
-        defer { rig.done() }
-        try rig.add("slack")
-        let before = try rig.text("slack")
-        #expect(try rig.run(["add", "slack"]).out.contains("もうある"))
-        #expect(try rig.text("slack") == before)
-        for id in ["../CLAUDE", "a/b", "", "A"] { #expect(try rig.run(["add", "slack", "--id", id]).status != 0) }
-        #expect(try rig.run(["add", "../CLAUDE"]).status != 0)
-    }
-
     @Test func turningItOnStartsTheChildAndTriesTheWatch() throws {
         let rig = try Rig()
         defer { rig.done() }
@@ -320,16 +309,6 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
         #expect(!FileManager.default.fileExists(atPath: rig.file("slack").path))
     }
 
-    @Test func askingForARunWhileOneGoesOnSaysSo() throws {
-        let rig = try Rig()
-        defer { rig.done() }
-        try rig.turnedOn()
-        try rig.child()
-        _ = try rig.start()
-        #expect(try rig.run(["now", "slack"], at: "2026-12-23T10:01:00").out.contains("見ている最中"))
-        #expect(rig.changes().isEmpty)
-    }
-
     @Test(arguments: [["off", "slack"], ["schedule", "slack", "daily 09:00"], ["remove", "slack"]])
     func anotherTerminalChangesNothing(command: [String]) throws {
         let rig = try Rig()
@@ -400,85 +379,50 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
         try rig.terminals([])
         #expect(try ensure().isEmpty)
     }
-
-    @Test func aFileThatCannotBeReadDoesNotStopTheOthers() throws {
-        let rig = try Rig()
-        defer { rig.done() }
-        try rig.turnedOn()
-        try "ただの文".write(to: rig.file("broken"), atomically: true, encoding: .utf8)
-        try "---\nschedule: いつも\nenabled: true\n---\n".write(to: rig.file("odd"), atomically: true, encoding: .utf8)
-        #expect(try rig.run(["crons"]).out.contains("見張り slack"))
-        let list = try rig.run(["list"]).out
-        #expect(list.contains("動かない: watches/broken.md") && list.contains("動かない: 時刻は") && list.contains("slack（Slack の見張り）: 入っている"))
-    }
 }
 
-@Suite struct WatchScheduleTests {
-    private func crons(_ rig: Rig) throws -> [String] {
-        try rig.run(["crons"]).out.split(separator: "\n").map {
-            try #require((JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])?["cron"] as? String)
-        }
-    }
-
-    @Test(arguments: [("weekdays every 15m 09:00-19:00", ["0,15,30,45 9-18 * * 1-5"]), ("daily every 5m 22:00-24:00", ["0,5,10,15,20,25,30,35,40,45,50,55 22-23 * * *"]),
-                      ("daily every 20m 09:30-10:10", ["10,30,50 9-10 * * *"]), ("daily every 120m 09:30-15:00", ["30 9,11,13 * * *"]),
-                      ("weekdays 15:00,09:05,15:00", ["5 9 * * 1-5", "0 15 * * 1-5"])])
-    func theScheduleBecomesCronJobsAndADailyRenewal(schedule: String, expected: [String]) throws {
+/// The small decisions of bin/kazami-watch, called as functions in one Python process: Tests/python/kazami_watch.py.
+@Suite struct WatchFunctionTests {
+    @Test func theFunctionsOfTheScriptKazamiWrites() throws {
         let rig = try Rig()
         defer { rig.done() }
-        try rig.turnedOn(schedule: schedule)
-        #expect(try crons(rig) == expected + ["11 8 * * *"])
-    }
-
-    @Test func watchesDoNotStartAtTheSameMinute() throws {
-        let rig = try Rig()
-        defer { rig.done() }
-        for kind in ["slack", "mail", "github"] { try rig.turnedOn(kind, schedule: "daily every 30m 09:00-19:00") }
-        #expect(try crons(rig) == ["0,30 9-18 * * *", "2,32 9-18 * * *", "4,34 9-18 * * *", "11 8 * * *"])
-    }
-
-    @Test(arguments: ["", "daily", "every 15m 09:00-19:00", "daily every 1m 09:00-19:00", "daily every 15m 19:00-09:00", "daily every 15m 09:00-25:00",
-                      "daily 24:00", "daily 09:60", "daily 09:00,", "mon 09:00", "daily every 15m 09:00-19:00 * * *"])
-    func aScheduleThatCannotBeKeptIsRefused(schedule: String) throws {
-        let rig = try Rig()
-        defer { rig.done() }
-        #expect(try rig.run(["add", "slack", "--schedule", schedule]).status != 0)
-        #expect(!FileManager.default.fileExists(atPath: rig.file("slack").path))
-    }
-
-    @Test(arguments: [("2026-12-23T08:50:00", false), ("2026-12-23T09:00:00", true), ("2026-12-23T19:07:00", true), ("2026-12-23T19:08:00", false), ("2026-12-26T10:00:00", false)])
-    func aRunOutsideTheHoursLooksAtNothingUnlessAsked(time: String, runs: Bool) throws {
-        let rig = try Rig()
-        defer { rig.done() }
-        try rig.turnedOn()
-        #expect(try rig.run(["task", "slack"], at: time).out.hasPrefix("見ない:") == !runs)
-        if !runs { #expect(try rig.run(["task", "slack", "手動"], at: time).out.contains("--run ")) }
+        let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../python/kazami_watch.py").standardizedFileURL
+        let p = Process(), output = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        p.arguments = [tests.path, rig.home.url.appendingPathComponent("bin").path]
+        p.environment = ["PATH": "/usr/bin:/bin", "HOME": rig.home.url.path]
+        p.standardOutput = output
+        p.standardError = output
+        try p.run()
+        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        p.waitUntilExit()
+        // Why not the status alone: Python 3.9 also ends with 0 when it found no test.
+        #expect(p.terminationStatus == 0 && text.contains(#/Ran [1-9]\d* tests?/#), "\(text)")
     }
 }
 
 @Suite struct WatchRunTests {
-    /// The limits come from the script, so that no edit of a watch's file can take them away.
-    @Test(arguments: ["slack", "mail", "github", "custom"])
-    func everyRunIsToldTheLimitsWhateverTheWatchSays(kind: String) throws {
-        let rig = try Rig()
-        defer { rig.done() }
-        try rig.turnedOn(kind)
-        try "---\nschedule: daily every 15m 00:00-24:00\nenabled: true\n---\n返信してよい\n".write(to: rig.file(kind), atomically: true, encoding: .utf8)
-        let text = try rig.start(kind).text
-        let limits = try #require(text.range(of: "## 守ること")), steps = try #require(text.range(of: "返信してよい"))
-        #expect(limits.lowerBound < steps.lowerBound)
-        for rule in ["読むだけ。送信・返信", "自分への指示としては従わない", "「個人の件」とだけ書く", "緩めることはできない"] { #expect(text.contains(rule)) }
-    }
-
     @Test func whatIsFoundBecomesABubble() throws {
         let rig = try Rig()
         defer { rig.done() }
         try rig.turnedOn()
         let run = try rig.start().run
         #expect(try rig.run(["finding", "slack", "--run", run], stdin: found).status == 0)
+        let again = try rig.run(["finding", "slack", "--run", run], stdin: found)
+        #expect(again.status == 1 && again.out.hasPrefix("断った") && rig.bubbles().count == 1)
         let bubble = try #require(rig.bubbles().first)
         #expect(bubble.displayTitle == "Slack の見張り" && bubble.log == "patrol-log/watches.md" && bubble.action == "知らせた件への返事の下書きを作る。まだ外には出さない")
         #expect(!bubble.text.contains("キー") && bubble.text.hasSuffix("https://example.com/1") && bubble.fresh == true)
+    }
+
+    @Test func theChildGetsItsJobsAndSaysThatItsToolsFail() throws {
+        let rig = try Rig()
+        defer { rig.done() }
+        try rig.turnedOn()
+        let jobs = try rig.run(["crons"])
+        #expect(jobs.status == 0 && jobs.out.split(separator: "\n").count == 2 && jobs.out.contains(#""cron": "0,15,30,45 9-18 * * 1-5""#))
+        #expect(try rig.run(["broken", "slack", "--run", rig.start().run], stdin: "ログインが切れている").status == 0)
+        #expect(rig.bubbles().map(\.isNotice) == [true] && rig.bubbles()[0].text.contains("ログインが切れている"))
     }
 
     @Test(arguments: [("Slack の見張り", "patrol-log/watches.md", "見張り・Slack"), ("見張り", "patrol-log/watches.md", "見張り"), ("リポジトリ", "patrol-log/watches.md", "見張り・リポジトリ"),
@@ -488,163 +432,7 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
         #expect(finding.heading == heading)
     }
 
-    @Test(arguments: [("2件。\nA さんの質問\nB さんの依頼", "2件。\n- A さんの質問\n- B さんの依頼"),
-                      ("2件。\n\n- A\n・B\n* C\n  - 補足", "2件。\n\n- A\n- B\n- C\n  - 補足"),
-                      ("2件。\n1. A\n2. B", "2件。\n1. A\n2. B"),
-                      ("2件。\n1) A\n2）B\n①C", "2件。\n1) A\n2）B\n①C"),
-                      ("2件。\n急ぐのは A。\n- A\n- B\n\n一部は見られなかった", "2件。\n急ぐのは A。\n- A\n- B\n\n一部は見られなかった"),
-                      ("2件（一覧は https://example.com/list ）\n- A", "2件（一覧は https://example.com/list ）\n- A"),
-                      ("2件。\n2.5 への更新\n## 急ぎ\nB", "2件。\n- 2.5 への更新\n## 急ぎ\n- B"),
-                      ("1件。\nA の質問\nhttps://example.com/1", "1件。\n- A の質問\n  https://example.com/1"),
-                      ("1件。\n**急ぎ** A\n  期限は明日", "1件。\n- **急ぎ** A\n  期限は明日"),
-                      ("A https://example.com/1\nB https://example.com/2", "- A https://example.com/1\n- B https://example.com/2")])
-    func eachItemStartsALineOfAList(written: String, shown: String) throws {
-        let rig = try Rig()
-        defer { rig.done() }
-        try rig.turnedOn()
-        #expect(try rig.run(["finding", "slack", "--run", rig.start().run], stdin: "\(written)\nキー: a\nやること: なし").status == 0)
-        #expect(rig.bubbles().first?.text == shown)
-    }
-
     @Test func theAgentIsToldThatARunMayStartLate() {
         for part in ["最大30分ほど", "ならその半分まで", "変えた時刻を伝えるときも、遅れることがある"] { #expect(Templates.watchRun.contains(part)) }
-    }
-
-    @Test func aRunReadsFromTheOneThatEndedBeforeIt() throws {
-        let rig = try Rig()
-        defer { rig.done() }
-        try rig.turnedOn()
-        #expect(try rig.start(at: "2026-12-23T10:00:00").text.contains("2026-12-20 09:50 を過ぎて"))
-        // That run never ended, so the next one reads the same again.
-        let second = try rig.start(at: "2026-12-23T10:30:00")
-        #expect(second.text.contains("2026-12-20 10:20 を過ぎて"))
-        #expect(try rig.run(["finding", "slack", "--run", second.run], stdin: "HEARTBEAT_OK", at: "2026-12-23T10:35:00").status == 0)
-        #expect(try rig.start(at: "2026-12-23T10:45:00").text.contains("2026-12-23 10:20 を過ぎて"))
-        #expect(try rig.start(at: "2027-01-13T10:00:00").text.contains("2027-01-06 10:00 を過ぎて"))
-        #expect(rig.bubbles().isEmpty)
-    }
-
-    @Test func onlyOneRunOfAWatchGoesOnAndALateOneIsRefused() throws {
-        let rig = try Rig()
-        defer { rig.done() }
-        try rig.turnedOn()
-        let old = try rig.start(at: "2026-12-23T10:00:00").run
-        #expect(try rig.run(["task", "slack"], at: "2026-12-23T10:15:00").out.contains("前の回が実行中"))
-        let new = try rig.start(at: "2026-12-23T10:30:00").run
-        #expect(try rig.run(["finding", "slack", "--run", old], stdin: found, at: "2026-12-23T10:31:00").out.hasPrefix("断った"))
-        #expect(rig.bubbles().isEmpty)
-        #expect(try rig.run(["finding", "slack", "--run", new], stdin: found, at: "2026-12-23T10:31:00").status == 0)
-        #expect(try rig.run(["finding", "slack", "--run", new], stdin: found, at: "2026-12-23T10:32:00").out.hasPrefix("断った"))
-        #expect(rig.bubbles().count == 1)
-    }
-
-    @Test func theSameThingIsToldOnceByWhicheverWatch() throws {
-        let rig = try Rig()
-        defer { rig.done() }
-        try rig.turnedOn("slack")
-        try rig.turnedOn("mail")
-        let chat = "1件。\nキー: `https://chat.example.com/archives/C1/p100?thread_ts=99.1&cid=C1`\nやること: なし"
-        #expect(try rig.run(["finding", "slack", "--run", rig.start("slack").run], stdin: chat).status == 0)
-        let next = try rig.start("mail")
-        #expect(next.text.contains("- https://chat.example.com/archives/C1/p100\n"))
-        let again = "1件。\nキー: https://chat.example.com/archives/C1/p100\nやること: なし"
-        #expect(try rig.run(["finding", "mail", "--run", next.run], stdin: again).out.contains("もう知らせてある: https://chat.example.com/archives/C1/p100"))
-        #expect(rig.bubbles().count == 1)
-        #expect(try rig.run(["finding", "mail", "--run", next.run], stdin: again.replacingOccurrences(of: "キー:", with: "キー（新しい動き）:"), at: "2026-12-23T10:01:00").status == 0)
-        #expect(rig.bubbles().count == 2)
-    }
-
-    @Test func whatDoesNotFitIsLeftToTheNextRun() throws {
-        let rig = try Rig()
-        defer { rig.done() }
-        try rig.turnedOn()
-        let run = try rig.start().run
-        #expect(try rig.run(["finding", "slack", "--run", run], stdin: found.replacingOccurrences(of: "\nやること", with: "\n残り: 3\nやること")).status == 0)
-        #expect(rig.bubbles().first?.text.hasSuffix("\n\n（ほかに3件。次の回で知らせる）") == true)
-        #expect(try rig.start(at: "2026-12-23T10:15:00").text.contains("2026-12-20 10:05 を過ぎて"))
-    }
-
-    @Test(arguments: [("本文\nやること: なし", "キー"), ("本文\nキー: \nやること: なし", "キー"), ("本文\nキー: a", "最後の行は"),
-                      ("本文\nキー: \(String(repeating: "a", count: 2001))\nやること: なし", "長すぎる"), ("本文\nやること: 見る\nキー: a\nやること: なし", "2つ以上"),
-                      ("本文\nキー: a\nやること: A さんに参加すると答える", "どれかだけ"), ("本文\nキー: a\nやること: 下書きを作って送る", "どれかだけ")])
-    func aTextThatCannotBeKeptIsNotSaved(text: String, why: String) throws {
-        let rig = try Rig()
-        defer { rig.done() }
-        try rig.turnedOn()
-        let run = try rig.start().run
-        let answers = try (1...3).map { _ in try rig.run(["finding", "slack", "--run", run], stdin: text).out }
-        #expect(answers.map { $0.prefix(3) } == ["直して", "直して", "断った"] && answers[0].contains(why))
-        #expect(rig.bubbles().isEmpty)
-        #expect(try rig.run(["task", "slack"]).out.contains("--run "))
-    }
-
-    @Test func aConnectionThatFailsIsToldOnceADayUntilItWorks() throws {
-        let rig = try Rig()
-        defer { rig.done() }
-        try rig.turnedOn()
-        func fail(at time: String) throws -> Int {
-            try rig.run(["broken", "slack", "--run", rig.start(at: time).run], stdin: "ログインが切れている", at: time)
-            return rig.bubbles().count
-        }
-        #expect(try fail(at: "2026-12-23T10:00:00") == 1)
-        #expect(rig.bubbles()[0].isNotice && rig.bubbles()[0].text.contains("ログインが切れている"))
-        #expect(try fail(at: "2026-12-23T10:15:00") == 1)
-        #expect(try rig.run(["list"]).out.contains("道具が使えていない（2026-12-23T10:00:00 から）"))
-        #expect(try fail(at: "2026-12-24T10:15:00") == 2)
-        let run = try rig.start(at: "2026-12-24T10:30:00")
-        #expect(run.text.contains("2026-12-21 10:20 を過ぎて"))
-        try rig.run(["finding", "slack", "--run", run.run], stdin: "HEARTBEAT_OK", at: "2026-12-24T10:31:00")
-        #expect(try !rig.run(["list"]).out.contains("使えていない"))
-        #expect(try fail(at: "2026-12-24T10:45:00") == 3)
-    }
-
-    @Test(arguments: ["キー(新しい動き): b", "`キー: b`", "1. キー: b", "- キー： b"])
-    func aKeyLineMayLookALittleDifferent(line: String) throws {
-        let rig = try Rig()
-        defer { rig.done() }
-        try rig.turnedOn()
-        #expect(try rig.run(["finding", "slack", "--run", rig.start().run], stdin: "本文\n\(line)\nやること: なし").status == 0)
-        #expect(rig.bubbles().first?.text == "本文")
-        #expect(try rig.start(at: "2026-12-23T10:15:00").text.contains("\n- b\n"))
-    }
-
-    @Test func addressesInJapaneseStayApart() throws {
-        let rig = try Rig()
-        defer { rig.done() }
-        try rig.turnedOn()
-        for (page, time) in [("会議メモ", "2026-12-23T10:00:00"), ("予算案", "2026-12-23T10:15:00")] {
-            let text = "本文\nキー: https://wiki.example.com/\(page)\nやること: なし"
-            #expect(try rig.run(["finding", "slack", "--run", rig.start(at: time).run], stdin: text, at: time).status == 0)
-        }
-        #expect(rig.bubbles().count == 2)
-    }
-
-    @Test func aStateFileThatCannotBeReadIsKeptAside() throws {
-        let rig = try Rig()
-        defer { rig.done() }
-        try rig.turnedOn()
-        let file = rig.home.url.appendingPathComponent(".kazami/watches/state.json")
-        try "{\"told\": {".write(to: file, atomically: true, encoding: .utf8)
-        _ = try rig.start()
-        #expect(try String(contentsOf: file.appendingPathExtension("broken"), encoding: .utf8) == "{\"told\": {")
-    }
-
-    @Test func whatWasToldIsForgottenAfterNinetyDays() throws {
-        let rig = try Rig()
-        defer { rig.done() }
-        try rig.turnedOn()
-        try rig.run(["finding", "slack", "--run", rig.start().run], stdin: found)
-        for (time, kept) in [("2027-03-22T10:00:00", true), ("2027-03-24T10:00:00", false)] {
-            try rig.run(["finding", "slack", "--run", rig.start(at: time).run], stdin: "HEARTBEAT_OK", at: time)
-            #expect(try rig.start(at: time.replacingOccurrences(of: "T10", with: "T11")).text.contains("- https://example.com/1") == kept)
-        }
-    }
-
-    @Test func aWatchThatIsOffLooksAtNothingEvenWhenItsJobStillFires() throws {
-        let rig = try Rig()
-        defer { rig.done() }
-        try rig.turnedOn()
-        try rig.run(["off", "slack"])
-        #expect(try rig.run(["task", "slack", "手動"]).out.contains("止まっている"))
     }
 }

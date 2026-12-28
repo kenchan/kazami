@@ -16,6 +16,7 @@ A macOS app in Swift. See README.md for what it does and how to install it, and 
 - Keep comments few. Do not write what reading the code already tells you.
 - What goes in tests and `///` API docs, and why goes in the commit message. A `//` comment is only for why not the obvious alternative ("Why not ...: ...").
 - Put tests in Tests/KazamiCoreTests. Keep logic in KazamiCore so it can be tested.
+- Test the small decisions of `bin/kazami-watch` as functions, in Tests/python/kazami_watch.py. Start the command in a Swift test only for what needs it: arguments, exit status, files, and what it tells hc.
 
 ## Commits
 
