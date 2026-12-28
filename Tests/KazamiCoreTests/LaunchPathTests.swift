@@ -217,6 +217,24 @@ private struct Rig {
         #expect(try String(contentsOf: file, encoding: .utf8) == old)
     }
 
+    @Test func theOlderLineAboutAnsweringAChildIsReplaced() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let file = rig.home.url.appendingPathComponent("CLAUDE.md")
+        let now = try String(contentsOf: file, encoding: .utf8)
+        #expect(now.contains(#"`hc send -- <名前> "<答え>"`"#))
+        let old = now.replacingOccurrences(of: "hc send -- <名前>", with: "hc send <名前>")
+        #expect(old != now)
+        try old.write(to: file, atomically: true, encoding: .utf8)
+        try rig.home.ensure()
+        #expect(try String(contentsOf: file, encoding: .utf8) == now)
+
+        let edited = old.replacingOccurrences(of: "短くユーザーに伝え", with: "そのままユーザーに伝え")
+        try edited.write(to: file, atomically: true, encoding: .utf8)
+        try rig.home.ensure()
+        #expect(try String(contentsOf: file, encoding: .utf8) == edited)
+    }
+
     @Test func theOlderLinesAboutAChildsTaskAreReplaced() throws {
         let rig = try Rig()
         defer { rig.close() }
