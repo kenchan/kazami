@@ -33,8 +33,8 @@ bubble says that the change in size is not counted.
   other stays, and that the text gets shorter. It cannot check that two rules mean the same; the bubble
   shows both.
 - A sentence about asking first, sending, deleting, secrets or whose words are orders cannot be taken out
-  or changed, or put into a code block, a comment or tags, where it would no longer be a rule, unless an earlier proposal put it in and is taken back. Taking out another limit (「だけ」,
-  「しない」) puts the note about asking less in the bubble. The script knows them by their words, so an unusual wording can slip through. The bubble
+  or changed, or put into a code block, a comment or tags, where it would no longer be a rule, unless an
+  earlier proposal put it in and is taken back. Taking out another limit (「だけ」, 「しない」) puts the note about asking less in the bubble. The script knows them by their words, so an unusual wording can slip through. The bubble
   shows the start of what goes.
 - The bubble shows every line the edits put in, change or move, with its file and heading, and says so when one is
   about asking first, sending, deleting or permissions. More than 1500 characters of this are sent back,

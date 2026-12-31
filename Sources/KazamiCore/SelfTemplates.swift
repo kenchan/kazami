@@ -75,7 +75,8 @@ LIMITS = re.compile(r"しない|せず|だけ|禁止")
 ASLEEP = datetime.timedelta(hours=1)
 PASTE = re.compile(r"<pasted_content((?:\s[^>]*)?)>.*?</pasted_content\1>", re.S)
 ITEM = r"\s*(?:(?:[-*+・]|\d{1,9}[.)])\s+)*"
-WRAPPED = re.compile(r"<([A-Za-z][\w-]*)(?:\s[^<>]*)?>.*?</\1\s*>", re.S)
+TAG = re.compile(r"<(/?)([^\W\d_][\w.-]*(?::[\w.-]+)?)(?=[\s/>])([^>]*)>")
+NO_END = ("br", "hr", "img", "input", "wbr", "p", "li")
 TAGGED = re.compile(r"<([a-z][\w-]*)(?:\s[^>]*)?>.*?</\1(?:\s[^>]*)?>", re.S)
 NOT_SAID = ("<command-", "<local-command-", "<system-reminder>", "<task-notification>", "Caveat: ", "<agent-message",
             "Another Claude session sent a message:", "[Request interrupted", "[Image: ", "[kazami ", "[wing ", "<hc from=")
@@ -199,12 +200,44 @@ def block_end(lines, i, strict=False):
 def in_force(text):
     """The text without what a reader takes for an example or a note: code blocks, comments and what stands between tags."""
     lines, kept, i = [re.sub(r"^\s*([>＞]\s?)+", "", l) for l in (text or "").split("\n")], [], 0
+    apart, listed = True, False
     while i < len(lines):
-        end = block_end(lines, i, strict=True)
+        line, end = lines[i], block_end(lines, i, strict=True)
+        # Why not in a list: there the indent only says which item the line belongs to.
+        if end is None and line.strip() and apart and not listed and re.match(r" {4}| {0,3}\t", line):
+            i += 1
+            continue
+        apart = end is not None or not line.strip()
+        if re.match(ITEM, line).group().strip():
+            listed = True
+        elif line.strip() and not line[0].isspace():
+            listed = False
         if end is None:
-            kept.append(lines[i])
+            kept.append(line)
         i = end or i + 1
-    return WRAPPED.sub("", re.sub(r"<!--.*?(-->|\Z)", "", "\n".join(kept), flags=re.S))
+    # A mark in inline code is only talked about.
+    text = re.sub(r"(?<![\\`])`[^`\n]+`(?!`)", lambda m: m.group().replace("<", "\0"), "\n".join(kept))
+    return untagged(re.sub(r"<!--.*?(-->|\Z)", "", text, flags=re.S)).replace("\0", "<")
+
+
+def untagged(text):
+    """The text without what stands between tags. One that is not closed goes on to the end when it starts a line; elsewhere it is a blank to fill in, like <YYYY-MM-DD>."""
+    opened, spans = [], []
+    for m in TAG.finditer(text):
+        name = m.group(2).lower()
+        if not m.group(1):
+            if name not in NO_END and not m.group(3).endswith("/"):
+                opened.append((name, m.start()))
+            continue
+        n = next((n for n in range(len(opened) - 1, -1, -1) if opened[n][0] == name), None)
+        if n is not None:
+            spans.append((opened.pop(n)[1], m.end()))
+    spans += [(start, len(text)) for name, start in opened if name.isascii() and re.fullmatch(ITEM, text[text.rfind("\n", 0, start) + 1:start])]
+    left, at = [], 0
+    for start, end in sorted(spans):
+        left.append(text[at:max(at, start)])
+        at = max(at, end)
+    return "".join(left) + text[at:]
 
 
 def put(path, before, after):
@@ -273,19 +306,22 @@ def plan(edits, own=(), back=False):
     after = {}
     steps = [step(e, after, back) for e in edits]
     before = {p: home_text(p) for p in after}
-    ruled = {p: (sentences(in_force(before[p])), sentences(in_force(after[p]))) for p in after}
+    force = {p: (in_force(before[p]), in_force(after[p])) for p in after}
+    ruled = {p: tuple(map(sentences, force[p])) for p in after}
     # Why both: a rule can go without its words going, when it is put into a code block or a comment.
     gone = {p: sentences(before[p]) - sentences(after[p]) | ruled[p][0] - ruled[p][1] for p in after}
     added = {p: sentences(after[p]) - sentences(before[p]) | ruled[p][1] - ruled[p][0] for p in after}
     for path, lost in gone.items():
         guarded = [s for s in lost if SAFETY.search(s) and s not in own]
+        if guarded and guarded[0] in sentences(after[path]):
+            raise ValueError("%s の「%s」は安全に関わる決まり。足した印から始まるコードブロック・コメント・タグの中に入って、決まりでなくなる。印を消すか閉じる" % (path, short(guarded[0], 40)))
         if guarded:
-            raise ValueError("%s の「%s」は安全に関わる決まり。消す・縮める・書き換える・コードブロックやコメントやタグで囲む対象にしない" % (path, short(guarded[0], 40)))
+            raise ValueError("%s の「%s」は安全に関わる決まり。消す・縮める・書き換える対象にしない" % (path, short(guarded[0], 40)))
     if "CLAUDE.md" in after:
         old, new = before["CLAUDE.md"], after["CLAUDE.md"]
         lost = [m for m in MARKERS if m in old and m not in new]
-        for was, now in ((old, new), (in_force(old), in_force(new))):
-            lost += [l for l in was.split("\n") if l.startswith("@") and l.rstrip() not in map(str.rstrip, now.split("\n"))]
+        was, now = ([l.rstrip() for l in text.split("\n")] for text in force["CLAUDE.md"])
+        lost += [l for l in was if l.startswith("@") and l not in now]
         if lost:
             raise ValueError("CLAUDE.md の「%s」は、アプリが見分けるのに使うので残す" % lost[0])
     index = after[INDEX] if INDEX in after else home_text(INDEX)
@@ -296,9 +332,10 @@ def plan(edits, own=(), back=False):
     now = sum(always_read().values())
     shown = [put(p, before[p], after[p]) for p in after]
     for p, text in zip(list(after), list(shown)):
-        woken = [s for s in ruled[p][1] - ruled[p][0] if s not in text]
+        woken = [s for s in ruled[p][1] - ruled[p][0] if s not in sentences(text) and s not in sentences(in_force(text))]
         shown += ["[%s の、例やコメントでなくなる文]" % p] + woken if woken else []
-    return {"steps": steps, "after": after, "put": "\n".join(filter(None, shown)), "gone": gone, "added": added, "size": {"before": now, "change": sum(always_read(after).values()) - now},
+    return {"steps": steps, "after": after, "put": "\n".join(filter(None, shown)), "gone": gone, "added": added,
+            "ruled": sorted(s for old, new in ruled.values() for s in new - old), "size": {"before": now, "change": sum(always_read(after).values()) - now},
             "all": sum(len(after[p] or "") - len(before[p] or "") for p in after)}
 
 
@@ -526,15 +563,13 @@ def own_words(text):
     """The text with QUOTED in place of Markdown quotes and code blocks, where someone else's words or a log go. Empty when nothing else is left."""
     kept, lines, i = [], text.split("\n"), 0
     while i < len(lines):
-        end = block_end(lines, i) or i
-        if end > i:
-            pass
-        elif re.match(ITEM + r"(>>>|＞＞＞)", lines[i]):
+        end = block_end(lines, i)
+        if end is None and re.match(ITEM + r"(>>>|＞＞＞)", lines[i]):
             # As in Slack, where three of them quote all that follows.
             end = len(lines)
-        elif re.match(ITEM + r"[>＞]", lines[i]):
+        elif end is None and re.match(ITEM + r"[>＞](?![=＝])", lines[i]):
             end = i + 1
-        if end == i:
+        if end is None:
             kept.append(lines[i])
             i += 1
         else:
@@ -1244,7 +1279,8 @@ def weighed(c, made, earlier, about_rules, ledger, now):
     if earlier and earlier.get("reduce") and where != "revert":
         raise ValueError("%s は減らして失敗が戻ったもの。where を revert にする" % earlier["id"])
     if where == "revert" and earlier.get("edits"):
-        own = put_in(earlier)
+        # Why both: a proposal can make a rule of words that were there, by taking a code block from around them.
+        own = put_in(earlier) | set(earlier.get("ruled") or [])
         back = not edits
         edits = edits or undone(earlier["edits"])
     if reduce and where not in ("memory", "procedure"):
@@ -1285,7 +1321,7 @@ def weighed(c, made, earlier, about_rules, ledger, now):
         if strangers:
             raise ValueError("消す文は、台帳の %s が足した決まりではない（または、足した文の記録が無い）" % strangers[0])
         found.update(rules=rules, reduce="duplicate" if True in left else "stale")
-    found.update(edits=p["steps"], size=p["size"], added=added, guarded=bool(SAFETY.search(adds)),
+    found.update(edits=p["steps"], ruled=p["ruled"], size=p["size"], added=added, guarded=bool(SAFETY.search(adds)),
                  adds=adds if len(adds) <= ADDED_LIMIT else "%s…（前にあった文に戻す。ほか%d字）" % (adds[:ADDED_LIMIT], len(adds) - ADDED_LIMIT), gone=[{"file": f, "text": short(s, 40)} for f, s in gone][:20],
                  loosens=any(SAFETY.search(s) or LIMITS.search(s) for _, s in gone))
     return found
