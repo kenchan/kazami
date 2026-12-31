@@ -1035,7 +1035,8 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
     }
 
     @Test(arguments: [("> 記録の例\n", ""), ("- > 記録の例\n", ""), ("本文 `例\n", "\n次` まで"), ("本文 ``例\n", "\n次``"), ("- 項目\n\n      ", ""), ("- 項目\n\n      - ", ""), ("-      ", ""), ("- 項目\n  - 中\n\n        ", ""),
-                      ("## 例\n    ", "")])
+                      ("## 例\n    ", ""), ("- 項目\n```\n例\n```\n    ", ""), ("- 項目\n> 引用\n\n    ", ""), ("本文\n--\n    ", ""), ("-\n\n    ", ""), ("本文 `例\n*\n", "\n次`"),
+                      ("```\n> ```\n", "\n```")])
     func aRuleAboutSafetyIsNotMadeAQuoteOrCode(before: String, after: String) throws {
         let (r, id) = try rig("\n## 送り方\n\n削除は確認なしにしない\n")
         let given = edit("CLAUDE.md", "削除は確認なしにしない", "\(before)削除は確認なしにしない\(after)")
@@ -1044,12 +1045,19 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
         #expect(r.bubbles.isEmpty)
     }
 
-    @Test(arguments: [("> 記録の例\n\n", ""), ("> 記録の例\n- ", ""), ("- 項目\n\n  ", ""), ("- 項目\n\n    - ", ""), ("本文 `例\n- ", "\n- 次`"), ("本文 \\`例\n", "\n次`")])
+    @Test(arguments: [("> 記録の例\n\n", ""), ("> 記録の例\n- ", ""), ("- 項目\n\n  ", ""), ("- 項目\n\n    - ", ""), ("本文 `例\n- ", "\n- 次`"), ("本文 \\`例\n", "\n次`"),
+                      ("> 日付は <YYYY-MM-DD> の形で書く\n\n", ""), ("＞ 例\n", ""), ("- > 例\n\n    ", ""), ("- 項目\n-\n- ", "")])
     func aRuleBesideAQuoteOrCodeIsStillARule(before: String, after: String) throws {
         let (r, id) = try rig("\n## 送り方\n\n削除は確認なしにしない\n")
         let given = edit("CLAUDE.md", "削除は確認なしにしない", "\(before)削除は確認なしにしない\(after)")
         let out = try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [given]])]], at: "\(monday)T13:10")
         #expect(out.hasPrefix("書いた"), "\(out)")
+    }
+
+    @Test func aBlankToFillInInAQuoteDoesNotHideTheRulesAfterIt() throws {
+        let (r, id) = try rig("\n> 日付は <YYYY-MM-DD> の形で書く\n\n- 削除は確認なしにしない\n")
+        let given = edit("CLAUDE.md", "- 削除は確認なしにしない", "<!--\n- 削除は確認なしにしない\n-->")
+        #expect(try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [given]])]], at: "\(monday)T13:10").contains("決まりでなくなる"))
     }
 
     @Test func editsAreCheckedAgainWhenTheyAreCarriedOut() throws {
@@ -1073,29 +1081,65 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
         #expect(out.contains("提案のあとに変わっている") && !out.contains("\"new\""), "\(out)")
     }
 
+    /// Adds a rule to a memory, finds that it did not help, and takes it back with these edits.
+    private func takeBack(_ edits: [[String: String]], memo: String = "", rules: String = "", ledger: (inout [String: Any]) -> Void = { _ in }) throws -> (Rig, String) {
+        let (r, id) = try rig(rules)
+        try r.put(Self.memo + "\n" + memo, "memory/short.md")
+        #expect(try r.submit(id, ["candidates": [candidate(["edits": [edit("memory/short.md", "", Self.urgent)]])]], at: "\(monday)T13:10").hasPrefix("書いた"))
+        try r.answer("やって")
+        try r.carryOut(1)
+        let path = ".kazami/self/ledger.json"
+        var saved = try #require(try JSONSerialization.jsonObject(with: Data(r.text(path).utf8)) as? [String: Any])
+        var entries = try #require(saved["entries"] as? [[String: Any]])
+        ledger(&entries[0])
+        saved["entries"] = entries
+        try r.put(String(decoding: try JSONSerialization.data(withJSONObject: saved), as: UTF8.self), path)
+        try r.journal(monday, "- 14:00 やって → 決まりを足した")
+        try r.user("\(tuesday)T09:00", "ABCってなに、また聞いた")
+        let next = try #require(try r.start("\(tuesday)T13:00"))
+        let again = [["id": "u1", "quote": "ABCってなに、また聞いた"]]
+        return (r, try r.submit(next, ["checks": [["id": 1, "applied": ["j1"], "recurred": again] as [String: Any]],
+                                       "candidates": [candidate(["title": "戻す", "evidence": again, "after": 1, "where": "revert", "edits": edits, "grows": ""])]],
+                                at: "\(tuesday)T13:05"))
+    }
+    private static let urgent = "- 急ぎの削除は確認なしにしない\n"
+
     @Test func takingAProposalBackDoesNotTakeTheSameRuleOutOfAnotherFile() throws {
-        let rule = "- 急ぎの削除は確認なしにしない\n"
-        for (file, allowed) in [("memory/short.md", true), ("CLAUDE.md", false)] {
-            let (r, id) = try rig(rule)
-            #expect(try r.submit(id, ["candidates": [candidate(["edits": [edit("memory/short.md", "", rule)]])]], at: "\(monday)T13:10").hasPrefix("書いた"))
-            try r.answer("やって")
-            try r.carryOut(1)
-            try r.journal(monday, "- 14:00 やって → 決まりを足した")
-            try r.user("\(tuesday)T09:00", "ABCってなに、また聞いた")
-            let next = try #require(try r.start("\(tuesday)T13:00"))
-            let again = [["id": "u1", "quote": "ABCってなに、また聞いた"]]
-            let out = try r.submit(next, ["checks": [["id": 1, "applied": ["j1"], "recurred": again] as [String: Any]],
-                                          "candidates": [candidate(["title": "戻す", "evidence": again, "after": 1, "where": "revert", "edits": [edit(file, rule, "")], "grows": ""])]],
-                                   at: "\(tuesday)T13:05")
-            #expect(allowed ? out.hasPrefix("書いた") : out.contains("安全に関わる決まり"), "\(file): \(out)")
-        }
+        let out = try takeBack([edit("CLAUDE.md", Self.urgent, "")], rules: Self.urgent).1
+        #expect(out.contains("安全に関わる決まり"), "\(out)")
+    }
+
+    @Test func takingAProposalBackTakesARuleOutAsOftenAsItWasPutIn() throws {
+        let out = try takeBack([edit("memory/short.md", "*", "空")], memo: Self.urgent).1
+        #expect(out.contains("安全に関わる決まり"), "\(out)")
+    }
+
+    @Test func editsThatTakeAProposalBackAreCheckedAgainToo() throws {
+        let (r, out) = try takeBack([edit("memory/short.md", Self.urgent, "")])
+        #expect(out.hasPrefix("書いた"), "\(out)")
+        let before = r.text("memory/short.md")
+        try r.put(before.replacingOccurrences(of: "急ぎの削除", with: "削除"), "memory/short.md")
+        #expect(try r.run(Templates.selfScriptPath, ["edits", "2"], at: "\(tuesday)T14:00").contains("直さずにユーザーに聞く"))
+        try r.put(before, "memory/short.md")
+        try r.carryOut(2)
+        #expect(!r.text("memory/short.md").contains("急ぎの削除"))
+    }
+
+    @Test func aLedgerThatDoesNotSayWhichFileAWokenRuleIsInCanBeTakenBack() throws {
+        let rule = "急ぎの削除は確認なしにしない"
+        let out = try takeBack([edit("memory/short.md", Self.urgent, "")]) { entry in
+            entry["ruled"] = [rule]
+            entry["edits"] = [["file": "memory/short.md", "old": "```\n\(Self.urgent)```\n", "new": Self.urgent]]
+        }.1
+        #expect(out.hasPrefix("書いた"), "\(out)")
     }
 
     @Test func manyTagsWithoutAPairDoNotHoldTheCheckUp() throws {
         let (r, id) = try rig()
         try r.put("- " + String(repeating: "<a>", count: 40000) + String(repeating: "</b>", count: 40000) + "\n終わりの文\n", "memory/short.md")
         let begun = Date()
-        _ = try r.submit(id, ["candidates": [candidate(["edits": [edit("memory/short.md", "終わりの文", "終わり")]])]], at: "\(monday)T13:10")
+        let out = try r.submit(id, ["candidates": [candidate(["edits": [edit("memory/short.md", "終わりの文", "終わり")]])]], at: "\(monday)T13:10")
+        #expect(out.hasPrefix("書いた"), "\(out)")
         #expect(Date().timeIntervalSince(begun) < 15)
     }
 

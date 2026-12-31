@@ -79,8 +79,11 @@ TAG = re.compile(r"<(/?)([^\W\d_][\w.-]*(?::[\w.-]+)?)(?=[\s/>])([^>]{0,2000})>"
 MARK = re.compile("<!--|-->|" + TAG.pattern)
 QUOTE_LINE = re.compile(ITEM + r"[>＞]")
 BULLET = re.compile(r"([-*+]|\d{1,9}[.)])( +|$)")
-# A line that is a block by itself, so that the next one does not go on with it: a heading or a rule.
-ALONE = re.compile(r" *(#{1,6}( |$)|([-*_])( *\3){2,} *$|=+ *$)")
+ALONE = re.compile(r" *(#{1,6}( |$)|([-*_])( *\3){2,} *$)")
+UNDERLINE = re.compile(r"(-+|=+) *$")
+NESTED = 20
+# Why these are apart: a line that goes on a paragraph starts no list with an empty item or a number other than 1.
+WEAK = re.compile(r"([-*+]|\d{1,9}[.)]) *$|(?!0*1[.)])\d{1,9}[.)] ")
 STARTS = re.compile(r"([-*+]|\d{1,9}[.)])( |$)|#{1,6}( |$)|([-*_])( *\4){2,} *$|<!--")
 NO_END = ("br", "hr", "img", "input", "wbr", "p", "li")
 TAGGED = re.compile(r"<([a-z][\w-]*)(?:\s[^>]*)?>.*?</\1(?:\s[^>]*)?>", re.S)
@@ -204,62 +207,88 @@ def block_end(lines, i, strict=False):
 
 
 def in_force(text):
-    """The text without what a reader takes for an example or a note: code, quotes, comments and what stands between tags."""
+    """The text without what a reader takes for an example or a note: code, quotes, comments and what stands between tags.
+    items holds the column where the text of each open list item starts, and quote the indent of a quote that the next line may go on with."""
     raw = (text or "").split("\n")
-    lines, parts, i = [re.sub(r"^\s*([>＞]\s?)+", "", l) for l in raw], [[]], 0
-    # items holds the column where the text of each open list item starts, quote the indent of a quote that the next line may go on with.
-    apart, items, quote = True, [], None
-    while i < len(lines):
-        end = block_end(lines, i, strict=True)
-        if end is not None or not lines[i].strip() and not QUOTE_LINE.match(raw[i]):
-            parts.append([])
-            apart, quote, i = True, None, end or i + 1
-            continue
+    bare, parts, i = [re.sub(r"^\s*([>＞]\s?)+", "", l) for l in raw], [[]], 0
+    apart, items, quote, hollow = True, [], None, False
+    while i < len(raw):
+        marks = QUOTE_LINE.match(raw[i])
+        end = block_end(bare if marks else raw, i, strict=True)
+        if end is not None and marks:
+            # Why not the mark that closes it: outside of the quote the same mark opens a new block.
+            end = next((n for n in range(i + 1, end) if not QUOTE_LINE.match(raw[n]) and block_end(raw, n, strict=True)), end)
         line = raw[i].expandtabs(4)
-        i += 1
-        indent = len(line) - len(line.lstrip())
-        begins = STARTS.match(line, indent)
-        marks = QUOTE_LINE.match(line)
+        indent = len(line) - len(line.lstrip(" "))
+        if end is not None or not marks and not line.strip():
+            while end is not None and items and indent < items[-1]:
+                items.pop()
+            if hollow and end is None:
+                items.pop()
+            parts.append([])
+            apart, quote, hollow, i = True, None, False, end or i + 1
+            continue
+        i, hollow = i + 1, False
+        begins, marks = STARTS.match(line, indent), QUOTE_LINE.match(line)
+        inside = not apart and quote is None and indent >= (items[-1] if items else 0)
+        if inside and begins and WEAK.match(line, indent):
+            begins = None
+        if marks or quote is None or begins and indent < quote + 4:
+            while items and indent < items[-1] and (apart or begins or marks or line.startswith("<", indent)):
+                items.pop()
+            deep = indent - (items[-1] if items else 0)
+            if apart and deep >= 4:
+                continue
+        else:
+            deep = 0
         if marks or quote is not None and not (begins and indent < quote + 4):
             # Why keep the tags: one that opens in a quote is still read as open after it.
-            parts += [[m.group() for m in MARK.finditer(re.sub(r"`[^`]+`", "", line))], []]
+            words = re.sub(r"`[^`]+`", "", re.sub(QUOTE_LINE.pattern + ITEM, "", line, count=1) if marks else line.lstrip())
+            tags = "".join(m.group() for m in MARK.finditer(words))
+            parts += [[tags if MARK.match(words) else "\1" + tags], []]
             if marks:
-                words = re.sub(ITEM, "", line[marks.end():], count=1)
-                quote = indent if words.strip() and not ALONE.match(words) else None
-            apart = quote is None
+                items += columns(line, indent)[0]
+                rest = line[marks.end():]
+                own = re.sub(ITEM, "", rest, count=1)
+                ends = not own.strip() or ALONE.match(own) or quote is None and rest.startswith(" " * 5)
+                quote = None if ends or marks.group().endswith("＞") else indent
+                apart = bool(ends)
             continue
         quote = None
-        number = re.match(r"\d+", line[indent:])
-        if begins and number and not (apart or items or int(number.group()) == 1):
-            begins = None
-        while items and indent < items[-1] and (apart or begins):
-            items.pop()
-        deep = indent - (items[-1] if items else 0)
-        if apart and deep >= 4:
+        if inside and deep < 4 and UNDERLINE.match(line, indent):
+            parts.append([])
+            apart = True
             continue
-        code, at = False, indent
+        at = indent
         if begins and deep < 4:
             parts.append([])
-            while not ALONE.match(line, at):
-                m = BULLET.match(line, at)
-                if not m:
-                    break
-                # Why five: with more than four spaces after its mark, an item starts with code.
-                code = len(m.group(2)) > 4 and m.end() < len(line)
-                apart, at = code or m.end() == len(line), m.end(1) + 1 if code or not m.group(2) else m.end()
-                items.append(at)
-                if apart:
-                    break
-            else:
-                apart = True
-            if apart and (code or at >= len(line)):
+            opened, at, code = columns(line, indent)
+            items += opened
+            if code or at >= len(line):
+                apart, hollow = True, not code
                 continue
         apart = bool(ALONE.match(line, at)) or line.lstrip().startswith(("<!--", "-->")) and line.rstrip().endswith("-->")
         parts[-1].append(line)
         if apart:
             parts.append([])
     text = "\n".join(inline("\n".join(part)) for part in parts)
-    return untagged(re.sub(r"<!--.*?(-->|\Z)", "", text, flags=re.S)).replace("\0", "<")
+    return re.sub("[\0\1]", lambda m: "<" if m.group() == "\0" else "", untagged(re.sub(r"<!--.*?(-->|\Z)", "", text, flags=re.S)))
+
+
+def columns(line, at):
+    """The columns where the text of the list items that start on this line begins, where the line's own text begins, and whether that is code."""
+    found = []
+    while len(found) < NESTED and not ALONE.match(line, at):
+        m = BULLET.match(line, at)
+        if not m:
+            break
+        # Why five: with more than four spaces after its mark, an item starts with code.
+        code = len(m.group(2)) > 4 and m.end() < len(line)
+        at = m.end(1) + 1 if code or not m.group(2) else m.end()
+        found.append(at)
+        if code:
+            return found, at, True
+    return found, at, False
 
 
 def inline(text):
@@ -1335,8 +1364,9 @@ def made_by(entry):
     for e in entry.get("edits") or []:
         own[e["file"]] += sentences(e["new"]) - sentences(e["old"])
     # Why both: a proposal can make a rule of words that were there, by taking a code block from around them.
-    ruled = entry.get("ruled")
-    for path, words in ruled.items() if isinstance(ruled, dict) else ():
+    ruled = entry.get("ruled") or {}
+    # Why a list too: that is how proposals made before this was kept for each file have it.
+    for path, words in ruled.items() if isinstance(ruled, dict) else [(p, ruled) for p in list(own)]:
         own[path] |= collections.Counter(words)
     return own
 
@@ -1635,7 +1665,7 @@ def edits(args):
         if not landed(entry["edits"]):
             still_fits(entry["edits"], made_by(earlier) if earlier else None)
     except ValueError as e:
-        print("提案のあとにファイルが変わって、この文の案はもう使えない（%s）。直さずにユーザーに聞く" % e)
+        print("文の案が途中まで入っているか、提案のあとにファイルが変わっていて、そのままは使えない（%s）。直さずにユーザーに聞く" % e)
         return 1
     print("提案%d「%s」の文の案。上から順に、file の old を new に置き換える。old が空なら終わりに足す。whole はファイル全部で、old が空なら作り、new が空なら消す。\n"
           "old がそのまま見つからないとき、提案の説明と食い違うときは、直さずにユーザーに聞く。戻すときは、下から順に new を old に置き換える。" % (entry["id"], entry["title"]))
