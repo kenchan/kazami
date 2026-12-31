@@ -453,9 +453,9 @@ public enum HomeError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .unreadableSettings(let path): String(localized: "Cannot read \(path) as JSON settings, so the hook that finds the conversation cannot be added")
-        case .unreadableClaudeMD(let path): String(localized: "Cannot read \(path) (check that it is UTF-8 text and that you may read it), so Kazami goes on without adding new rules")
+        case .unreadableClaudeMD(let path): String(localized: "Cannot read \(path) (check that it is UTF-8 text and that you have permission to read it), so Kazami goes on without adding new rules")
         case .unreadableConfig(let path): String(localized: "Cannot read \(path) as settings, so Kazami runs on the defaults. Changes to the settings are not saved. Fix the file, then open Kazami again.")
-        case .unreadableRoutine(let path): String(localized: "Cannot read \(path) as this routine (check its form, its id and that you may read it), so it was not switched, to not overwrite it")
+        case .unreadableRoutine(let path): String(localized: "Cannot read \(path) as this routine (check its form, its id and that you have permission to read it), so it was left as it is")
         }
     }
 }

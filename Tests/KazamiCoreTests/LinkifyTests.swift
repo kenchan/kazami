@@ -39,27 +39,27 @@ import Testing
     }
 
     @Test(arguments: [
-        ("[https://example.com/login](https://other.example.net/a)", "https://example.com/login（other.example.net）"),
-        ("[Example.com](https://example.com.other.example.net) を見る", "Example.com（example.com.other.example.net） を見る"),
-        ("[**example.com** の案内](https://other.example.net)", "example.com の案内（other.example.net）"),
-        ("[example.com](https://example.com@other.example.net/)", "example.com（other.example.net）"),
+        ("[https://example.com/login](https://other.example.net/a)", "https://example.com/login (other.example.net)"),
+        ("[Example.com](https://example.com.other.example.net) を見る", "Example.com (example.com.other.example.net) を見る"),
+        ("[**example.com** の案内](https://other.example.net)", "example.com の案内 (other.example.net)"),
+        ("[example.com](https://example.com@other.example.net/)", "example.com (other.example.net)"),
         ("[a.example.com](https://other.example.net/1) [b.example.com](https://other.example.net/2)",
-         "a.example.com（other.example.net） b.example.com（other.example.net）"),
+         "a.example.com (other.example.net) b.example.com (other.example.net)"),
         ("[example.com](https://www.example.com/a) [案内](https://other.example.net) https://example.com/b.html",
          "example.com 案内 https://example.com/b.html"),
         ("http://localhost:3000/index.html と http://127.0.0.1:3000/app.js と http://intranet/docs/readme.md を見て",
          "http://localhost:3000/index.html と http://127.0.0.1:3000/app.js と http://intranet/docs/readme.md を見て"),
         ("[my_host.example.com](https://my_host.example.com./) [docs/readme.md](http://intranet/docs/readme.md)", "my_host.example.com docs/readme.md"),
-        ("[http://localhost/a](https://other.example.net) [HTTPS://Example.com:443/](https://example.com/)", "http://localhost/a（other.example.net） HTTPS://Example.com:443/"),
-        ("[https://example.com@other.example.net/](https://other.example.net/)", "https://example.com@other.example.net/（other.example.net）"),
+        ("[http://localhost/a](https://other.example.net) [HTTPS://Example.com:443/](https://example.com/)", "http://localhost/a (other.example.net) HTTPS://Example.com:443/"),
+        ("[https://example.com@other.example.net/](https://other.example.net/)", "https://example.com@other.example.net/ (other.example.net)"),
         ("https://bücher.example/a", "https://bücher.example/a"),
-        ("[example．com](https://other.example.net/)", "example．com（other.example.net）"),
-        ("[example。com](https://other.example.net/)", "example。com（other.example.net）"),
-        ("[example‧com](https://other.example.net/) [example︒com](https://other.example.net/)", "example‧com（other.example.net） example︒com（other.example.net）"),
+        ("[example．com](https://other.example.net/)", "example．com (other.example.net)"),
+        ("[example。com](https://other.example.net/)", "example。com (other.example.net)"),
+        ("[example‧com](https://other.example.net/) [example︒com](https://other.example.net/)", "example‧com (other.example.net) example︒com (other.example.net)"),
         ("[Slack・Teams](https://example.com/)", "Slack・Teams"),
-        ("[ｅｘａｍｐｌｅ.ｃｏｍ](https://other.example.net/)", "ｅｘａｍｐｌｅ.ｃｏｍ（other.example.net）"),
-        ("[example\u{200B}.com](https://other.example.net/)", "example\u{200B}.com（other.example.net）"),
-        ("[ехамрlе.сом](https://other.example.net/)", "ехамрlе.сом（other.example.net）"),
+        ("[ｅｘａｍｐｌｅ.ｃｏｍ](https://other.example.net/)", "ｅｘａｍｐｌｅ.ｃｏｍ (other.example.net)"),
+        ("[example\u{200B}.com](https://other.example.net/)", "example\u{200B}.com (other.example.net)"),
+        ("[ехамрlе.сом](https://other.example.net/)", "ехамрlе.сом (other.example.net)"),
         ("[example．com](https://example.com/) [bücher.example](https://bücher.example/)", "example．com bücher.example"),
         ("[https://example.com。次の案内](https://example.com/)（参考）", "https://example.com。次の案内（参考）"),
         ("[example.comを見る。次へ](https://example.com/)", "example.comを見る。次へ"),
@@ -67,7 +67,7 @@ import Testing
         var a = try AttributedString(markdown: markdown, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
         Linkify.apply(to: &a) { _ in false }
         #expect(String(a.characters) == shown)
-        #expect(!a.runs.contains { $0.link != nil && String(a[$0.range].characters).contains("（") })
+        #expect(!a.runs.contains { $0.link != nil && String(a[$0.range].characters).contains(" (") })
     }
 
     @Test func runningTerminalsAreLinkedByIDAndName() {

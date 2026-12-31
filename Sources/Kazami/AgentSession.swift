@@ -129,7 +129,7 @@ final class AgentSession: ObservableObject {
             } catch {
                 answered[id] = nil
                 attention = true
-                let reason = (error as? HCError)?.isBlocked == true ? String(localized: "it waits for a confirmation") : error.localizedDescription
+                let reason = (error as? HCError)?.isBlocked == true ? String(localized: "the agent waits for a confirmation") : error.localizedDescription
                 addLocalNote(String(localized: "Your reply to the patrol’s suggestion was not sent (\(reason)). Please answer again. The reply that was not sent: \(Patrol.shown(answer: reply))"))
             }
         }
@@ -530,7 +530,7 @@ final class AgentSession: ObservableObject {
                   let self, self.address == address
             else { return }
             guard self.recovery.allow(at: Date()) else {
-                self.conversation.addLocalNote(String(localized: "The agent’s tab in Herdr was closed again and again, so Kazami no longer starts the agent again."))
+                self.conversation.addLocalNote(String(localized: "The agent’s tab in Herdr was closed several times in a row, so Kazami no longer starts the agent again."))
                 return
             }
             self.conversation.addLocalNote(String(localized: "The agent’s tab in Herdr was closed, so Kazami started the agent again in the same conversation. The child agents that were running have stopped."))

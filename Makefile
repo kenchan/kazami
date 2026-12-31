@@ -2,7 +2,8 @@ CLT_DEV := /Library/Developer/CommandLineTools/Library/Developer
 TEST_FLAGS := -Xswiftc -F$(CLT_DEV)/Frameworks -Xlinker -F$(CLT_DEV)/Frameworks \
 	-Xlinker -rpath -Xlinker $(CLT_DEV)/Frameworks -Xlinker -rpath -Xlinker $(CLT_DEV)/usr/lib
 APP := build/Kazami.app
-# The compiler writes the texts it finds for the screen here, for LocalizationTests.
+# The compiler writes the texts it finds for the screen here, for LocalizationTests. It does so only for
+# the files it compiles, so without the folder all have to be compiled again.
 STRINGS := $(CURDIR)/.build/localized-strings
 
 # Why not the newest SDK of the Command Line Tools: from macOS 27 on, SwiftUI's @State is a
@@ -20,7 +21,7 @@ build:
 	swift build
 
 test:
-	mkdir -p "$(STRINGS)"
+	[ -d "$(STRINGS)" ] || { swift package clean && mkdir -p "$(STRINGS)"; }
 	KAZAMI_STRINGS="$(STRINGS)" swift test -Xswiftc -emit-localized-strings -Xswiftc -emit-localized-strings-path -Xswiftc "$(STRINGS)" \
 		$(if $(wildcard /Applications/Xcode.app),,$(TEST_FLAGS))
 

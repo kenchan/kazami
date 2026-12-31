@@ -2,7 +2,7 @@
 
 /* AgentSession.swift */
 "The agent is not running, so your reply was not sent. Open it in a terminal to check." = "エージェントが動いていないので、返事を送れませんでした。端末で開いて確かめてください";
-"it waits for a confirmation" = "確認待ちのため";
+"the agent waits for a confirmation" = "確認待ちのため";
 "Your reply to the patrol’s suggestion was not sent (%@). Please answer again. The reply that was not sent: %@" = "見回りの提案への返事を送れませんでした（%@）。もう一度答えてください。送れなかった返事: %@";
 "The agent is not running. Open it in a terminal to check." = "エージェントが動いていません。端末で開いて確かめてください";
 "Not sent, because the agent waits for a confirmation. Answer it in the terminal." = "確認待ちのため送れませんでした。端末で答えてください";
@@ -15,7 +15,7 @@
 "%@ is not a running terminal, so it was not opened." = "%@ は動いている端末ではないので開きませんでした";
 "Could not bring %@ to the front: %@" = "%@ を前に出せませんでした: %@";
 "Could not open it in a terminal: %@" = "端末で開けませんでした: %@";
-"The agent’s tab in Herdr was closed again and again, so Kazami no longer starts the agent again." = "Herdr でエージェントのタブが続けて閉じられたので、起動し直すのをやめました";
+"The agent’s tab in Herdr was closed several times in a row, so Kazami no longer starts the agent again." = "Herdr でエージェントのタブが続けて閉じられたので、起動し直すのをやめました";
 "The agent’s tab in Herdr was closed, so Kazami started the agent again in the same conversation. The child agents that were running have stopped." = "Herdr でエージェントのタブが閉じられたので、同じ会話で起動し直しました。動いていた子のエージェントは止まっています";
 "The transcript is large, so part of the last 24 hours was not read. Questions that wait for an answer may be missing from the list." = "記録が大きいので、24時間以内の会話の一部を読んでいません。返事を待っている問いが、一覧に出ていないことがあります";
 "Cannot read the transcript: %@ (%@)" = "会話ログを読めません: %@（%@）";
@@ -88,16 +88,16 @@
 "Closed without an answer" = "答えずに閉じた";
 "Closed after a day without an answer" = "答えないまま1日たったので閉じた";
 "Replaced by another question" = "別の問いに置き換わった";
-"Taken back by the agent" = "エージェントが取り下げた";
-"Passed by without a choice" = "選ばずに先へ進んだ";
+"Withdrawn by the agent" = "エージェントが取り下げた";
+"Skipped without a choice" = "選ばずに先へ進んだ";
 "Unanswered question" = "未返信の問い";
 "Options" = "選択肢";
 "Write another answer (sent as the answer to this question)" = "ほかの答えを書く（この問いへの答えとして届きます）";
 "Chosen answer" = "選んだ答え";
 "Options shown" = "選択肢を表示中";
-"Options folded. You can still answer" = "選択肢は畳んである。まだ答えられる";
-"Options folded" = "選択肢は畳んである";
-"Fold the options" = "押すと選択肢を畳みます";
+"Options hidden. You can still answer" = "選択肢は畳んである。まだ答えられる";
+"Options hidden" = "選択肢は畳んである";
+"Hide the options" = "押すと選択肢を畳みます";
 "Show the options. You can still answer" = "押すと選択肢を開きます。まだ答えられます";
 "Show the options it had" = "押すと元の選択肢を開きます";
 "Answered" = "答えた";
@@ -126,13 +126,13 @@
 "Cannot register the shortcut %@ (another app may use it)" = "ショートカット %@ を登録できません（他のアプリが使用中かも）";
 "Voice input needs macOS 26 or later" = "声の入力には macOS 26 以降が必要です";
 "Voice input could not start" = "声の入力を始められません";
-"On second hearing it was “%@” (not sent)" = "聞き直すと「%@」でした（送っていません）";
+"Heard again as “%@” (not sent)" = "聞き直すと「%@」でした（送っていません）";
 "Listening (a click or the shortcut ends it)" = "聞いています（クリックかショートカットで終了）";
 "Hearing you" = "聞き取り中";
 "Sent" = "送りました";
-"Kazami may not use the microphone (System Settings > Privacy & Security > Microphone)" = "マイクの使用が許可されていません（システム設定 > プライバシーとセキュリティ > マイク）";
+"Kazami is not allowed to use the microphone (System Settings > Privacy & Security > Microphone)" = "マイクの使用が許可されていません（システム設定 > プライバシーとセキュリティ > マイク）";
 "Speech recognition is not available for %@" = "%@ の音声認識が使えません";
-"No audio format fits the speech recognition" = "音声認識に渡す音声の形式を決められません";
+"Could not find an audio format for speech recognition" = "音声認識に渡す音声の形式を決められません";
 
 /* HC.swift */
 "Working" = "作業中";
@@ -204,9 +204,9 @@
 
 /* AgentHome.swift */
 "Cannot read %@ as JSON settings, so the hook that finds the conversation cannot be added" = "%@ を設定の JSON として読めないため、会話を特定する hook を足せません";
-"Cannot read %@ (check that it is UTF-8 text and that you may read it), so Kazami goes on without adding new rules" = "%@ を読めないため（UTF-8 の文書か、読む権限があるかを確かめてください）、新しい決まりを足さずに続けます";
+"Cannot read %@ (check that it is UTF-8 text and that you have permission to read it), so Kazami goes on without adding new rules" = "%@ を読めないため（UTF-8 の文書か、読む権限があるかを確かめてください）、新しい決まりを足さずに続けます";
 "Cannot read %@ as settings, so Kazami runs on the defaults. Changes to the settings are not saved. Fix the file, then open Kazami again." = "%@ を設定として読めないため、既定の設定で動きます。設定の変更は保存されません。直したら Kazami を起動し直してください";
-"Cannot read %@ as this routine (check its form, its id and that you may read it), so it was not switched, to not overwrite it" = "%@ をこのルーチンとして読めないため（形・id・読む権限を確かめてください）、上書きしないよう切り替えをやめました";
+"Cannot read %@ as this routine (check its form, its id and that you have permission to read it), so it was left as it is" = "%@ をこのルーチンとして読めないため（形・id・読む権限を確かめてください）、上書きしないよう切り替えをやめました";
 
 /* Patrol.swift */
 "The patrol agents have not run for a while. Tell the agent: “Start the patrol agents again.”" = "見回りの係がしばらく動いていません。窓口に「見回りの係を作り直して」と頼んでください";
@@ -261,3 +261,6 @@
 "C. Winged orb" = "C. はねのあるまる";
 "D. Formation (lead and wingman)" = "D. 編隊（長機と僚機）";
 "E. Pilot’s helmet" = "E. パイロットのヘルメット";
+
+/* Linkify.swift */
+" (%@)" = "（%@）";

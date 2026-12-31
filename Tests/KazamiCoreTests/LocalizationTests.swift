@@ -32,18 +32,22 @@ import Testing
     static func keysInCode() throws -> Set<String> {
         struct Found: Decodable {
             struct Entry: Decodable { let key: String }
+            let source: String
             let tables: [String: [Entry]]
         }
         let folder = try #require(ProcessInfo.processInfo.environment["KAZAMI_STRINGS"], "run the tests with make test")
-        let sources = FileManager.default.enumerator(at: root.appendingPathComponent("Sources"), includingPropertiesForKeys: nil)?
-            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" } ?? []
-        var keys: Set<String> = []
-        for name in Set(sources.map { $0.deletingPathExtension().lastPathComponent }) {
-            let file = URL(fileURLWithPath: folder).appendingPathComponent("\(name).stringsdata")
-            let found = try JSONDecoder().decode(Found.self, from: Data(contentsOf: file))
-            keys.formUnion(found.tables.values.joined().map(\.key))
-        }
-        return keys
+        let sources = Set(try swiftFiles("Sources").map(\.path))
+        let found = try FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: nil)
+            .map { try JSONDecoder().decode(Found.self, from: Data(contentsOf: $0)) }.filter { sources.contains($0.source) }
+        // The two main.swift write the same file, so one is always missing.
+        let missing = sources.subtracting(found.map(\.source)).filter { !$0.hasSuffix("/main.swift") }
+        #expect(missing.sorted() == [], "run swift package clean, then make test")
+        return Set(found.flatMap { $0.tables.values.joined().map(\.key) })
+    }
+
+    static func swiftFiles(_ folder: String) throws -> [URL] {
+        let files = try #require(FileManager.default.enumerator(at: root.appendingPathComponent(folder), includingPropertiesForKeys: nil))
+        return files.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
     }
 
     static let specifier = #/%(?:(\d+)\$)?(@|lld|d)/#
@@ -55,9 +59,9 @@ import Testing
     }
 
     @Test func everyTextInTheCodeHasAJapaneseOneAndNoneIsLeftOver() throws {
-        let code = try Self.keysInCode().filter { $0 == ", " || $0.replacing(Self.specifier, with: "").contains(where: \.isLetter) }
+        let code = try Self.keysInCode().filter { !$0.replacing(Self.specifier, with: "").allSatisfy { " —…".contains($0) } }
         let japanese = Set(try Self.japanese().keys)
-        #expect(code.count > 200)
+        #expect(!code.isEmpty)
         #expect(code.subtracting(japanese).sorted() == [], "not in ja.lproj")
         #expect(japanese.subtracting(code).sorted() == [], "in ja.lproj, but not in the code")
     }
@@ -83,11 +87,14 @@ import Testing
         #expect(main.keys.filter { $0.hasSuffix("UsageDescription") }.sorted() == (try Self.table("ja.lproj/InfoPlist.strings")).keys.sorted())
     }
 
-    /// Files whose texts only the user sees. The others also hold what the agents read, which stays Japanese.
+    /// Files that also hold what the agents read, which stays Japanese, or the words of the voice input.
+    static let withJapanese: Set = ["AgentHome", "ChildTemplates", "Choices", "Heartbeat", "Improve", "Patrol", "PatrolTemplates", "Reload", "ReplyTarget", "RestartTemplates",
+                                    "Routines", "SelfImprove", "SelfTemplates", "SharedTemplates", "TaskTemplates", "Voice", "WatchOffer", "WatchTemplates"]
+
     @Test func noJapaneseIsLeftInTheCodeOfTheScreen() throws {
-        let app = try FileManager.default.contentsOfDirectory(at: Self.root.appendingPathComponent("Sources/Kazami"), includingPropertiesForKeys: nil)
-        let core = ["AgentRuntime", "Conversation", "HC", "LinkOpening", "MessageTextView", "Transcript", "TranscriptTail", "Unanswered"]
-            .map { Self.root.appendingPathComponent("Sources/KazamiCore/\($0).swift") }
+        let core = try Self.swiftFiles("Sources/KazamiCore").filter { !Self.withJapanese.contains($0.deletingPathExtension().lastPathComponent) }
+        let app = try Self.swiftFiles("Sources/Kazami")
+        #expect(!app.isEmpty && !core.isEmpty)
         for file in app + core {
             for (number, line) in try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n").enumerated() {
                 let code = line.replacing(#/(^|\s)//.*$/#, with: "")
@@ -99,16 +106,25 @@ import Testing
         }
     }
 
-    @Test func valuesInAnotherOrderLandInTheirPlaces() throws {
-        #expect(String(localized: "Answer to “\("どっち？")”, asked at \("12:03")", bundle: try Self.bundle("ja")) == "12:03 に聞いた「どっち？」への返事")
+    @Test func textsPutTogetherReadRightInJapanese() throws {
+        let ja = try Self.bundle("ja")
+        #expect(String(localized: "Answer to “\("どっち？")”, asked at \("12:03")", bundle: ja) == "12:03 に聞いた「どっち？」への返事")
+        let ran = [String(localized: "Waiting \("10:00")", bundle: ja), String(localized: "Routines \("10:00")", bundle: ja)].joined(separator: String(localized: ", ", bundle: ja))
+        #expect(String(localized: "Patrol agents last ran: \(ran)", bundle: ja) == "見回りの係が最後に動いた時刻: 待ち 10:00・ルーチン 10:00")
+        #expect(String(localized: "\("build") failed (\("exit 2"))", bundle: ja) == "build が失敗して終わった（exit 2）")
+        #expect(String(localized: "\("build") stopped midway (\("signal 15"))", bundle: ja) == "build が途中で止まった（signal 15）")
+        #expect(String(localized: "\("hc") failed (exit \(Int32(2))): \("x")", bundle: ja) == "hc が失敗しました (exit 2): x")
+        #expect(String(localized: "Could not bring \("t1") to the front: \("x")", bundle: ja) == "t1 を前に出せませんでした: x")
+        #expect(String(localized: "Routine · \("朝のまとめ")", bundle: ja) == "ルーチン・朝のまとめ" && String(localized: "Turned on: \("a・b")", bundle: ja) == "有効にした: a・b")
+        #expect(String(localized: " (\("example.com"))", bundle: ja) == "（example.com）")
     }
 
     /// The routines' titles and summaries go to the agents in Japanese, from the code.
     @Test func aRoutineHasTheSameJapaneseOnTheScreenAsForTheAgents() throws {
         let japanese = try Self.table("ja.lproj/Localizable.strings") as? [String: String]
         for t in RoutineCatalog.all {
-            #expect(japanese?[t.name.key] == t.titleJa && japanese?[t.about.key] == t.summary)
-            #expect(t.name.key == t.titleEn && Patrol.name(ofTitle: t.titleJa) == t.titleEn && Patrol.name(ofTitle: t.titleEn) == t.titleEn)
+            #expect(japanese?[t.name.key] == t.title && japanese?[t.about.key] == t.summary)
+            #expect([t.title, t.name.key].map(Patrol.name(ofTitle:)) == [t.name.key, t.name.key])
         }
         for kind in PatrolKind.allCases { #expect(japanese?[kind.name] == kind.title) }
         #expect(japanese?["Self-improvement"] == PatrolRequest.selfImproveTitle)

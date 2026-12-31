@@ -185,7 +185,7 @@ final class VoiceInput: ObservableObject {
                 voiceLog.notice("send \(text.count) chars")
                 model.session?.send(text)
             case .reheard(let text):
-                model.session?.addLocalNote(String(localized: "On second hearing it was “\(text)” (not sent)"))
+                model.session?.addLocalNote(String(localized: "Heard again as “\(text)” (not sent)"))
             case .end(let reason):
                 voiceLog.notice("end \(String(describing: reason), privacy: .public)")
                 stop()
@@ -198,7 +198,7 @@ final class VoiceInput: ObservableObject {
         for action in actions {
             switch action {
             case .send(let text): model.session?.send(text)
-            case .reheard(let text): model.session?.addLocalNote(String(localized: "On second hearing it was “\(text)” (not sent)"))
+            case .reheard(let text): model.session?.addLocalNote(String(localized: "Heard again as “\(text)” (not sent)"))
             case .end: break
             }
         }
@@ -232,9 +232,9 @@ final class SpeechCapture: @unchecked Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .microphoneDenied: String(localized: "Kazami may not use the microphone (System Settings > Privacy & Security > Microphone)")
+            case .microphoneDenied: String(localized: "Kazami is not allowed to use the microphone (System Settings > Privacy & Security > Microphone)")
             case .unsupportedLocale(let id): String(localized: "Speech recognition is not available for \(id)")
-            case .noAudioFormat: String(localized: "No audio format fits the speech recognition")
+            case .noAudioFormat: String(localized: "Could not find an audio format for speech recognition")
             }
         }
     }

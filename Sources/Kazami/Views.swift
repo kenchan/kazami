@@ -1110,9 +1110,9 @@ struct ChoiceButtons: View {
             case .replaced:
                 outcome(String(localized: "Replaced by another question"), symbol: "arrow.turn.down.right")
             case .withdrawn:
-                outcome(String(localized: "Taken back by the agent"), symbol: "minus.circle")
+                outcome(String(localized: "Withdrawn by the agent"), symbol: "minus.circle")
             case .passed:
-                outcome(String(localized: "Passed by without a choice"), symbol: "arrow.right.circle")
+                outcome(String(localized: "Skipped without a choice"), symbol: "arrow.right.circle")
             }
             switch shown {
             case .answerable:
@@ -1186,8 +1186,8 @@ struct ChoiceButtons: View {
                 line.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityValue(shown != .folded ? "Options shown" : state.takesAnswer ? "Options folded. You can still answer" : "Options folded")
-            .help(shown != .folded ? "Fold the options" : state.takesAnswer ? "Show the options. You can still answer" : "Show the options it had")
+            .accessibilityValue(shown != .folded ? "Options shown" : state.takesAnswer ? "Options hidden. You can still answer" : "Options hidden")
+            .help(shown != .folded ? "Hide the options" : state.takesAnswer ? "Show the options. You can still answer" : "Show the options it had")
         }
     }
 }

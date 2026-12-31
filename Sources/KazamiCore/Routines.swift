@@ -4,20 +4,16 @@ import Foundation
 /// so the runner matches them to whatever this machine has.
 public struct RoutineTemplate: Equatable, Sendable, Identifiable {
     public let id: String
-    public let titleJa: String
-    public let titleEn: String
+    /// The title and the summary go to the agents and into the files, whatever language the screen is in.
+    public let title: String
     public let summary: String
-    /// The title and the summary as the user sees them. The other three go to the agents and into the files.
+    /// The title and the summary as the user sees them.
     public let name: LocalizedStringResource
     public let about: LocalizedStringResource
     public let schedule: String
     public let steps: String
     /// Built into Kazami already (the actions patrol); enabling it turns the heartbeat on.
     public let builtIn: Bool
-
-    public var title: String {
-        Locale.preferredLanguages.first?.hasPrefix("ja") == false ? titleEn : titleJa
-    }
 }
 
 public enum RoutineCatalog {
@@ -25,7 +21,7 @@ public enum RoutineCatalog {
 
     public static let all: [RoutineTemplate] = [
         RoutineTemplate(
-            id: "morning-briefing", titleJa: "朝のブリーフィング", titleEn: "Morning briefing",
+            id: "morning-briefing", title: "朝のブリーフィング",
             summary: "今日の予定・期限・止まっているものを朝にまとめる",
             name: "Morning briefing", about: "Schedule, deadlines and stuck work",
             schedule: "weekdays 09:00",
@@ -38,7 +34,7 @@ public enum RoutineCatalog {
             """,
             builtIn: false),
         RoutineTemplate(
-            id: "evening-wrapup", titleJa: "夕方のまとめ", titleEn: "Evening wrap-up",
+            id: "evening-wrapup", title: "夕方のまとめ",
             summary: "今日やったことと、明日に持ち越すものを夕方にまとめる",
             name: "Evening wrap-up", about: "What you did today and what carries over",
             schedule: "weekdays 18:00",
@@ -51,7 +47,7 @@ public enum RoutineCatalog {
             """,
             builtIn: false),
         RoutineTemplate(
-            id: "meeting-prep", titleJa: "会議の前の準備", titleEn: "Meeting prep",
+            id: "meeting-prep", title: "会議の前の準備",
             summary: "会議が近づいたら、資料や関連する話をそろえる",
             name: "Meeting prep", about: "Documents and past talks for a meeting",
             schedule: "every 30m 08:30-18:30",
@@ -64,7 +60,7 @@ public enum RoutineCatalog {
             """,
             builtIn: false),
         RoutineTemplate(
-            id: "weekly-review", titleJa: "週次の振り返り", titleEn: "Weekly review",
+            id: "weekly-review", title: "週次の振り返り",
             summary: "1週間の成果・止まったこと・来週の優先を週末にまとめる",
             name: "Weekly review", about: "The week’s results and next week’s priorities",
             schedule: "fri 17:00",
@@ -77,7 +73,7 @@ public enum RoutineCatalog {
             """,
             builtIn: false),
         RoutineTemplate(
-            id: waitingReminderID, titleJa: "判断待ちのリマインド", titleEn: "Waiting-on-you reminders",
+            id: waitingReminderID, title: "判断待ちのリマインド",
             summary: "返事待ち・承認待ち・止まっているエージェントを拾う（待ちの巡回）",
             name: "Waiting-on-you reminders", about: "Finds replies and approvals that wait for you, and stuck agents (the waiting patrol)",
             schedule: "builtin",

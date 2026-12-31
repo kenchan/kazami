@@ -228,9 +228,10 @@ public enum Patrol {
     }
 
     /// A title kept in a file as the user sees it: Kazami's own in the user's language, any other as it is.
+    /// Files made by earlier versions on an English Mac have the English ones.
     public static func name(ofTitle title: String) -> String {
         if title == PatrolRequest.selfImproveTitle { return String(localized: "Self-improvement") }
-        return RoutineCatalog.all.first { $0.titleJa == title }.map { String(localized: $0.name) } ?? title
+        return RoutineCatalog.all.first { [$0.title, $0.name.key].contains(title) }.map { String(localized: $0.name) } ?? title
     }
 
     public static func list(_ items: [String]) -> String {
