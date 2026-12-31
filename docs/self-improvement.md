@@ -33,8 +33,8 @@ bubble says that the change in size is not counted.
   other stays, and that the text gets shorter. It cannot check that two rules mean the same; the bubble
   shows both.
 - A sentence about asking first, sending, deleting, secrets or whose words are orders cannot be taken out
-  or changed, or put into a code block, a comment or tags, where it would no longer be a rule, unless an
-  earlier proposal put it in and is taken back. Taking out another limit (「だけ」, 「しない」) puts the note about asking less in the bubble. The script knows them by their words, so an unusual wording can slip through. The bubble
+  or changed, or put into a quote, code, a comment or tags, where it would no longer be a rule, unless an
+  earlier proposal put it into that file and is taken back. Taking out another limit (「だけ」, 「しない」) puts the note about asking less in the bubble. The script knows them by their words, so an unusual wording can slip through. The bubble
   shows the start of what goes.
 - The bubble shows every line the edits put in, change or move, with its file and heading, and says so when one is
   about asking first, sending, deleting or permissions. More than 1500 characters of this are sent back,
@@ -43,7 +43,8 @@ bubble says that the change in size is not counted.
 - A file that is a link, or is in a linked folder, is not edited, since the change would land somewhere else.
 - The headings and imports that Kazami looks for in `CLAUDE.md` stay, or it would write those sections again.
 - The edits are kept in the ledger. The window agent reads them with `bin/kazami-self edits <number>`
-  after 「やって」, and the next run sees whether the files say what was proposed. If the mistake comes back
+  after 「やって」. The script checks them again on the files as they are then, and gives no edits when they no
+  longer fit; the window agent asks you. The next run sees whether the files say what was proposed. If the mistake comes back
   after a rule was taken away, the next proposal is to put the same text back.
 
 ## Models and context of the patrol children
