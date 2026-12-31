@@ -130,7 +130,7 @@ struct ChatView: View {
                         PendingBubble(item: p) { session.dismiss(p.id) }
                     }
                     if session.condition.state == "working" {
-                        TypingIndicator(text: session.status?.message)
+                        TypingIndicator(text: session.status?.message, retry: session.condition.retry)
                     }
                     PlaceMarker { marker in
                         place.end = marker
@@ -407,6 +407,12 @@ struct Bubble: View {
 
     var body: some View {
         switch message.speaker {
+        case .note where message.saysUnreachable:
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).accessibilityHidden(true)
+                Text(message.text).textSelection(.enabled)
+            }
+            .font(.subheadline).frame(maxWidth: .infinity)
         case .note:
             Text(message.text).font(.subheadline).foregroundStyle(message.isLocalNote ? .primary : Color.faint).frame(maxWidth: .infinity)
         case .user:
@@ -803,11 +809,18 @@ struct PendingBubble: View {
 
 struct TypingIndicator: View {
     let text: String?
+    var retry: APIRetry? = nil
 
     var body: some View {
         HStack(spacing: 6) {
-            ProgressView().controlSize(.small)
-            Text(text ?? String(localized: "Thinking…")).font(.subheadline).foregroundStyle(Color.faint).lineLimit(2)
+            if let retry {
+                Image(systemName: retry.isUnreachable ? "wifi.exclamationmark" : "exclamationmark.arrow.circlepath")
+                    .foregroundStyle(.orange).accessibilityHidden(true)
+                Text(retry.message).font(.subheadline).help(retry.reason)
+            } else {
+                ProgressView().controlSize(.small)
+                Text(text ?? String(localized: "Thinking…")).font(.subheadline).foregroundStyle(Color.faint).lineLimit(2)
+            }
         }
         .padding(.vertical, 4)
     }

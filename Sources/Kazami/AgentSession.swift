@@ -41,9 +41,11 @@ final class AgentSession: ObservableObject {
     var displayMood: AgentMood { attention && mood == .idle ? .blocked : mood }
 
     private var hadStatus = false
+    @Published private var retry: APIRetry?
+    private var readingScreen = false
 
     var condition: AgentCondition {
-        AgentCondition(status: status, exited: exited, error: lastError, attached: address != nil, hasTranscript: transcriptPath != nil, hadStatus: hadStatus)
+        AgentCondition(status: status, exited: exited, error: lastError, attached: address != nil, hasTranscript: transcriptPath != nil, hadStatus: hadStatus, retry: retry)
     }
 
     /// The tooltip of the menu bar item and the floating character. `cue` is what the voice input is doing.
@@ -542,6 +544,7 @@ final class AgentSession: ObservableObject {
         ticks += 1
         if ticks % 10 == 0 { resolveTranscript() }
         if ticks % 50 == 1 { refreshTerminals() }
+        if ticks % 15 == 0 { checkRetry() }
         if reload != nil, ticks % 5 == 0 { stepReload() }
         if ticks % 5 == 0 {
             let now = Date()
@@ -559,6 +562,21 @@ final class AgentSession: ObservableObject {
         if let latest = found.last {
             attention = true
             onFinding?(latest)
+        }
+    }
+
+    private func checkRetry() {
+        guard let address, !exited, status?.state == "working" else {
+            if retry != nil { retry = nil }
+            return
+        }
+        guard !readingScreen else { return }
+        readingScreen = true
+        Task {
+            let screen = try? await runtime.screen(address)
+            readingScreen = false
+            let seen = self.address == address ? screen.flatMap(APIRetry.init(screen:)) : nil
+            if retry != seen { retry = seen }
         }
     }
 

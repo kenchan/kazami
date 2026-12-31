@@ -4,6 +4,8 @@ public protocol AgentRuntime: Sendable {
     func ensureRunning() async throws -> String
     func detail(_ address: String) async throws -> TerminalDetail
     func send(_ address: String, text: String) async throws
+    /// The text on the agent's screen now.
+    func screen(_ address: String) async throws -> String
     func events(_ address: String) -> AsyncStream<HCEvent>
     func openInTerminal(_ address: String) async throws
     func terminals() async throws -> [TerminalSummary]
@@ -15,6 +17,7 @@ public protocol HCCommands: Sendable {
     func launch(_ arguments: [String]) async throws -> String
     func detail(_ terminal: String) async throws -> TerminalDetail
     func send(_ terminal: String, text: String) async throws
+    func screen(_ terminal: String) async throws -> String
     func events(_ terminal: String) -> AsyncStream<HCEvent>
     func openViewer(_ terminal: String, spaceName: String, folder: String, commandFile: URL) async throws
     func focusInHerdr(_ terminal: String) async throws
@@ -35,6 +38,7 @@ public struct HerdrSpace: Equatable, Sendable {
 }
 
 extension HCCommands {
+    public func screen(_ terminal: String) async throws -> String { throw HCError.notFound("hc") }
     public func focusInHerdr(_ terminal: String) async throws { throw HCError.notFound("herdr-app") }
     public func adoptInHerdr(_ terminal: String, spaceName: String, folder: String, space: String?) async throws -> String { throw HCError.notFound("herdr-app") }
     public func herdrSpace(remembered: String?, name: String, folder: String) async throws -> HerdrSpace { throw HCError.notFound("herdr-app") }
@@ -168,6 +172,10 @@ public struct HCClaudeRuntime: AgentRuntime {
 
     public func send(_ address: String, text: String) async throws {
         try await hc.send(address, text: text)
+    }
+
+    public func screen(_ address: String) async throws -> String {
+        try await hc.screen(address)
     }
 
     public func events(_ address: String) -> AsyncStream<HCEvent> {

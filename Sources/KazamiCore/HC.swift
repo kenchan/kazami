@@ -45,14 +45,17 @@ public struct AgentCondition: Equatable, Sendable {
     public var hasTranscript: Bool
     /// hc gave a status since Kazami attached. One that is gone then means Claude exited to a shell.
     public var hadStatus: Bool
+    /// The last retry seen. It counts only while the agent works.
+    private var lastRetry: APIRetry?
 
-    public init(status: AgentStatus?, exited: Bool = false, error: String? = nil, attached: Bool = true, hasTranscript: Bool = true, hadStatus: Bool = true) {
+    public init(status: AgentStatus?, exited: Bool = false, error: String? = nil, attached: Bool = true, hasTranscript: Bool = true, hadStatus: Bool = true, retry: APIRetry? = nil) {
         self.status = status
         self.exited = exited
         self.error = error
         self.attached = attached
         self.hasTranscript = hasTranscript
         self.hadStatus = hadStatus
+        lastRetry = retry
     }
 
     private var running: Bool { !exited && error == nil && attached && status != nil }
@@ -60,11 +63,15 @@ public struct AgentCondition: Equatable, Sendable {
     /// The state the agent is in now: the last one hc gave, "exited", or nil before Kazami is attached.
     public var state: String? { exited ? "exited" : attached ? status?.state : nil }
 
+    /// Set while Claude Code waits to send a request again.
+    public var retry: APIRetry? { running && state == "working" ? lastRetry : nil }
+
     /// The line under the agent's name.
     public var line: String {
         if exited { return String(localized: "Ended") }
         if let error { return error }
         guard attached else { return String(localized: "Starting…") }
+        if let retry { return retry.title }
         if let status { return status.summary }
         if hadStatus { return String(localized: "Not running") }
         return hasTranscript ? String(localized: "Checking its state") : String(localized: "Looking for the transcript")
@@ -72,6 +79,7 @@ public struct AgentCondition: Equatable, Sendable {
 
     /// For a tooltip, where nothing else says what the agent works on or waits for.
     public var detail: String {
+        if let retry { return retry.message }
         guard running, let status, status.state != "error", let message = status.message else { return line }
         return message
     }
@@ -215,6 +223,10 @@ public struct HCClient: Sendable {
     public func remove(_ terminal: String) async {
         _ = try? await run(hcPath, ["kill", terminal])
         _ = try? await run(hcPath, ["rm", terminal])
+    }
+
+    public func screen(_ terminal: String) async throws -> String {
+        String(decoding: try await run(hcPath, ["read", "--lines", "0", terminal]), as: UTF8.self)
     }
 
     public func send(_ terminal: String, text: String) async throws {

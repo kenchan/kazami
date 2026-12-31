@@ -185,7 +185,7 @@ public final class TranscriptTail {
                         if let at = message.timestamp, at < since { coversTime = true }
                         if message.isSaid { said += 1 }
                         atTurnStart = message.speaker != .agent && message.speaker != .note
-                    case .queued, .scheduled:
+                    case .queued, .scheduled, .unreachable:
                         break
                     }
                 }

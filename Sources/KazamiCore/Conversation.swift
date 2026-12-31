@@ -151,6 +151,12 @@ public struct Conversation: Sendable {
                     }
                 }
                 heartbeatTurn = nil
+            case .unreachable(let id, let at):
+                let text = heartbeatInProgress
+                    ? String(localized: "Could not reach Claude, so the patrol stopped here.")
+                    : String(localized: "Could not reach Claude, so it stopped here. Check the connection, then send your message again.")
+                heartbeatTurn = nil
+                if !contains(id) { add(ChatMessage(id: id, speaker: .note, text: text, timestamp: at)) }
             case .command(let record):
                 var message = record
                 if matchingPending(record.text) == nil, let i = pendingCommand(recordedAs: record.text) {
