@@ -11,7 +11,9 @@ public struct Palette {
 
 public struct CharacterDesign {
     public let id: String
+    /// Its title on the sheet of candidates. The user sees `name`.
     public let title: String
+    public let name: LocalizedStringResource
     public let concept: String
     let background: [CGColor]
     let base: Palette

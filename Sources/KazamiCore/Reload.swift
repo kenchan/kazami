@@ -31,7 +31,7 @@ public enum ReloadPrompt {
 
     /// What the chat shows in place of a prompt Kazami sent.
     public static func note(for text: String) -> String {
-        text.hasPrefix("\(marker) \(resumeHeading)") ? "読み直して、引き継ぎを渡しました" : "読み直す前に引き継ぎを書いてもらっています"
+        text.hasPrefix("\(marker) \(resumeHeading)") ? String(localized: "Reloaded, and passed on the handoff") : String(localized: "Asking the agent for a handoff before the reload")
     }
 
     /// The last `limit` lines of the journal that start with "- HH:MM", cut from the oldest

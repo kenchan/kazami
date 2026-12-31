@@ -1,0 +1,263 @@
+/* The keys are the English texts in the code. Tests/KazamiCoreTests/LocalizationTests.swift finds what is missing here. */
+
+/* AgentSession.swift */
+"The agent is not running, so your reply was not sent. Open it in a terminal to check." = "エージェントが動いていないので、返事を送れませんでした。端末で開いて確かめてください";
+"it waits for a confirmation" = "確認待ちのため";
+"Your reply to the patrol’s suggestion was not sent (%@). Please answer again. The reply that was not sent: %@" = "見回りの提案への返事を送れませんでした（%@）。もう一度答えてください。送れなかった返事: %@";
+"The agent is not running. Open it in a terminal to check." = "エージェントが動いていません。端末で開いて確かめてください";
+"Not sent, because the agent waits for a confirmation. Answer it in the terminal." = "確認待ちのため送れませんでした。端末で答えてください";
+"The agent wrote no handoff, so Kazami reloads without one." = "引き継ぎが書かれなかったので、そのまま読み直します";
+"The agent did not settle after the reload, so the handoff was not passed on (it is still in %@)." = "読み直しのあと、エージェントが落ち着かないので引き継ぎを渡せませんでした（%@ に残っています）";
+"The agent is not running, so Kazami’s request was not sent. Open it in a terminal to check." = "エージェントが動いていないので、Kazami からの依頼を送れませんでした。端末で開いて確かめてください";
+"Kazami’s request to the agent was not sent: %@" = "Kazami からエージェントへの依頼を送れませんでした: %@";
+"Could not open: %@" = "開けませんでした: %@";
+"Opening this file might run something, so Kazami shows it in Finder instead: %@" = "開いても何も動かないと言い切れないファイルなので、開かずに Finder で示しました: %@";
+"%@ is not a running terminal, so it was not opened." = "%@ は動いている端末ではないので開きませんでした";
+"Could not bring %@ to the front: %@" = "%@ を前に出せませんでした: %@";
+"Could not open it in a terminal: %@" = "端末で開けませんでした: %@";
+"The agent’s tab in Herdr was closed again and again, so Kazami no longer starts the agent again." = "Herdr でエージェントのタブが続けて閉じられたので、起動し直すのをやめました";
+"The agent’s tab in Herdr was closed, so Kazami started the agent again in the same conversation. The child agents that were running have stopped." = "Herdr でエージェントのタブが閉じられたので、同じ会話で起動し直しました。動いていた子のエージェントは止まっています";
+"The transcript is large, so part of the last 24 hours was not read. Questions that wait for an answer may be missing from the list." = "記録が大きいので、24時間以内の会話の一部を読んでいません。返事を待っている問いが、一覧に出ていないことがあります";
+"Cannot read the transcript: %@ (%@)" = "会話ログを読めません: %@（%@）";
+"Cannot find the transcript: %@" = "会話ログが見つかりません: %@";
+"Kazami does not know where the transcript is. The SessionStart hook (%@/.claude/settings.json) may not be running. “Reload personality and memory” (/clear) runs it." = "会話ログの場所が分かりません。SessionStart hook（%@/.claude/settings.json）が動いていないかもしれません。「人格と記憶を読み直す」（/clear）で hook が走ります";
+
+/* HeartbeatScheduler.swift */
+"Asked the patrol agent to run: %@" = "%@を見回りの係に頼んだ";
+"Could not ask the patrol agent (%@). Tell the agent: “Start the patrol agents.”" = "見回りの係（%@）に頼めませんでした。窓口に「見回りの係を作って」と頼んでください";
+
+/* UnansweredList.swift */
+"%lld open" = "未返信 %lld";
+"Questions and suggestions that wait for your answer" = "答えを待っている問いと提案の一覧";
+"Questions" = "問い";
+"Patrol suggestions" = "見回りの提案";
+"No longer waits for an answer" = "もう答えを待っていない";
+"Go to its place in the chat" = "押すと会話のその場所へ移ります";
+
+/* Views.swift */
+"Looking for hc…" = "hc を探しています…";
+"Terminal" = "端末で開く";
+"Patrol journal" = "見回りの記録";
+"Patrol journal (journal/)" = "見回りの記録（journal）";
+"Settings" = "設定";
+"New messages" = "新しい発言";
+"Go to the end" = "一番下に移ります";
+"There are new messages" = "新しい発言があります";
+"Message %@ (⌥↩ for a new line)" = "%@ に話しかける（⌥↩ で改行）";
+"Send to %@" = "%@ に送る";
+"Request from Kazami to the agent" = "Kazami からエージェントへの依頼";
+" Open in Herdr" = " Herdr で開く";
+"Bring this terminal to the front in Herdr" = "Herdr でこの端末を前に出す";
+"Show all %@" = "全文 %@";
+"Show the whole text" = "押すと全文を開きます";
+"Show less %@" = "畳む %@";
+"Dismiss" = "消す";
+"Sending…" = "送信中…";
+"Queued" = "順番待ち";
+"Thinking…" = "考え中…";
+"Waits for a confirmation" = "確認を待っています";
+"Answer in terminal" = "端末で答える";
+"Name" = "名前";
+"Avatar (emoji or path)" = "アバター（絵文字か画像のパス）";
+"What to call you" = "あなたの呼び名";
+"Character" = "キャラクターの絵";
+"Show on the desktop" = "デスクトップにキャラクターを出す";
+"Home: %@" = "ホーム: %@";
+"Open personality (soul.md)" = "人格（soul.md）を開く";
+"Open home in Finder" = "ホームを Finder で開く";
+"Run now: %@" = "今すぐ%@";
+"Waiting patrol: every %lld min. Efficiency patrol: %@. Change them under heartbeat in kazami.json. The patrol agents, started by the agent, run them." = "待ち: %lld 分ごと・効率化: %@（kazami.json の heartbeat で変更。窓口の子の見回りの係が回す）";
+"Reload personality and memory" = "人格と記憶を読み直す";
+"Reloading…" = "読み直し中…";
+"Asks the agent for a handoff, then sends /clear, so that it reads CLAUDE.md, soul.md and its memory again. After that it gets the handoff and today’s timed journal lines, to go on from there." = "引き継ぎを書いてもらってから /clear を送り、CLAUDE.md・soul.md・記憶を読み直させます。読み直したあと、引き継ぎと今日の journal の時刻つきの行を渡して続きから話せるようにします";
+"Start again" = "起こし直す";
+"Cancel" = "キャンセル";
+"Save" = "保存";
+"Voice input: %@ starts and ends it. %lld s of silence or a click on the desktop character ends it too. Change it under voice in kazami.json." = "声の入力: %@ で開始・終了。%lld 秒黙るか、デスクトップのキャラクターをクリックでも終了（kazami.json の voice で変更）";
+"Voice input: off (voice.enabled in kazami.json)" = "声の入力: 無効（kazami.json の voice.enabled）";
+"Stop listening" = "聞くのをやめる";
+"Start listening" = "聞き始める";
+"↩ sends, ⌥↩ starts a new line" = "↩ で送る、⌥↩ で改行";
+"Send" = "送る";
+"Send the reply to this bubble" = "この吹き出しへの返事を送る";
+"Write another reply" = "ほかの返事を書く";
+"%@ (goes to the agent)" = "%@（窓口に届きます）";
+"Close without answering" = "答えずに閉じる";
+"Nothing goes to the agent" = "エージェントには何も届きません";
+"Answered: %@" = "答えた: %@";
+"Closed without an answer" = "答えずに閉じた";
+"Closed after a day without an answer" = "答えないまま1日たったので閉じた";
+"Replaced by another question" = "別の問いに置き換わった";
+"Taken back by the agent" = "エージェントが取り下げた";
+"Passed by without a choice" = "選ばずに先へ進んだ";
+"Unanswered question" = "未返信の問い";
+"Options" = "選択肢";
+"Write another answer (sent as the answer to this question)" = "ほかの答えを書く（この問いへの答えとして届きます）";
+"Chosen answer" = "選んだ答え";
+"Options shown" = "選択肢を表示中";
+"Options folded. You can still answer" = "選択肢は畳んである。まだ答えられる";
+"Options folded" = "選択肢は畳んである";
+"Fold the options" = "押すと選択肢を畳みます";
+"Show the options. You can still answer" = "押すと選択肢を開きます。まだ答えられます";
+"Show the options it had" = "押すと元の選択肢を開きます";
+"Answered" = "答えた";
+"Patrol" = "見回り";
+"Write a reply" = "返事を書く";
+"Not now (does nothing)" = "今はいい（何もしない）";
+"Nothing is done. Only your reply is recorded" = "何も実行しません。返事の記録だけを残します";
+"Nice to meet you" = "はじめまして";
+"Turn on the chosen ones" = "選んだものを有効にする";
+"Not now" = "今はいい";
+"You can turn them on and off later in Settings" = "あとで設定画面からも入れ切りできます";
+"Self-improvement (suggestions only)" = "自己改善（提案だけ）";
+"%@ — Looks back at how Kazami worked and suggests up to 3 things to fix. Changes nothing itself" = "%@ — Kazami の働きを振り返り、直すものを最大3つ提案する。自分では直さない";
+"Run now" = "今すぐ";
+"Stopped: %@" = "止まっています: %@";
+"Last run: %@" = "最後に動いた時刻: %@";
+"Routines" = "ルーチン";
+"%@: the waiting patrol does this (heartbeat.enabled in kazami.json)" = "%@は待ちの巡回が受け持ちます（kazami.json の heartbeat.enabled）";
+"They are defined in %@/, where you can change the time (schedule) and the steps" = "定義は %@/ にあり、時刻（schedule）や手順は書き換えられます";
+"Open in Finder" = "Finder で開く";
+"No entries yet" = "まだ記録はありません";
+"Close" = "閉じる";
+
+/* VoiceInput.swift */
+"Cannot read voice.shortcut: %@" = "voice.shortcut を読めません: %@";
+"Cannot register the shortcut %@ (another app may use it)" = "ショートカット %@ を登録できません（他のアプリが使用中かも）";
+"Voice input needs macOS 26 or later" = "声の入力には macOS 26 以降が必要です";
+"Voice input could not start" = "声の入力を始められません";
+"On second hearing it was “%@” (not sent)" = "聞き直すと「%@」でした（送っていません）";
+"Listening (a click or the shortcut ends it)" = "聞いています（クリックかショートカットで終了）";
+"Hearing you" = "聞き取り中";
+"Sent" = "送りました";
+"Kazami may not use the microphone (System Settings > Privacy & Security > Microphone)" = "マイクの使用が許可されていません（システム設定 > プライバシーとセキュリティ > マイク）";
+"Speech recognition is not available for %@" = "%@ の音声認識が使えません";
+"No audio format fits the speech recognition" = "音声認識に渡す音声の形式を決められません";
+
+/* HC.swift */
+"Working" = "作業中";
+"Needs a confirmation" = "確認待ち";
+"Error" = "エラー";
+"Idle" = "待機中";
+"Ended" = "終了しました";
+"Starting…" = "起こしています…";
+"Not running" = "動いていません";
+"Checking its state" = "状態を確かめています";
+"Looking for the transcript" = "会話ログを探しています";
+"A patrol noticed something" = "見回りで気づいたことがあります";
+"hc (herdr-core) was not found. Install it as https://github.com/herdrdev/herdr-core says, then open Kazami again." = "hc（herdr-core）が見つかりません。https://github.com/herdrdev/herdr-core の手順で入れてから、Kazami を起動し直してください";
+"Could not find %@" = "%@ が見つかりません";
+"%@ failed (exit %d): %@" = "%@ が失敗しました (exit %d): %@";
+"the tab of %@ in Herdr" = "Herdr の %@ のタブ";
+"the terminal %@" = "端末 %@";
+
+/* AgentRuntime.swift */
+"unknown" = "不明";
+"a shell" = "シェル";
+"%@ was not found, so the agent could not be started. Type %@ in a terminal to see whether it runs. If it is not installed, install it as https://code.claude.com/docs says, then open Kazami again. If it runs there but is not found here, write the place that `which %@` prints into agentCommand in kazami.json." = "%@ が見つからないので、エージェントを起動できませんでした。ターミナルで %@ と打って動くか確かめ、入っていなければ https://code.claude.com/docs の手順で入れてから、Kazami を起動し直してください。動くのにここで見つからないときは、`which %@` が答える場所を kazami.json の agentCommand に書いてください";
+"the running terminal %@" = "動いている端末 %@";
+
+/* LinkOpening.swift */
+"This link has no destination, so it was not opened" = "行き先のないリンクなので開きませんでした";
+"This link names no terminal, so it was not opened" = "端末を指していないリンクなので開きませんでした";
+"This link does not start with https: or file:, so it was not opened" = "https: や file: で始まらないリンクなので開きませんでした";
+"This link points to a file on another computer, so it was not opened" = "ほかのコンピュータのファイルを指すリンクなので開きませんでした";
+"The file this link points to was not found, so it could not be opened" = "リンク先のファイルが見つからないので開けませんでした";
+"“%@:” links are not opened (only web, mail, file and terminal links are)" = "「%@:」のリンクは開きませんでした（開けるのは Web、メール、ファイル、端末だけです）";
+
+/* MessageTextView.swift */
+"Copy selection" = "選んだ部分をコピー";
+"Copy text" = "テキストをコピー";
+"Open link" = "リンクを開く";
+"Copy link" = "リンクをコピー";
+
+/* SelfImprove.swift */
+"The record (.kazami/self/%@) cannot be read. It runs again once you fix or delete it." = "記録（.kazami/self/%@）が読めない。直すか消すと、また動く。";
+
+/* Conversation.swift */
+"Patrol done, nothing to report" = "見回り完了・特になし";
+
+/* TranscriptTail.swift */
+"it cannot be read to the end" = "末尾まで読めません";
+
+/* Unanswered.swift */
+"A patrol’s suggestion" = "見回りの提案";
+
+/* Transcript.swift */
+"The conversation was summarized" = "会話を要約した";
+"A scheduled request arrived: %@" = "予約した依頼が届きました: %@";
+"Subagent" = "サブエージェント";
+"Subagent (%@)" = "サブエージェント（%@）";
+"%@ waits for an answer" = "%@ が返事待ち";
+"%@ needs a confirmation" = "%@ が確認待ち";
+"%@ hit an error" = "%@ でエラーが起きた";
+"%@ finished" = "%@ が終わった";
+"%@ failed (%@)" = "%@ が失敗して終わった（%@）";
+"%@ stopped midway (%@)" = "%@ が途中で止まった（%@）";
+
+/* Reload.swift */
+"Reloaded, and passed on the handoff" = "読み直して、引き継ぎを渡しました";
+"Asking the agent for a handoff before the reload" = "読み直す前に引き継ぎを書いてもらっています";
+
+/* WatchOffer.swift */
+"Asked the agent to offer watches" = "見張りの案内を頼みました";
+
+/* AgentHome.swift */
+"Cannot read %@ as JSON settings, so the hook that finds the conversation cannot be added" = "%@ を設定の JSON として読めないため、会話を特定する hook を足せません";
+"Cannot read %@ (check that it is UTF-8 text and that you may read it), so Kazami goes on without adding new rules" = "%@ を読めないため（UTF-8 の文書か、読む権限があるかを確かめてください）、新しい決まりを足さずに続けます";
+"Cannot read %@ as settings, so Kazami runs on the defaults. Changes to the settings are not saved. Fix the file, then open Kazami again." = "%@ を設定として読めないため、既定の設定で動きます。設定の変更は保存されません。直したら Kazami を起動し直してください";
+"Cannot read %@ as this routine (check its form, its id and that you may read it), so it was not switched, to not overwrite it" = "%@ をこのルーチンとして読めないため（形・id・読む権限を確かめてください）、上書きしないよう切り替えをやめました";
+
+/* Patrol.swift */
+"The patrol agents have not run for a while. Tell the agent: “Start the patrol agents again.”" = "見回りの係がしばらく動いていません。窓口に「見回りの係を作り直して」と頼んでください";
+"The watch agent has not run for a while. Tell the agent: “Start the watch agent again.”" = "見張りの係がしばらく動いていません。窓口に「見張りの係を作り直して」と頼んでください";
+
+/* Views.swift, by hand */
+"%@ (recommended)" = "%@（おすすめ）";
+
+/* AgentRuntime.swift, by hand */
+"The hc terminal name %@ is in use in another folder (%@). Change terminalName in kazami.json." = "hc の terminal 名 %@ は別の場所（%@）で使われています。kazami.json の terminalName を変えてください";
+"Claude Code is not running in %@ (%@). Open it in a terminal and start claude again, or close the terminal." = "%@ で Claude Code が動いていません（%@）。端末で開いて claude を起動し直すか、terminal を閉じてください";
+
+/* SelfImprove.swift, by hand */
+"Self-improvement" = "自己改善";
+"%@ Turn it off and on again to start it." = "%@ オフにしてからオンにすると、また動く。";
+
+/* ReplyTarget.swift */
+"Answer to “%@”, asked at %@" = "%2$@ に聞いた「%1$@」への返事";
+
+/* Patrol.swift, by hand */
+"Waiting patrol" = "待ちの巡回";
+"Efficiency patrol" = "効率化の巡回";
+"Patrol agents last ran: %@" = "見回りの係が最後に動いた時刻: %@";
+"Waiting %@" = "待ち %@";
+"Routines %@" = "ルーチン %@";
+", " = "・";
+"Patrol · %@" = "見回り・%@";
+"Routine · %@" = "ルーチン・%@";
+"Watch · %@" = "見張り・%@";
+"Watch" = "見張り";
+"Do it" = "やって";
+"Turned on: %@" = "有効にした: %@";
+"Action: " = "やること: ";
+"cannot be undone" = "取り消せない";
+"leaves this Mac" = "外に出る";
+
+/* Routines.swift */
+"Morning briefing" = "朝のブリーフィング";
+"Schedule, deadlines and stuck work" = "今日の予定・期限・止まっているものを朝にまとめる";
+"Evening wrap-up" = "夕方のまとめ";
+"What you did today and what carries over" = "今日やったことと、明日に持ち越すものを夕方にまとめる";
+"Meeting prep" = "会議の前の準備";
+"Documents and past talks for a meeting" = "会議が近づいたら、資料や関連する話をそろえる";
+"Weekly review" = "週次の振り返り";
+"The week’s results and next week’s priorities" = "1週間の成果・止まったこと・来週の優先を週末にまとめる";
+"Waiting-on-you reminders" = "判断待ちのリマインド";
+"Finds replies and approvals that wait for you, and stuck agents (the waiting patrol)" = "返事待ち・承認待ち・止まっているエージェントを拾う（待ちの巡回）";
+
+/* Designs.swift */
+"A. Round jet" = "A. まるいジェット";
+"B. Paper plane" = "B. 紙ひこうき";
+"C. Winged orb" = "C. はねのあるまる";
+"D. Formation (lead and wingman)" = "D. 編隊（長機と僚機）";
+"E. Pilot’s helmet" = "E. パイロットのヘルメット";

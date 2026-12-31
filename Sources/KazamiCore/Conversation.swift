@@ -147,7 +147,7 @@ public struct Conversation: Sendable {
                 } else if HeartbeatPrompt.isManual(prompt.text) {
                     let id = prompt.id + "#done"
                     if !contains(id) {
-                        add(ChatMessage(id: id, speaker: .note, text: "見回り完了・特になし", timestamp: prompt.timestamp))
+                        add(ChatMessage(id: id, speaker: .note, text: String(localized: "Patrol done, nothing to report"), timestamp: prompt.timestamp))
                     }
                 }
                 heartbeatTurn = nil

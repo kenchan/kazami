@@ -41,11 +41,11 @@ import Testing
     }
 
     @Test func aRefusalNamesTheKindButNotTheRestOfTheLink() {
-        #expect(opening("shortcuts://run-shortcut?name=secret") == .refuse("「shortcuts:」のリンクは開きませんでした（開けるのは Web、メール、ファイル、端末だけです）"))
+        #expect(opening("shortcuts://run-shortcut?name=secret") == .refuse("“shortcuts:” links are not opened (only web, mail, file and terminal links are)"))
     }
 
     @Test func aLinkWithNoKindIsRefusedInItsOwnWords() {
-        #expect(opening("/Users/k/a.md") == .refuse("https: や file: で始まらないリンクなので開きませんでした"))
+        #expect(opening("/Users/k/a.md") == .refuse("This link does not start with https: or file:, so it was not opened"))
     }
 
     @Test func terminalLinksAreKazamisOwn() {

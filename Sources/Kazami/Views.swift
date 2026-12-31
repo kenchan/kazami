@@ -12,7 +12,7 @@ struct RootView: View {
             if let session = model.session {
                 ChatView(session: session)
             } else {
-                Text(model.setupError ?? "hc を探しています…").foregroundStyle(.secondary).padding()
+                Text(model.setupError ?? String(localized: "Looking for hc…")).foregroundStyle(.secondary).padding()
             }
         }
         .onAppear { model.openMainWindow = { openWindow(id: "main") } }
@@ -82,16 +82,16 @@ struct ChatView: View {
             }
             Spacer()
             if !blocked {
-                Button("端末で開く") { session.openInTerminal() }
+                Button("Terminal") { session.openInTerminal() }
                     .disabled(session.address == nil)
             }
             UnansweredButton(session: session) { wanted = $0 }.equatable()
             Button { showingJournal = true } label: { Image(systemName: "book") }
-                .accessibilityLabel("見回りの記録")
-                .help("見回りの記録（journal）")
+                .accessibilityLabel("Patrol journal")
+                .help("Patrol journal (journal/)")
             Button { showingSettings = true } label: { Image(systemName: "gearshape") }
-                .accessibilityLabel("設定")
-                .help("設定")
+                .accessibilityLabel("Settings")
+                .help("Settings")
         }
         .padding(10)
     }
@@ -155,9 +155,9 @@ struct ChatView: View {
             .background(Color(ChatPalette.ground))
             .overlay(alignment: .bottom) {
                 if hasUnseen {
-                    Button { jumpToBottom(proxy) } label: { Label("新しい発言", systemImage: "arrow.down") }
+                    Button { jumpToBottom(proxy) } label: { Label("New messages", systemImage: "arrow.down") }
                         .buttonStyle(NewMessagesButtonStyle())
-                        .help("一番下に移ります")
+                        .help("Go to the end")
                         .allowsHitTesting(takesPress)
                         // Why not over the chat alone: it would cover the last line of the field the
                         // user writes in, which sits right above the chat's end.
@@ -189,7 +189,7 @@ struct ChatView: View {
     private func updateUnseen() {
         guard hasUnseen != place.follow.unseen else { return }
         hasUnseen = place.follow.unseen
-        if hasUnseen { AccessibilityNotification.Announcement("新しい発言があります").post() }
+        if hasUnseen { AccessibilityNotification.Announcement(String(localized: "There are new messages")).post() }
     }
 
     private func stayAtBottom(_ proxy: ScrollViewProxy) {
@@ -296,7 +296,7 @@ struct ChatView: View {
     }
 
     private var input: some View {
-        MessageComposer(placeholder: "\(agentName) に話しかける（⌥↩ で改行）", sendLabel: "\(agentName) に送る", text: $draft, lines: 1...8,
+        MessageComposer(placeholder: String(localized: "Message \(agentName) (⌥↩ for a new line)"), sendLabel: String(localized: "Send to \(agentName)"), text: $draft, lines: 1...8,
                         enabled: session.address != nil && !session.exited, id: .chat, focus: $focus,
                         hasShortcut: !replying, onSend: submit)
             .padding(10)
@@ -421,7 +421,7 @@ struct Bubble: View {
             }
         case .app:
             HStack {
-                bubble(fill: Color(ChatPalette.quiet), foreground: .primary, label: "Kazami からエージェントへの依頼")
+                bubble(fill: Color(ChatPalette.quiet), foreground: .primary, label: String(localized: "Request from Kazami to the agent"))
                 Spacer(minLength: 40)
             }
         case .peer(let from):
@@ -451,9 +451,9 @@ struct Bubble: View {
                 HStack(spacing: 8) {
                     Text(label).font(.subheadline)
                     if let link {
-                        Button { openURL(link) } label: { LinkIcons.text(for: .terminal) + Text(" Herdr で開く") }
+                        Button { openURL(link) } label: { LinkIcons.text(for: .terminal) + Text(" Open in Herdr") }
                             .controlSize(.small)
-                            .help("Herdr でこの端末を前に出す")
+                            .help("Bring this terminal to the front in Herdr")
                     }
                 }
             }
@@ -463,11 +463,11 @@ struct Bubble: View {
                 Button { expanded = true } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(preview).lineLimit(1).foregroundStyle(foreground)
-                        Text("全文 \(Image(systemName: "chevron.down"))").font(.subheadline).foregroundStyle(Color.faint)
+                        Text("Show all \(Image(systemName: "chevron.down"))").font(.subheadline).foregroundStyle(Color.faint)
                     }
                 }
                 .buttonStyle(.plain)
-                .help("押すと全文を開きます")
+                .help("Show the whole text")
             } else if message.speaker == .agent, let onChoose, let reply, let question, let choices = Choices.parse(message.text) {
                 if !choices.body.isEmpty {
                     MessageText(text: choices.body, color: textColor)
@@ -483,14 +483,14 @@ struct Bubble: View {
                     .id(Self.optionsID(message.id))
                     .marksAnswer(above: questionHeight)
             } else if message.speaker == .user, let target = ReplyTarget.parse(message.text) {
-                Text("\(Image(systemName: "arrowshape.turn.up.left")) \(target.label)")
+                Text("\(Image(systemName: "arrowshape.turn.up.left")) \(target.shownLabel)")
                     .font(.subheadline).foregroundStyle(foreground)
                 MessageText(text: target.body, color: textColor)
             } else {
                 MessageText(text: message.text, color: textColor)
                 if folds, message.foldedPreview() != nil {
                     Button { expanded = false } label: {
-                        Text("畳む \(Image(systemName: "chevron.up"))").font(.subheadline).foregroundStyle(Color.faint)
+                        Text("Show less \(Image(systemName: "chevron.up"))").font(.subheadline).foregroundStyle(Color.faint)
                     }
                     .buttonStyle(.plain)
                 }
@@ -782,7 +782,7 @@ struct PendingBubble: View {
                     if item.isFailed {
                         Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).accessibilityHidden(true)
                         Text(caption)
-                        Button("消す", action: onDismiss).buttonStyle(.link)
+                        Button("Dismiss", action: onDismiss).buttonStyle(.link)
                     } else {
                         Text(caption).foregroundStyle(Color.faint)
                     }
@@ -794,8 +794,8 @@ struct PendingBubble: View {
 
     private var caption: String {
         switch item.state {
-        case .sending: return "送信中…"
-        case .queued: return "順番待ち"
+        case .sending: return String(localized: "Sending…")
+        case .queued: return String(localized: "Queued")
         case .failed(let reason): return reason
         }
     }
@@ -807,7 +807,7 @@ struct TypingIndicator: View {
     var body: some View {
         HStack(spacing: 6) {
             ProgressView().controlSize(.small)
-            Text(text ?? "考え中…").font(.subheadline).foregroundStyle(Color.faint).lineLimit(2)
+            Text(text ?? String(localized: "Thinking…")).font(.subheadline).foregroundStyle(Color.faint).lineLimit(2)
         }
         .padding(.vertical, 4)
     }
@@ -820,9 +820,9 @@ struct BlockedBanner: View {
     var body: some View {
         HStack {
             Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
-            Text(status?.message ?? "確認を待っています").lineLimit(2)
+            Text(status?.message ?? String(localized: "Waits for a confirmation")).lineLimit(2)
             Spacer()
-            Button("端末で答える", action: onOpen).buttonStyle(.borderedProminent)
+            Button("Answer in terminal", action: onOpen).buttonStyle(.borderedProminent)
         }
         .padding(10)
         .background(Color.orange.opacity(0.12))
@@ -866,33 +866,33 @@ struct SettingsSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("設定").font(.title3.bold())
+            Text("Settings").font(.title3.bold())
             Form {
-                TextField("名前", text: $draft.name)
-                TextField("アバター（絵文字か画像のパス）", text: Binding(get: { draft.avatar ?? "" }, set: { draft.avatar = $0.isEmpty ? nil : $0 }))
-                TextField("あなたの呼び名", text: Binding(get: { draft.userName ?? "" }, set: { draft.userName = $0.isEmpty ? nil : $0 }))
-                Picker("キャラクターの絵", selection: Binding(get: { draft.design ?? CharacterDesign.named(nil).id }, set: { draft.design = $0 })) {
-                    ForEach(CharacterDesign.all, id: \.id) { Text($0.title).tag($0.id) }
+                TextField("Name", text: $draft.name)
+                TextField("Avatar (emoji or path)", text: Binding(get: { draft.avatar ?? "" }, set: { draft.avatar = $0.isEmpty ? nil : $0 }))
+                TextField("What to call you", text: Binding(get: { draft.userName ?? "" }, set: { draft.userName = $0.isEmpty ? nil : $0 }))
+                Picker("Character", selection: Binding(get: { draft.design ?? CharacterDesign.named(nil).id }, set: { draft.design = $0 })) {
+                    ForEach(CharacterDesign.all, id: \.id) { Text($0.name).tag($0.id) }
                 }
-                Toggle("デスクトップにキャラクターを出す", isOn: $model.floatingVisible)
+                Toggle("Show on the desktop", isOn: $model.floatingVisible)
             }
-            Text("ホーム: \(session.home.url.path)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            Text("Home: \(session.home.url.path)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             HStack {
-                Button("人格（soul.md）を開く") { NSWorkspace.shared.open(session.home.soulURL) }
-                Button("ホームを Finder で開く") { NSWorkspace.shared.open(session.home.url) }
+                Button("Open personality (soul.md)") { NSWorkspace.shared.open(session.home.soulURL) }
+                Button("Open home in Finder") { NSWorkspace.shared.open(session.home.url) }
             }
             if let voice = model.voice {
                 VoiceSettingsRow(voice: voice, settings: session.config.voice)
             }
             HStack {
                 ForEach(PatrolKind.allCases, id: \.self) { kind in
-                    Button("今すぐ\(kind.title)") {
+                    Button("Run now: \(kind.name)") {
                         session.requestPatrol?(.patrol(kind))
                         dismiss()
                     }
                 }
             }
-            Text("待ち: \(Int(session.config.heartbeat.intervalMinutes)) 分ごと・効率化: \(session.config.heartbeat.improve.times.joined(separator: "・"))（kazami.json の heartbeat で変更。窓口の子の見回りの係が回す）")
+            Text("Waiting patrol: every \(Int(session.config.heartbeat.intervalMinutes)) min. Efficiency patrol: \(session.config.heartbeat.improve.times.joined(separator: String(localized: ", "))). Change them under heartbeat in kazami.json. The patrol agents, started by the agent, run them.")
                 .font(.caption).foregroundStyle(.secondary)
             if let note = session.heartbeatNote {
                 Text(note).font(.caption).foregroundStyle(.secondary)
@@ -900,14 +900,14 @@ struct SettingsSheet: View {
             SelfImproveRow(session: session)
             RoutineSettings(session: session)
             HStack {
-                Button(session.reload == nil ? "人格と記憶を読み直す" : "読み直し中…") {
+                Button(session.reload == nil ? "Reload personality and memory" : "Reloading…") {
                     session.reloadSoul()
                     dismiss()
                 }
                 .disabled(session.reload != nil)
-                .help("引き継ぎを書いてもらってから /clear を送り、CLAUDE.md・soul.md・記憶を読み直させます。読み直したあと、引き継ぎと今日の journal の時刻つきの行を渡して続きから話せるようにします")
+                .help("Asks the agent for a handoff, then sends /clear, so that it reads CLAUDE.md, soul.md and its memory again. After that it gets the handoff and today’s timed journal lines, to go on from there.")
                 if session.exited {
-                    Button("起こし直す") {
+                    Button("Start again") {
                         session.restart()
                         dismiss()
                     }
@@ -918,8 +918,8 @@ struct SettingsSheet: View {
             }
             HStack {
                 Spacer()
-                Button("キャンセル") { dismiss() }
-                Button("保存") {
+                Button("Cancel") { dismiss() }
+                Button("Save") {
                     do {
                         // Why: the switches in this sheet save at once, so the draft's copy is older than what they set.
                         draft.heartbeat = session.config.heartbeat
@@ -952,14 +952,14 @@ struct VoiceSettingsRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if let shortcut = voice.shortcutDisplay {
-                Text("声の入力: \(shortcut) で開始・終了。\(Int(settings.silenceSeconds)) 秒黙るか、デスクトップのキャラクターをクリックでも終了（kazami.json の voice で変更）")
+                Text("Voice input: \(shortcut) starts and ends it. \(Int(settings.silenceSeconds)) s of silence or a click on the desktop character ends it too. Change it under voice in kazami.json.")
             } else if !settings.enabled {
-                Text("声の入力: 無効（kazami.json の voice.enabled）")
+                Text("Voice input: off (voice.enabled in kazami.json)")
             }
             if let problem = voice.problem {
                 Text(problem).foregroundStyle(.red)
             }
-            Button(voice.isActive ? "聞くのをやめる" : "聞き始める") { voice.toggle() }
+            Button(voice.isActive ? "Stop listening" : "Start listening") { voice.toggle() }
                 .controlSize(.small)
         }
         .font(.caption)
@@ -1005,12 +1005,12 @@ struct MessageComposer: View {
                 .padding(8)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: .separatorColor)))
-                .help("↩ で送る、⌥↩ で改行")
+                .help("↩ sends, ⌥↩ starts a new line")
             Button(action: onSend) { Image(systemName: "paperplane.fill") }
                 .keyboardShortcut(hasShortcut ? KeyboardShortcut(.return, modifiers: .command) : nil)
                 .disabled(!enabled || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityLabel(sendLabel)
-                .help("送る")
+                .help("Send")
         }
     }
 }
@@ -1023,7 +1023,7 @@ struct FreeReplyField: View {
     let onSend: (String) -> Bool
 
     var body: some View {
-        MessageComposer(placeholder: placeholder, sendLabel: "この吹き出しへの返事を送る", text: reply.$text, lines: 3...8,
+        MessageComposer(placeholder: placeholder, sendLabel: String(localized: "Send the reply to this bubble"), text: reply.$text, lines: 3...8,
                         id: reply.id, focus: reply.focus, hasShortcut: reply.focused, onSend: send)
     }
 
@@ -1036,14 +1036,14 @@ struct FreeReplyField: View {
 
 /// A reply field that shows as one line until it is wanted, for a suggestion that mostly gets a press.
 struct FoldedReplyField: View {
-    var label = "ほかの返事を書く"
+    var label = String(localized: "Write another reply")
     let reply: ReplyDraft
     let onSend: (String) -> Bool
     @State private var opened = false
 
     var body: some View {
         if opened || reply.focused || !reply.text.isEmpty {
-            FreeReplyField(placeholder: "\(label)（窓口に届きます）", reply: reply, onSend: onSend)
+            FreeReplyField(placeholder: String(localized: "\(label) (goes to the agent)"), reply: reply, onSend: onSend)
         } else {
             Button {
                 opened = true
@@ -1069,9 +1069,9 @@ struct CloseQuestionButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button("答えずに閉じる", action: action)
+        Button("Close without answering", action: action)
             .buttonStyle(QuietButtonStyle())
-            .help("エージェントには何も届きません")
+            .help("Nothing goes to the agent")
     }
 }
 
@@ -1097,22 +1097,22 @@ struct ChoiceButtons: View {
             switch state {
             case .open:
                 if !isLatest, isSuggestion {
-                    outcome("提案・選択肢 \(options.count)つ", symbol: "lightbulb")
+                    outcome(String(localized: "Suggestion · \(options.count) options"), symbol: "lightbulb")
                 } else if !isLatest {
-                    outcome("未返信・選択肢 \(options.count)つ", symbol: "questionmark.circle.fill", tint: Color(ChatPalette.link))
+                    outcome(String(localized: "Unanswered · \(options.count) options"), symbol: "questionmark.circle.fill", tint: Color(ChatPalette.link))
                 }
             case .answered(let answer):
-                outcome(answer, symbol: "checkmark.circle.fill", tint: Color(ChatPalette.link)).accessibilityLabel("答えた: \(answer)")
+                outcome(answer, symbol: "checkmark.circle.fill", tint: Color(ChatPalette.link)).accessibilityLabel("Answered: \(answer)")
             case .closed:
-                outcome("答えずに閉じた", symbol: "xmark.circle")
+                outcome(String(localized: "Closed without an answer"), symbol: "xmark.circle")
             case .expired:
-                outcome("答えないまま1日たったので閉じた", symbol: "clock")
+                outcome(String(localized: "Closed after a day without an answer"), symbol: "clock")
             case .replaced:
-                outcome("別の問いに置き換わった", symbol: "arrow.turn.down.right")
+                outcome(String(localized: "Replaced by another question"), symbol: "arrow.turn.down.right")
             case .withdrawn:
-                outcome("エージェントが取り下げた", symbol: "minus.circle")
+                outcome(String(localized: "Taken back by the agent"), symbol: "minus.circle")
             case .passed:
-                outcome("選ばずに先へ進んだ", symbol: "arrow.right.circle")
+                outcome(String(localized: "Passed by without a choice"), symbol: "arrow.right.circle")
             }
             switch shown {
             case .answerable:
@@ -1138,7 +1138,7 @@ struct ChoiceButtons: View {
         .padding(.bottom, 2)
         // Why not leave it to the line above the options: the newest question has none.
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(state == .open && !isSuggestion ? "未返信の問い" : "選択肢")
+        .accessibilityLabel(state == .open && !isSuggestion ? "Unanswered question" : "Options")
     }
 
     private var writing: Bool { state.takesAnswer && (reply.focused || !reply.text.isEmpty) }
@@ -1151,7 +1151,7 @@ struct ChoiceButtons: View {
                     .buttonStyle(ChoiceButtonStyle())
             }
         }
-        FreeReplyField(placeholder: "ほかの答えを書く（この問いへの答えとして届きます）", reply: reply, onSend: onChoose)
+        FreeReplyField(placeholder: String(localized: "Write another answer (sent as the answer to this question)"), reply: reply, onSend: onChoose)
         CloseQuestionButton(action: onClose)
     }
 
@@ -1162,7 +1162,7 @@ struct ChoiceButtons: View {
 
     private func label(_ text: String, mark: String? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if let mark { Image(systemName: mark).foregroundStyle(Color(ChatPalette.link)).accessibilityLabel("選んだ答え") }
+            if let mark { Image(systemName: mark).foregroundStyle(Color(ChatPalette.link)).accessibilityLabel("Chosen answer") }
             Text(text).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -1186,8 +1186,8 @@ struct ChoiceButtons: View {
                 line.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityValue(shown != .folded ? "選択肢を表示中" : state.takesAnswer ? "選択肢は畳んである。まだ答えられる" : "選択肢は畳んである")
-            .help(shown != .folded ? "押すと選択肢を畳みます" : state.takesAnswer ? "押すと選択肢を開きます。まだ答えられます" : "押すと元の選択肢を開きます")
+            .accessibilityValue(shown != .folded ? "Options shown" : state.takesAnswer ? "Options folded. You can still answer" : "Options folded")
+            .help(shown != .folded ? "Fold the options" : state.takesAnswer ? "Show the options. You can still answer" : "Show the options it had")
         }
     }
 }
@@ -1198,7 +1198,7 @@ struct AnsweredLine: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(ChatPalette.link)).accessibilityLabel("答えた")
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(ChatPalette.link)).accessibilityLabel("Answered")
             Text(answer).textSelection(.enabled)
         }
         .padding(.top, 4)
@@ -1250,22 +1250,22 @@ struct FindingBubble: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
-                Label(finding?.heading ?? "見回り", systemImage: icon)
+                Label(finding?.heading ?? String(localized: "Patrol"), systemImage: icon)
                     .font(.subheadline.bold()).foregroundStyle(kindColor)
                 MessageText(text: message.text)
                 if let action = finding?.action { ActionLine(action: action).padding(.top, 6) }
                 if let answer {
-                    AnsweredLine(answer: answer)
+                    AnsweredLine(answer: Patrol.shown(answer: answer))
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
                         if finding?.isNotice != true {
                             HStack {
-                                Button(Patrol.acceptReply) { onAnswer(true) }.buttonStyle(AcceptButtonStyle())
+                                Button("Do it") { onAnswer(true) }.buttonStyle(AcceptButtonStyle())
                                     .accessibilityHint(finding?.action ?? "")
                                 DeclineButton(finding: finding) { onAnswer(false) }
                             }
                         }
-                        FoldedReplyField(label: finding?.isNotice == true ? "返事を書く" : "ほかの返事を書く", reply: reply, onSend: onReply)
+                        FoldedReplyField(label: finding?.isNotice == true ? String(localized: "Write a reply") : String(localized: "Write another reply"), reply: reply, onSend: onReply)
                     }
                     .marksAnswer()
                 }
@@ -1278,12 +1278,12 @@ struct FindingBubble: View {
     }
 }
 
-/// What 「やって」 does, right above the buttons.
+/// What "Do it" does, right above the buttons.
 struct ActionLine: View {
     let action: String
 
     var body: some View {
-        (Text(Patrol.actionLabel).foregroundStyle(Color.faint) + Self.words(action).bold())
+        (Text("Action: ").foregroundStyle(Color.faint) + Self.words(action).bold())
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -1292,7 +1292,7 @@ struct ActionLine: View {
     static func words(_ action: String) -> Text {
         let (sentence, note) = Patrol.warning(in: action)
         guard let note else { return Text(sentence) }
-        return Text(sentence) + Text(" \(Image(systemName: "exclamationmark.triangle.fill")) \(note)").foregroundStyle(Color(ChatPalette.warning))
+        return Text(sentence) + Text(" \(Image(systemName: "exclamationmark.triangle.fill")) \(Patrol.shown(note: note))").foregroundStyle(Color(ChatPalette.warning))
     }
 }
 
@@ -1309,14 +1309,14 @@ struct AcceptButtonStyle: ButtonStyle {
     }
 }
 
-/// 「今はいい」. Beside a line that says what 「やって」 does, it says what it does too.
+/// "Not now". Beside a line that says what "Do it" does, it says what it does too.
 struct DeclineButton: View {
     let finding: PatrolFinding?
     let action: () -> Void
 
     var body: some View {
-        Button(finding?.action == nil ? Patrol.declineReply : "\(Patrol.declineReply)（何もしない）", action: action)
-            .help("何も実行しません。返事の記録だけを残します")
+        Button(finding?.action == nil ? "Not now" : "Not now (does nothing)", action: action)
+            .help("Nothing is done. Only your reply is recorded")
     }
 }
 
@@ -1344,10 +1344,10 @@ struct BriefingBubble: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
-                Label("はじめまして", systemImage: "hand.wave").font(.subheadline.bold()).foregroundStyle(Color(ChatPalette.routine))
+                Label("Nice to meet you", systemImage: "hand.wave").font(.subheadline.bold()).foregroundStyle(Color(ChatPalette.routine))
                 MessageText(text: message.text)
                 if let answer {
-                    AnsweredLine(answer: answer)
+                    AnsweredLine(answer: Patrol.shown(answer: answer))
                 } else {
                     ForEach(RoutineCatalog.all) { r in
                         Toggle(isOn: Binding(get: { selection.contains(r.id) }, set: { on in
@@ -1355,20 +1355,20 @@ struct BriefingBubble: View {
                             chosen = selection
                             if on { chosen.insert(r.id) } else { chosen.remove(r.id) }
                         })) {
-                            Text(r.title + (recommended.contains(r.id) ? "（おすすめ）" : "")).font(.callout)
+                            (recommended.contains(r.id) ? Text("\(Text(r.name)) (recommended)") : Text(r.name)).font(.callout)
                         }
                         .toggleStyle(.checkbox)
-                        .help(r.summary)
+                        .help(Text(r.about))
                     }
                     HStack {
-                        Button("選んだものを有効にする") { onEnable(RoutineCatalog.all.map(\.id).filter(selection.contains)) }
+                        Button("Turn on the chosen ones") { onEnable(RoutineCatalog.all.map(\.id).filter(selection.contains)) }
                             .buttonStyle(.borderedProminent)
                             .disabled(selection.isEmpty)
-                        Button("今はいい") { onEnable([]) }
+                        Button("Not now") { onEnable([]) }
                     }
                     .marksAnswer()
                     FoldedReplyField(reply: reply, onSend: onReply)
-                    Text("あとで設定画面からも入れ切りできます").font(.subheadline).foregroundStyle(Color.faint)
+                    Text("You can turn them on and off later in Settings").font(.subheadline).foregroundStyle(Color.faint)
                 }
             }
             .padding(.horizontal, 12)
@@ -1391,20 +1391,20 @@ struct SelfImproveRow: View {
             HStack {
                 Toggle(isOn: Binding(get: { settings.enabled }, set: { session.setSelfImprove($0) })) {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("自己改善（提案だけ）")
-                        Text("\(settings.schedule) — Kazami の働きを振り返り、直すものを最大3つ提案する。自分では直さない")
+                        Text("Self-improvement (suggestions only)")
+                        Text("\(settings.schedule) — Looks back at how Kazami worked and suggests up to 3 things to fix. Changes nothing itself")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
                 if settings.enabled, status.stopped == nil {
-                    Button("今すぐ") { session.requestPatrol?(.selfImprove) }.controlSize(.small)
+                    Button("Run now") { session.requestPatrol?(.selfImprove) }.controlSize(.small)
                 }
             }
             if settings.enabled, let why = status.stopped {
-                Text("止まっています: \(why)").font(.caption).foregroundStyle(.red)
+                Text("Stopped: \(why)").font(.caption).foregroundStyle(.red)
             } else if settings.enabled, let last = status.lastRun {
-                Text("最後に動いた時刻: \(last.formatted(date: .numeric, time: .shortened))").font(.caption).foregroundStyle(.secondary)
+                Text("Last run: \(last.formatted(date: .numeric, time: .shortened))").font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -1415,19 +1415,19 @@ struct RoutineSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("ルーチン").font(.headline)
+            Text("Routines").font(.headline)
             ForEach(RoutineCatalog.all.filter { !$0.builtIn }) { r in
                 HStack {
                     Toggle(isOn: Binding(get: { session.routineStore.isEnabled(r.id) }, set: { session.setRoutine(r.id, enabled: $0) })) {
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(r.title)
-                            Text("\(routine(r.id)?.schedule ?? r.schedule) — \(r.summary)")
+                            Text(r.name)
+                            Text("\(routine(r.id)?.schedule ?? r.schedule) — \(Text(r.about))")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     Spacer()
                     if let routine = routine(r.id), routine.enabled {
-                        Button("今すぐ") { session.requestPatrol?(.routine(routine)) }
+                        Button("Run now") { session.requestPatrol?(.routine(routine)) }
                             .controlSize(.small)
                     }
                 }
@@ -1436,9 +1436,9 @@ struct RoutineSettings: View {
                 Text(error).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
             if let builtIn = RoutineCatalog.template(RoutineCatalog.waitingReminderID) {
-                Text("\(builtIn.title)は待ちの巡回が受け持ちます（kazami.json の heartbeat.enabled）").font(.caption).foregroundStyle(.secondary)
+                Text("\(Text(builtIn.name)): the waiting patrol does this (heartbeat.enabled in kazami.json)").font(.caption).foregroundStyle(.secondary)
             }
-            Text("定義は \((session.home.url.appendingPathComponent("routines").path as NSString).abbreviatingWithTildeInPath)/ にあり、時刻（schedule）や手順は書き換えられます").font(.caption2).foregroundStyle(.secondary)
+            Text("They are defined in \((session.home.url.appendingPathComponent("routines").path as NSString).abbreviatingWithTildeInPath)/, where you can change the time (schedule) and the steps").font(.caption2).foregroundStyle(.secondary)
         }
     }
 
@@ -1456,23 +1456,23 @@ struct JournalSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("見回りの記録").font(.title3.bold())
+                Text("Patrol journal").font(.title3.bold())
                 Spacer()
                 Picker("", selection: $selected) {
                     ForEach(files, id: \.self) { Text($0.deletingPathExtension().lastPathComponent).tag(Optional($0)) }
                 }
                 .frame(width: 160)
-                Button("Finder で開く") { NSWorkspace.shared.open(home.url.appendingPathComponent("journal")) }
+                Button("Open in Finder") { NSWorkspace.shared.open(home.url.appendingPathComponent("journal")) }
             }
             ScrollView {
-                Text(selected.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "まだ記録はありません")
+                Text(selected.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? String(localized: "No entries yet"))
                     .font(.system(.body, design: .monospaced))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack {
                 Spacer()
-                Button("閉じる") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button("Close") { dismiss() }.keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)

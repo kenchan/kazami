@@ -73,7 +73,7 @@ private func at(_ hour: Int, _ minute: Int = 0) -> Date {
         #expect(c.heartbeatInProgress)
         c.apply([.turnEnded])
         #expect(!c.heartbeatInProgress)
-        #expect(c.messages.map(\.text) == ["見回り完了・特になし"])
+        #expect(c.messages.map(\.text) == ["Patrol done, nothing to report"])
         #expect(c.messages.first?.speaker == .note)
         c.apply([.turnEnded])
         #expect(c.messages.count == 1)

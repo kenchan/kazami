@@ -146,11 +146,11 @@ public enum TranscriptDecoder {
         }
     }
 
-    public static let compactNote = "会話を要約した"
+    public static var compactNote: String { String(localized: "The conversation was summarized") }
 
     /// What the chat shows in place of a prompt the agent booked.
     static func scheduledNote(for message: ChatMessage) -> String {
-        "予約した依頼が届きました: \(message.foldedPreview() ?? message.text)"
+        String(localized: "A scheduled request arrived: \(message.foldedPreview() ?? message.text)")
     }
 
     static let hiddenPrefixes = ["<command-", "<local-command-", "<system-reminder>", "<task-notification>", "Caveat: "]
@@ -222,8 +222,8 @@ enum AgentMessage {
     }
 
     static func sender(name: String?) -> String {
-        guard let name, !name.isEmpty else { return "サブエージェント" }
-        return "サブエージェント（\(name)）"
+        guard let name, !name.isEmpty else { return String(localized: "Subagent") }
+        return String(localized: "Subagent (\(name))")
     }
 
     /// The report itself, without the frame Claude Code puts around it.
@@ -332,12 +332,12 @@ enum HCTag {
             return text.substring(with: range).components(separatedBy: .newlines).joined(separator: " ")
         }
         let who = group("name") ?? group("address") ?? ""
-        if let kind = group("blocked") { return kind == "question" ? "\(who) が返事待ち" : "\(who) が確認待ち" }
+        if let kind = group("blocked") { return kind == "question" ? String(localized: "\(who) waits for an answer") : String(localized: "\(who) needs a confirmation") }
         if group("failed") != nil {
-            return "\(who) でエラーが起きた" + (group("error").map { ": \($0)" } ?? "")
+            return String(localized: "\(who) hit an error") + (group("error").map { ": \($0)" } ?? "")
         }
         let how = group("exited") ?? ""
-        if ["exit 0", "exited", "ended"].contains(how) { return "\(who) が終わった" }
-        return how.hasPrefix("exit ") ? "\(who) が失敗して終わった（\(how)）" : "\(who) が途中で止まった（\(how)）"
+        if ["exit 0", "exited", "ended"].contains(how) { return String(localized: "\(who) finished") }
+        return how.hasPrefix("exit ") ? String(localized: "\(who) failed (\(how))") : String(localized: "\(who) stopped midway (\(how))")
     }
 }

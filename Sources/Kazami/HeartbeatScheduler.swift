@@ -4,7 +4,7 @@ import UserNotifications
 import KazamiCore
 
 /// Shows what the window agent's patrol children leave in .kazami/patrol/, and passes the
-/// lead's "今すぐ" on to them. It starts no agent itself.
+/// lead's "Run now" on to them. It starts no agent itself.
 @MainActor
 final class HeartbeatScheduler {
     private let model: AppModel
@@ -58,9 +58,9 @@ final class HeartbeatScheduler {
         Task {
             do {
                 try await client.send(request.terminalName, text: request.message)
-                session.addLocalNote("\(request.title)を見回りの係に頼んだ")
+                session.addLocalNote(String(localized: "Asked the patrol agent to run: \(request.title)"))
             } catch {
-                session.addLocalNote("見回りの係（\(request.terminalName)）に頼めませんでした。窓口に「見回りの係を作って」と頼んでください")
+                session.addLocalNote(String(localized: "Could not ask the patrol agent (\(request.terminalName)). Tell the agent: “Start the patrol agents.”"))
             }
         }
     }

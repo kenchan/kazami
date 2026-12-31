@@ -113,7 +113,7 @@ public enum MessageBody {
 /// Copies are plain text without the link icons.
 public final class MessageTextView: NSTextView {
     public var onOpen: (URL) -> Void = { _ in }
-    /// What the context menu's 「テキストをコピー」 copies.
+    /// What the context menu's "Copy text" copies.
     public var source = ""
     /// The mouse's next move after a press on a link; tests hand in their own.
     var nextMouseEvent: (NSWindow) -> NSEvent? = { $0.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) }
@@ -275,12 +275,12 @@ public final class MessageTextView: NSTextView {
             item.representedObject = value
             menu.addItem(item)
         }
-        if selectedRange().length > 0 { add("選んだ部分をコピー", #selector(copy(_:))) }
-        add("テキストをコピー", #selector(copySource))
+        if selectedRange().length > 0 { add(String(localized: "Copy selection"), #selector(copy(_:))) }
+        add(String(localized: "Copy text"), #selector(copySource))
         if let link = link(at: event) {
             menu.addItem(.separator())
-            add("リンクを開く", #selector(openLink), link)
-            add("リンクをコピー", #selector(copyLink), link)
+            add(String(localized: "Open link"), #selector(openLink), link)
+            add(String(localized: "Copy link"), #selector(copyLink), link)
         }
         return menu
     }

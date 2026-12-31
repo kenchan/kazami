@@ -83,14 +83,14 @@ final class VoiceInput: ObservableObject {
         shortcutDisplay = nil
         guard settings.enabled else { return }
         guard let shortcut = Shortcut(settings.shortcut) else {
-            problem = "voice.shortcut を読めません: \(settings.shortcut)"
+            problem = String(localized: "Cannot read voice.shortcut: \(settings.shortcut)")
             return
         }
         hotKey = GlobalHotKey(shortcut) { [weak self] in
             MainActor.assumeIsolated { self?.toggle() }
         }
         if hotKey == nil {
-            problem = "ショートカット \(shortcut.display) を登録できません（他のアプリが使用中かも）"
+            problem = String(localized: "Cannot register the shortcut \(shortcut.display) (another app may use it)")
         } else {
             shortcutDisplay = shortcut.display
         }
@@ -109,7 +109,7 @@ final class VoiceInput: ObservableObject {
         }
         guard #available(macOS 26.0, *) else {
             voiceLog.error("start: macOS 26 required")
-            problem = "声の入力には macOS 26 以降が必要です"
+            problem = String(localized: "Voice input needs macOS 26 or later")
             return
         }
         voiceLog.notice("start session locale=\(session.config.voice.locale, privacy: .public)")
@@ -137,7 +137,7 @@ final class VoiceInput: ObservableObject {
                 voiceLog.error("start failed: \(String(describing: error), privacy: .public)")
                 starting = false
                 problem = error.localizedDescription
-                Notifier.post(title: "声の入力を始められません", body: error.localizedDescription)
+                Notifier.post(title: String(localized: "Voice input could not start"), body: error.localizedDescription)
                 refresh()
             }
         }
@@ -185,7 +185,7 @@ final class VoiceInput: ObservableObject {
                 voiceLog.notice("send \(text.count) chars")
                 model.session?.send(text)
             case .reheard(let text):
-                model.session?.addLocalNote("聞き直すと「\(text)」でした（送っていません）")
+                model.session?.addLocalNote(String(localized: "On second hearing it was “\(text)” (not sent)"))
             case .end(let reason):
                 voiceLog.notice("end \(String(describing: reason), privacy: .public)")
                 stop()
@@ -198,7 +198,7 @@ final class VoiceInput: ObservableObject {
         for action in actions {
             switch action {
             case .send(let text): model.session?.send(text)
-            case .reheard(let text): model.session?.addLocalNote("聞き直すと「\(text)」でした（送っていません）")
+            case .reheard(let text): model.session?.addLocalNote(String(localized: "On second hearing it was “\(text)” (not sent)"))
             case .end: break
             }
         }
@@ -210,9 +210,9 @@ final class VoiceInput: ObservableObject {
 
     static func describe(_ cue: VoiceCue) -> String {
         switch cue {
-        case .listening: "聞いています（クリックかショートカットで終了）"
-        case .hearing: "聞き取り中"
-        case .sent: "送りました"
+        case .listening: String(localized: "Listening (a click or the shortcut ends it)")
+        case .hearing: String(localized: "Hearing you")
+        case .sent: String(localized: "Sent")
         }
     }
 
@@ -232,9 +232,9 @@ final class SpeechCapture: @unchecked Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .microphoneDenied: "マイクの使用が許可されていません（システム設定 > プライバシーとセキュリティ > マイク）"
-            case .unsupportedLocale(let id): "\(id) の音声認識が使えません"
-            case .noAudioFormat: "音声認識に渡す音声の形式を決められません"
+            case .microphoneDenied: String(localized: "Kazami may not use the microphone (System Settings > Privacy & Security > Microphone)")
+            case .unsupportedLocale(let id): String(localized: "Speech recognition is not available for \(id)")
+            case .noAudioFormat: String(localized: "No audio format fits the speech recognition")
             }
         }
     }

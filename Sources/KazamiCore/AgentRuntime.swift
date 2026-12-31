@@ -77,11 +77,11 @@ public enum RuntimeError: Error, LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .nameTaken(let name, let cwd):
-            return "hc の terminal 名 \(name) は別の場所（\(cwd ?? "不明")）で使われています。kazami.json の terminalName を変えてください"
+            return String(localized: "The hc terminal name \(name) is in use in another folder (\(cwd ?? String(localized: "unknown"))). Change terminalName in kazami.json.")
         case .notClaude(let address, let agent):
-            return "\(address) で Claude Code が動いていません（\(agent ?? "シェル")）。端末で開いて claude を起動し直すか、terminal を閉じてください"
+            return String(localized: "Claude Code is not running in \(address) (\(agent ?? String(localized: "a shell"))). Open it in a terminal and start claude again, or close the terminal.")
         case .commandNotFound(let program):
-            return "\(program) が見つからないので、エージェントを起動できませんでした。ターミナルで \(program) と打って動くか確かめ、入っていなければ https://code.claude.com/docs の手順で入れてから、Kazami を起動し直してください。動くのにここで見つからないときは、`which \(program)` が答える場所を kazami.json の agentCommand に書いてください"
+            return String(localized: "\(program) was not found, so the agent could not be started. Type \(program) in a terminal to see whether it runs. If it is not installed, install it as https://code.claude.com/docs says, then open Kazami again. If it runs there but is not found here, write the place that `which \(program)` prints into agentCommand in kazami.json.")
         }
     }
 }
@@ -128,7 +128,7 @@ public struct HCClaudeRuntime: AgentRuntime {
         guard LaunchPath.finds(program, on: path) else { throw RuntimeError.commandNotFound(program) }
         let newSession = UUID().uuidString.lowercased()
         // An agent started again (renamed, or after its pane was closed) goes back where
-        // "端末で開く" last showed it; one never shown stays out of the window.
+        // "Terminal" last showed it; one never shown stays out of the window.
         let space: HerdrSpace? = if let remembered = home.loadState().herdrSpace {
             try? await hc.herdrSpace(remembered: remembered, name: terminalName, folder: homePath)
         } else { nil }
@@ -194,7 +194,7 @@ public struct HCClaudeRuntime: AgentRuntime {
         // Why check here and not only where links are drawn: a link the agent wrote
         // by hand reaches this without Kazami having drawn it.
         guard Linkify.isTerminalWord(terminal), try await hc.listTerminals().contains(where: { $0.address == terminal || $0.name == terminal }) else {
-            throw HCError.notFound("動いている端末 \(terminal)")
+            throw HCError.notFound(String(localized: "the running terminal \(terminal)"))
         }
         if (try? await hc.focusInHerdr(terminal)) != nil { return }
         try await hc.openViewer(terminal, spaceName: terminal, folder: home.url.standardizedFileURL.path,

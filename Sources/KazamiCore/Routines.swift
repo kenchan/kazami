@@ -7,6 +7,9 @@ public struct RoutineTemplate: Equatable, Sendable, Identifiable {
     public let titleJa: String
     public let titleEn: String
     public let summary: String
+    /// The title and the summary as the user sees them. The other three go to the agents and into the files.
+    public let name: LocalizedStringResource
+    public let about: LocalizedStringResource
     public let schedule: String
     public let steps: String
     /// Built into Kazami already (the actions patrol); enabling it turns the heartbeat on.
@@ -24,6 +27,7 @@ public enum RoutineCatalog {
         RoutineTemplate(
             id: "morning-briefing", titleJa: "朝のブリーフィング", titleEn: "Morning briefing",
             summary: "今日の予定・期限・止まっているものを朝にまとめる",
+            name: "Morning briefing", about: "Schedule, deadlines and stuck work",
             schedule: "weekdays 09:00",
             steps: """
             Give the user a short start-of-day briefing.
@@ -36,6 +40,7 @@ public enum RoutineCatalog {
         RoutineTemplate(
             id: "evening-wrapup", titleJa: "夕方のまとめ", titleEn: "Evening wrap-up",
             summary: "今日やったことと、明日に持ち越すものを夕方にまとめる",
+            name: "Evening wrap-up", about: "What you did today and what carries over",
             schedule: "weekdays 18:00",
             steps: """
             Give the user a short end-of-day wrap-up.
@@ -48,6 +53,7 @@ public enum RoutineCatalog {
         RoutineTemplate(
             id: "meeting-prep", titleJa: "会議の前の準備", titleEn: "Meeting prep",
             summary: "会議が近づいたら、資料や関連する話をそろえる",
+            name: "Meeting prep", about: "Documents and past talks for a meeting",
             schedule: "every 30m 08:30-18:30",
             steps: """
             Prepare the user for their next meeting.
@@ -60,6 +66,7 @@ public enum RoutineCatalog {
         RoutineTemplate(
             id: "weekly-review", titleJa: "週次の振り返り", titleEn: "Weekly review",
             summary: "1週間の成果・止まったこと・来週の優先を週末にまとめる",
+            name: "Weekly review", about: "The week’s results and next week’s priorities",
             schedule: "fri 17:00",
             steps: """
             Give the user a weekly review.
@@ -72,6 +79,7 @@ public enum RoutineCatalog {
         RoutineTemplate(
             id: waitingReminderID, titleJa: "判断待ちのリマインド", titleEn: "Waiting-on-you reminders",
             summary: "返事待ち・承認待ち・止まっているエージェントを拾う（待ちの巡回）",
+            name: "Waiting-on-you reminders", about: "Finds replies and approvals that wait for you, and stuck agents (the waiting patrol)",
             schedule: "builtin",
             steps: "Kazami's actions patrol (PATROL-ACTIONS.md) does this; there is no separate routine file.",
             builtIn: true),

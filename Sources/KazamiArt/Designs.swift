@@ -48,7 +48,7 @@ public extension CharacterDesign {
         }
         let body = CGRect(x: 30, y: 30, width: 40, height: 38)
         return CharacterDesign(
-            id: "jet", title: "A. まるいジェット",
+            id: "jet", title: "A. まるいジェット", name: "A. Round jet",
             concept: "正面を向いた小さなジェット機。操縦席の窓が目。翼端のオレンジが僚機の目印",
             background: [rgb(0x5DA8FF), rgb(0x1A3385)],
             base: Palette(body: rgb(0xF7FAFF), shade: rgb(0xC5D3EC), accent: rgb(0xFF8C38), ink: rgb(0x172147)),
@@ -93,7 +93,7 @@ public extension CharacterDesign {
         let upper = polygon([(10, 54), (90, 72), (44, 42)])
         let lower = polygon([(44, 42), (90, 72), (34, 18)])
         return CharacterDesign(
-            id: "paper", title: "B. 紙ひこうき",
+            id: "paper", title: "B. 紙ひこうき", name: "B. Paper plane",
             concept: "折り紙の紙ひこうき。軽くて身近な道具感。夜空を一緒に飛ぶ相棒",
             background: [rgb(0x34307A), rgb(0x121239)],
             base: Palette(body: rgb(0xFFFFFF), shade: rgb(0xD9DBF2), accent: rgb(0xFF9447), ink: rgb(0x1B1A47)),
@@ -136,7 +136,7 @@ public extension CharacterDesign {
         }
         let body = CGRect(x: 32, y: 30, width: 36, height: 36)
         return CharacterDesign(
-            id: "orb", title: "C. はねのあるまる",
+            id: "orb", title: "C. はねのあるまる", name: "C. Winged orb",
             concept: "翼の生えた丸いからだ。乗り物ではなく、そばに浮かぶ小さな守り役",
             background: [rgb(0x3CC7B4), rgb(0x0C5468)],
             base: Palette(body: rgb(0xFBFFFD), shade: rgb(0xBFE6E0), accent: rgb(0xFFB23E), ink: rgb(0x0E2E3A)),
@@ -174,7 +174,7 @@ public extension CharacterDesign {
         let lead = chevron(cx: 30, cy: 72, s: 0.6)
         let wingman = chevron(cx: 58, cy: 46, s: 1.35)
         return CharacterDesign(
-            id: "formation", title: "D. 編隊（長機と僚機）",
+            id: "formation", title: "D. 編隊（長機と僚機）", name: "D. Formation (lead and wingman)",
             concept: "前を飛ぶ長機（リード）と、その斜め後ろの僚機。記号的でいちばんシンプル",
             background: [rgb(0x26355E), rgb(0x0E1529)],
             base: Palette(body: rgb(0xF4F6FB), shade: rgb(0xC9D0E3), accent: rgb(0xFF7A2E), ink: rgb(0x0E1529)),
@@ -206,7 +206,7 @@ public extension CharacterDesign {
             return p
         }
         return CharacterDesign(
-            id: "helmet", title: "E. パイロットのヘルメット",
+            id: "helmet", title: "E. パイロットのヘルメット", name: "E. Pilot’s helmet",
             concept: "ゴーグル付きの飛行帽。顔はゴーグルだけで、性別も年齢もない相棒",
             background: [rgb(0xFFB868), rgb(0xD9506F)],
             base: Palette(body: rgb(0xFFF8F0), shade: rgb(0x6C7A99), accent: rgb(0xFF8A3D), ink: rgb(0x1D2236)),

@@ -90,6 +90,12 @@ public struct ReplyTarget: Equatable, Sendable {
         return ReplyTarget(ref: ref, label: label, body: body)
     }
 
+    /// The label as the user sees it.
+    public var shownLabel: String {
+        guard let parts = label.wholeMatch(of: #/(\d{1,2}:\d{2}) に聞いた「(.*)」への返事/#) else { return label }
+        return String(localized: "Answer to “\(String(parts.2))”, asked at \(String(parts.1))")
+    }
+
     public func isAnswer(to message: ChatMessage) -> Bool {
         Self.ref(of: message.id) == ref
     }
