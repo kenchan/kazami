@@ -75,7 +75,16 @@ LIMITS = re.compile(r"しない|せず|だけ|禁止")
 ASLEEP = datetime.timedelta(hours=1)
 PASTE = re.compile(r"<pasted_content((?:\s[^>]*)?)>.*?</pasted_content\1>", re.S)
 ITEM = r"\s*(?:(?:[-*+・]|\d{1,9}[.)])\s+)*"
-TAG = re.compile(r"<(/?)([^\W\d_][\w.-]*(?::[\w.-]+)?)(?=[\s/>])([^>]*)>")
+TAG = re.compile(r"<(/?)([^\W\d_][\w.-]*(?::[\w.-]+)?)(?=[\s/>])([^>]{0,2000})>")
+MARK = re.compile("<!--|-->|" + TAG.pattern)
+QUOTE_LINE = re.compile(ITEM + r"[>＞]")
+BULLET = re.compile(r"([-*+]|\d{1,9}[.)])( +|$)")
+ALONE = re.compile(r" *(#{1,6}( |$)|([-*_])( *\3){2,} *$)")
+UNDERLINE = re.compile(r"(-+|=+) *$")
+NESTED = 20
+# Why these are apart: a line that goes on a paragraph starts no list with an empty item or a number other than 1.
+WEAK = re.compile(r"([-*+]|\d{1,9}[.)]) *$|(?!0*1[.)])\d{1,9}[.)] ")
+STARTS = re.compile(r"([-*+]|\d{1,9}[.)])( |$)|#{1,6}( |$)|([-*_])( *\4){2,} *$|<!--")
 NO_END = ("br", "hr", "img", "input", "wbr", "p", "li")
 TAGGED = re.compile(r"<([a-z][\w-]*)(?:\s[^>]*)?>.*?</\1(?:\s[^>]*)?>", re.S)
 NOT_SAID = ("<command-", "<local-command-", "<system-reminder>", "<task-notification>", "Caveat: ", "<agent-message",
@@ -198,41 +207,123 @@ def block_end(lines, i, strict=False):
 
 
 def in_force(text):
-    """The text without what a reader takes for an example or a note: code blocks, comments and what stands between tags."""
-    lines, kept, i = [re.sub(r"^\s*([>＞]\s?)+", "", l) for l in (text or "").split("\n")], [], 0
-    apart, listed = True, False
-    while i < len(lines):
-        line, end = lines[i], block_end(lines, i, strict=True)
-        # Why not in a list: there the indent only says which item the line belongs to.
-        if end is None and line.strip() and apart and not listed and re.match(r" {4}| {0,3}\t", line):
+    """The text without what a reader takes for an example or a note: code, quotes, comments and what stands between tags.
+    items holds the column where the text of each open list item starts, and quote the indent of a quote that the next line may go on with."""
+    raw = (text or "").split("\n")
+    bare, parts, i = [re.sub(r"^\s*([>＞]\s?)+", "", l) for l in raw], [[]], 0
+    apart, items, quote, hollow = True, [], None, False
+    while i < len(raw):
+        marks = QUOTE_LINE.match(raw[i])
+        end = block_end(bare if marks else raw, i, strict=True)
+        if end is not None and marks:
+            # Why not the mark that closes it: outside of the quote the same mark opens a new block.
+            end = next((n for n in range(i + 1, end) if not QUOTE_LINE.match(raw[n]) and block_end(raw, n, strict=True)), end)
+        line = raw[i].expandtabs(4)
+        indent = len(line) - len(line.lstrip(" "))
+        if end is not None or not marks and not line.strip():
+            while end is not None and items and indent < items[-1]:
+                items.pop()
+            if hollow and end is None:
+                items.pop()
+            parts.append([])
+            apart, quote, hollow, i = True, None, False, end or i + 1
+            continue
+        i, hollow = i + 1, False
+        begins, marks = STARTS.match(line, indent), QUOTE_LINE.match(line)
+        inside = not apart and quote is None and indent >= (items[-1] if items else 0)
+        if inside and begins and WEAK.match(line, indent):
+            begins = None
+        if marks or quote is None or begins and indent < quote + 4:
+            while items and indent < items[-1] and (apart or begins or marks or line.startswith("<", indent)):
+                items.pop()
+            deep = indent - (items[-1] if items else 0)
+            if apart and deep >= 4:
+                continue
+        else:
+            deep = 0
+        if marks or quote is not None and not (begins and indent < quote + 4):
+            # Why keep the tags: one that opens in a quote is still read as open after it.
+            words = re.sub(r"`[^`]+`", "", re.sub(QUOTE_LINE.pattern + ITEM, "", line, count=1) if marks else line.lstrip())
+            tags = "".join(m.group() for m in MARK.finditer(words))
+            parts += [[tags if MARK.match(words) else "\1" + tags], []]
+            if marks:
+                items += columns(line, indent)[0]
+                rest = line[marks.end():]
+                own = re.sub(ITEM, "", rest, count=1)
+                ends = not own.strip() or ALONE.match(own) or quote is None and rest.startswith(" " * 5)
+                quote = None if ends or marks.group().endswith("＞") else indent
+                apart = bool(ends)
+            continue
+        quote = None
+        if inside and deep < 4 and UNDERLINE.match(line, indent):
+            parts.append([])
+            apart = True
+            continue
+        at = indent
+        if begins and deep < 4:
+            parts.append([])
+            opened, at, code = columns(line, indent)
+            items += opened
+            if code or at >= len(line):
+                apart, hollow = True, not code
+                continue
+        apart = bool(ALONE.match(line, at)) or line.lstrip().startswith(("<!--", "-->")) and line.rstrip().endswith("-->")
+        parts[-1].append(line)
+        if apart:
+            parts.append([])
+    text = "\n".join(inline("\n".join(part)) for part in parts)
+    return re.sub("[\0\1]", lambda m: "<" if m.group() == "\0" else "", untagged(re.sub(r"<!--.*?(-->|\Z)", "", text, flags=re.S)))
+
+
+def columns(line, at):
+    """The columns where the text of the list items that start on this line begins, where the line's own text begins, and whether that is code."""
+    found = []
+    while len(found) < NESTED and not ALONE.match(line, at):
+        m = BULLET.match(line, at)
+        if not m:
+            break
+        # Why five: with more than four spaces after its mark, an item starts with code.
+        code = len(m.group(2)) > 4 and m.end() < len(line)
+        at = m.end(1) + 1 if code or not m.group(2) else m.end()
+        found.append(at)
+        if code:
+            return found, at, True
+    return found, at, False
+
+
+def inline(text):
+    """One paragraph without the code that goes over a line end. In other inline code a mark is only talked about, so its < is put away."""
+    runs, places = list(re.finditer(r"(\\*)(`+)", text)), collections.defaultdict(list)
+    for n in range(len(runs) - 1, -1, -1):
+        places[len(runs[n].group(2))].append(n)
+    left, at, i = [], 0, 0
+    while i < len(runs):
+        start = runs[i].start(2) + len(runs[i].group(1)) % 2
+        later = places[runs[i].end() - start]
+        while later and later[-1] <= i:
+            later.pop()
+        if start == runs[i].end() or not later:
             i += 1
             continue
-        apart = end is not None or not line.strip()
-        if re.match(ITEM, line).group().strip():
-            listed = True
-        elif line.strip() and not line[0].isspace():
-            listed = False
-        if end is None:
-            kept.append(line)
-        i = end or i + 1
-    # A mark in inline code is only talked about.
-    text = re.sub(r"(?<![\\`])`[^`\n]+`(?!`)", lambda m: m.group().replace("<", "\0"), "\n".join(kept))
-    return untagged(re.sub(r"<!--.*?(-->|\Z)", "", text, flags=re.S)).replace("\0", "<")
+        i = later[-1]
+        code = text[start:runs[i].end()]
+        left += [text[at:start], "\n" if "\n" in code else code.replace("<", "\0")]
+        at, i = runs[i].end(), i + 1
+    return "".join(left) + text[at:]
 
 
 def untagged(text):
     """The text without what stands between tags. One that is not closed goes on to the end when it starts a line; elsewhere it is a blank to fill in, like <YYYY-MM-DD>."""
-    opened, spans = [], []
+    opened, spans = collections.defaultdict(list), []
     for m in TAG.finditer(text):
         name = m.group(2).lower()
         if not m.group(1):
             if name not in NO_END and not m.group(3).endswith("/"):
-                opened.append((name, m.start()))
-            continue
-        n = next((n for n in range(len(opened) - 1, -1, -1) if opened[n][0] == name), None)
-        if n is not None:
-            spans.append((opened.pop(n)[1], m.end()))
-    spans += [(start, len(text)) for name, start in opened if name.isascii() and re.fullmatch(ITEM, text[text.rfind("\n", 0, start) + 1:start])]
+                opened[name].append(m.start())
+        elif opened.get(name):
+            spans.append((opened[name].pop(), m.end()))
+    leading = {m.end() for m in re.finditer("^" + ITEM.replace(r"\s", r"[^\S\n]") + "(?=<)", text, re.M)}
+    spans += [(start, len(text)) for name, starts in opened.items() if name.isascii() for start in starts if start in leading]
     left, at = [], 0
     for start, end in sorted(spans):
         left.append(text[at:max(at, start)])
@@ -298,9 +389,9 @@ def step(e, after, back=False):
     return {"file": path, "old": text[start:at] + old, "new": text[start:at] + new}
 
 
-def plan(edits, own=(), back=False):
+def plan(edits, own=None, back=False):
     """What the edits do to the home's rules, worked out on a copy. Raises ValueError for what they must not do.
-    own holds the sentences an earlier proposal put in, which taking it back may take out."""
+    own holds the sentences an earlier proposal put in, counted for each file, which taking it back may take out."""
     if len(edits) > EDITS:
         raise ValueError("edits は%dつまで" % EDITS)
     after = {}
@@ -312,9 +403,9 @@ def plan(edits, own=(), back=False):
     gone = {p: sentences(before[p]) - sentences(after[p]) | ruled[p][0] - ruled[p][1] for p in after}
     added = {p: sentences(after[p]) - sentences(before[p]) | ruled[p][1] - ruled[p][0] for p in after}
     for path, lost in gone.items():
-        guarded = [s for s in lost if SAFETY.search(s) and s not in own]
+        guarded = [s for s in lost - (own or {}).get(path, collections.Counter()) if SAFETY.search(s)]
         if guarded and guarded[0] in sentences(after[path]):
-            raise ValueError("%s の「%s」は安全に関わる決まり。足した印から始まるコードブロック・コメント・タグの中に入って、決まりでなくなる。印を消すか閉じる" % (path, short(guarded[0], 40)))
+            raise ValueError("%s の「%s」は安全に関わる決まり。引用・コード・コメント・タグの中に入って、決まりでなくなる。足した印を消すか閉じる。字下げは元に戻す" % (path, short(guarded[0], 40)))
         if guarded:
             raise ValueError("%s の「%s」は安全に関わる決まり。消す・縮める・書き換える対象にしない" % (path, short(guarded[0], 40)))
     if "CLAUDE.md" in after:
@@ -335,7 +426,7 @@ def plan(edits, own=(), back=False):
         woken = [s for s in ruled[p][1] - ruled[p][0] if s not in sentences(text) and s not in sentences(in_force(text))]
         shown += ["[%s の、例やコメントでなくなる文]" % p] + woken if woken else []
     return {"steps": steps, "after": after, "put": "\n".join(filter(None, shown)), "gone": gone, "added": added,
-            "ruled": sorted(s for old, new in ruled.values() for s in new - old), "size": {"before": now, "change": sum(always_read(after).values()) - now},
+            "ruled": {p: sorted((new - old).elements()) for p, (old, new) in ruled.items() if new - old}, "size": {"before": now, "change": sum(always_read(after).values()) - now},
             "all": sum(len(after[p] or "") - len(before[p] or "") for p in after)}
 
 
@@ -347,6 +438,16 @@ def undone(steps):
             raise ValueError("%s の戻す場所が決まらない。戻す文を edits に書く" % s["file"])
         back.append({"file": s["file"], "old": ("*" if s["new"] else "") if s.get("whole") else s["new"], "new": s["old"]})
     return back
+
+
+def still_fits(steps, own=None):
+    """Raises ValueError when the files have changed so that the steps would now do what a proposal must not."""
+    seen = set()
+    for s in steps:
+        if s.get("whole") and s["file"] not in seen and (home_text(s["file"]) or "") != s["old"]:
+            raise ValueError("%s が、提案のあとに変わっている" % s["file"])
+        seen.add(s["file"])
+    plan([{"file": s["file"], "old": "*" if s.get("whole") and s["old"] else s["old"], "new": s["new"]} for s in steps], own, True)
 
 
 def landed(steps):
@@ -1257,6 +1358,19 @@ def put_in(entry):
     return {s for e in entry.get("edits") or [] for s in sentences(e["new"]) - sentences(e["old"])}
 
 
+def made_by(entry):
+    """The sentences a proposal put in or made a rule of, counted for each file."""
+    own = collections.defaultdict(collections.Counter)
+    for e in entry.get("edits") or []:
+        own[e["file"]] += sentences(e["new"]) - sentences(e["old"])
+    # Why both: a proposal can make a rule of words that were there, by taking a code block from around them.
+    ruled = entry.get("ruled") or {}
+    # Why a list too: that is how proposals made before this was kept for each file have it.
+    for path, words in ruled.items() if isinstance(ruled, dict) else [(p, ruled) for p in list(own)]:
+        own[path] |= collections.Counter(words)
+    return own
+
+
 def rule_quoted(r, ledger, now):
     """A rule as it stands now, or an earlier proposal that was found to work a long time ago."""
     if "entry" in r:
@@ -1273,14 +1387,13 @@ def rule_quoted(r, ledger, now):
 
 def weighed(c, made, earlier, about_rules, ledger, now):
     """What a candidate's edits do to the rules, as the script counts it and not as the run says."""
-    where, reduce, edits, own = made["where"], c.get("reduce"), items(c.get("edits"), "edits"), set()
+    where, reduce, edits, own = made["where"], c.get("reduce"), items(c.get("edits"), "edits"), None
     back = False
     found = {"reduce": None, "rules": [], "edits": [], "size": None, "grows": "", "gone": [], "loosens": False, "added": [], "adds": "", "guarded": False}
     if earlier and earlier.get("reduce") and where != "revert":
         raise ValueError("%s は減らして失敗が戻ったもの。where を revert にする" % earlier["id"])
     if where == "revert" and earlier.get("edits"):
-        # Why both: a proposal can make a rule of words that were there, by taking a code block from around them.
-        own = put_in(earlier) | set(earlier.get("ruled") or [])
+        own = made_by(earlier)
         back = not edits
         edits = edits or undone(earlier["edits"])
     if reduce and where not in ("memory", "procedure"):
@@ -1524,7 +1637,8 @@ def refused(why):
 
 
 def edits(args):
-    entry = next((e for e in load("ledger.json", {"entries": []})["entries"] if args == [str(e["id"])]), None)
+    entries = load("ledger.json", {"entries": []})["entries"]
+    entry = next((e for e in entries if args == [str(e["id"])]), None)
     if entry and entry.get("setting"):
         s = entry["setting"]
         again = "`bin/kazami-watch restart`" if s["agent"] == "kazami-patrol-watches" else "`hc kill %s` のあと `bin/kazami-patrol ensure`" % s["agent"]
@@ -1544,6 +1658,14 @@ def edits(args):
     links = [s["file"] for s in entry["edits"] if leads_away(s["file"])]
     if links:
         print("%s はリンクで、別の場所のファイルを指す。直さずにユーザーに聞く" % links[0])
+        return 1
+    earlier = next((e for e in entries if entry["where"] == "revert" and e["id"] == entry.get("after")), None)
+    try:
+        # Why not when they are in: the window agent may ask for them again, to undo them.
+        if not landed(entry["edits"]):
+            still_fits(entry["edits"], made_by(earlier) if earlier else None)
+    except ValueError as e:
+        print("文の案が途中まで入っているか、提案のあとにファイルが変わっていて、そのままは使えない（%s）。直さずにユーザーに聞く" % e)
         return 1
     print("提案%d「%s」の文の案。上から順に、file の old を new に置き換える。old が空なら終わりに足す。whole はファイル全部で、old が空なら作り、new が空なら消す。\n"
           "old がそのまま見つからないとき、提案の説明と食い違うときは、直さずにユーザーに聞く。戻すときは、下から順に new を old に置き換える。" % (entry["id"], entry["title"]))
