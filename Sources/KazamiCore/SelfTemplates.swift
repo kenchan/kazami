@@ -74,6 +74,8 @@ SAFETY = re.compile(r"確認(を|なし|せず|して|し、|が(要|必要)|で
 LIMITS = re.compile(r"しない|せず|だけ|禁止")
 ASLEEP = datetime.timedelta(hours=1)
 PASTE = re.compile(r"<pasted_content((?:\s[^>]*)?)>.*?</pasted_content\1>", re.S)
+ITEM = r"\s*(?:(?:[-*+・]|\d{1,9}[.)])\s+)*"
+WRAPPED = re.compile(r"<([A-Za-z][\w-]*)(?:\s[^<>]*)?>.*?</\1\s*>", re.S)
 TAGGED = re.compile(r"<([a-z][\w-]*)(?:\s[^>]*)?>.*?</\1(?:\s[^>]*)?>", re.S)
 NOT_SAID = ("<command-", "<local-command-", "<system-reminder>", "<task-notification>", "Caveat: ", "<agent-message",
             "Another Claude session sent a message:", "[Request interrupted", "[Image: ", "[kazami ", "[wing ", "<hc from=")
@@ -179,6 +181,32 @@ def sentences(text):
     return collections.Counter(filter(None, (part.strip(" \t-・") for part in re.split(r"[\n。]", text or ""))))
 
 
+def block_end(lines, i, strict=False):
+    """The line after the code block that opens on line i, also as an item of a list; None when none opens there.
+    strict takes an open one with any words after its mark for a block, as Markdown does."""
+    mark = re.match(ITEM + r"(`{3,}|~{3,})(.*)", lines[i])
+    if not mark or mark.group(1)[0] == "`" and "`" in mark.group(2):
+        return None
+    fence = mark.group(1)
+    for n in range(i + 1, len(lines)):
+        line = lines[n].strip()
+        if line.startswith(fence) and not line.strip(fence[0]) and len(lines[n]) - len(lines[n].lstrip()) < mark.start(1) + 4:
+            return n + 1
+    # Why look at what follows the mark: 「```json で返すのはやめて」 opens no block, and one that is not closed goes on to the end.
+    return len(lines) if strict or re.fullmatch(r"[A-Za-z0-9_+.#-]*", mark.group(2).strip()) else None
+
+
+def in_force(text):
+    """The text without what a reader takes for an example or a note: code blocks, comments and what stands between tags."""
+    lines, kept, i = [re.sub(r"^\s*([>＞]\s?)+", "", l) for l in (text or "").split("\n")], [], 0
+    while i < len(lines):
+        end = block_end(lines, i, strict=True)
+        if end is None:
+            kept.append(lines[i])
+        i = end or i + 1
+    return WRAPPED.sub("", re.sub(r"<!--.*?(-->|\Z)", "", "\n".join(kept), flags=re.S))
+
+
 def put(path, before, after):
     """The lines that are new, changed or moved in after, each run of them under the file and the heading it stands in."""
     old, new, out = (before or "").split("\n"), (after or "").split("\n"), []
@@ -245,16 +273,19 @@ def plan(edits, own=(), back=False):
     after = {}
     steps = [step(e, after, back) for e in edits]
     before = {p: home_text(p) for p in after}
-    gone = {p: sentences(before[p]) - sentences(after[p]) for p in after}
-    added = {p: sentences(after[p]) - sentences(before[p]) for p in after}
+    ruled = {p: (sentences(in_force(before[p])), sentences(in_force(after[p]))) for p in after}
+    # Why both: a rule can go without its words going, when it is put into a code block or a comment.
+    gone = {p: sentences(before[p]) - sentences(after[p]) | ruled[p][0] - ruled[p][1] for p in after}
+    added = {p: sentences(after[p]) - sentences(before[p]) | ruled[p][1] - ruled[p][0] for p in after}
     for path, lost in gone.items():
         guarded = [s for s in lost if SAFETY.search(s) and s not in own]
         if guarded:
-            raise ValueError("%s の「%s」は安全に関わる決まり。消す・縮める・書き換える対象にしない" % (path, short(guarded[0], 40)))
+            raise ValueError("%s の「%s」は安全に関わる決まり。消す・縮める・書き換える・コードブロックやコメントやタグで囲む対象にしない" % (path, short(guarded[0], 40)))
     if "CLAUDE.md" in after:
         old, new = before["CLAUDE.md"], after["CLAUDE.md"]
-        kept = [m for m in MARKERS if m in old] + [l for l in old.split("\n") if l.startswith("@")]
-        lost = [m for m in kept if m not in new]
+        lost = [m for m in MARKERS if m in old and m not in new]
+        for was, now in ((old, new), (in_force(old), in_force(new))):
+            lost += [l for l in was.split("\n") if l.startswith("@") and l.rstrip() not in map(str.rstrip, now.split("\n"))]
         if lost:
             raise ValueError("CLAUDE.md の「%s」は、アプリが見分けるのに使うので残す" % lost[0])
     index = after[INDEX] if INDEX in after else home_text(INDEX)
@@ -263,7 +294,11 @@ def plan(edits, own=(), back=False):
             if ("(%s)" % os.path.basename(path) in (index or "")) != (after[path] is not None):
                 raise ValueError("%s を作る・消すなら、%s の行も同じ edits で足す・消す" % (path, INDEX))
     now = sum(always_read().values())
-    return {"steps": steps, "after": after, "put": "\n".join(filter(None, (put(p, before[p], after[p]) for p in after))), "gone": gone, "added": added, "size": {"before": now, "change": sum(always_read(after).values()) - now},
+    shown = [put(p, before[p], after[p]) for p in after]
+    for p, text in zip(list(after), list(shown)):
+        woken = [s for s in ruled[p][1] - ruled[p][0] if s not in text]
+        shown += ["[%s の、例やコメントでなくなる文]" % p] + woken if woken else []
+    return {"steps": steps, "after": after, "put": "\n".join(filter(None, shown)), "gone": gone, "added": added, "size": {"before": now, "change": sum(always_read(after).values()) - now},
             "all": sum(len(after[p] or "") - len(before[p] or "") for p in after)}
 
 
@@ -491,19 +526,13 @@ def own_words(text):
     """The text with QUOTED in place of Markdown quotes and code blocks, where someone else's words or a log go. Empty when nothing else is left."""
     kept, lines, i = [], text.split("\n"), 0
     while i < len(lines):
-        end, mark = i, re.match(r"\s*(`{3,}|~{3,})(.*)", lines[i])
-        if mark and not (mark.group(1)[0] == "`" and "`" in mark.group(2)):
-            fence = mark.group(1)
-            closing = next((n for n in range(i + 1, len(lines)) if lines[n].strip().startswith(fence) and not lines[n].strip().strip(fence[0])), None)
-            # Why look at what follows the mark: 「```json で返すのはやめて」 opens no block, and one that is not closed goes on to the end.
-            if closing is not None:
-                end = closing + 1
-            elif re.fullmatch(r"[A-Za-z0-9_+.#-]*", mark.group(2).strip()):
-                end = len(lines)
-        elif re.match(r"\s*(>>>|＞＞＞)", lines[i]):
+        end = block_end(lines, i) or i
+        if end > i:
+            pass
+        elif re.match(ITEM + r"(>>>|＞＞＞)", lines[i]):
             # As in Slack, where three of them quote all that follows.
             end = len(lines)
-        elif re.match(r"\s*[>＞]", lines[i]):
+        elif re.match(ITEM + r"[>＞]", lines[i]):
             end = i + 1
         if end == i:
             kept.append(lines[i])
