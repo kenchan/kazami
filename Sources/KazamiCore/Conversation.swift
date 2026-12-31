@@ -139,11 +139,7 @@ public struct Conversation: Sendable {
             case .turnEnded:
                 guard let turn = heartbeatTurn, let prompt = heartbeatPrompt else { continue }
                 if let last = turn.last, !HeartbeatPrompt.isOK(last.text) {
-                    if !contains(last.id) {
-                        add(last)
-                        findings.insert(last.id)
-                        newFindings.append(last)
-                    }
+                    if let finding = addFound(last) { newFindings.append(finding) }
                 } else if HeartbeatPrompt.isManual(prompt.text) {
                     let id = prompt.id + "#done"
                     if !contains(id) {
@@ -151,6 +147,13 @@ public struct Conversation: Sendable {
                     }
                 }
                 heartbeatTurn = nil
+            case .unreachable(let id, let at):
+                let text = heartbeatInProgress
+                    ? String(localized: "Could not reach Claude, so the patrol stopped here.")
+                    : String(localized: "Could not reach Claude, so it stopped here. Check the connection, then send your message again.")
+                if let last = heartbeatTurn?.last, !HeartbeatPrompt.isOK(last.text), let finding = addFound(last) { newFindings.append(finding) }
+                heartbeatTurn = nil
+                if !contains(id) { add(ChatMessage(id: id, speaker: .note, text: text, timestamp: at)) }
             case .command(let record):
                 var message = record
                 if matchingPending(record.text) == nil, let i = pendingCommand(recordedAs: record.text) {
@@ -187,6 +190,14 @@ public struct Conversation: Sendable {
             }
         }
         return newFindings
+    }
+
+    /// Shows what a patrol said last as its finding, or gives nil when the chat has it.
+    private mutating func addFound(_ message: ChatMessage) -> ChatMessage? {
+        guard !contains(message.id) else { return nil }
+        add(message)
+        findings.insert(message.id)
+        return message
     }
 
     private func contains(_ id: String) -> Bool {

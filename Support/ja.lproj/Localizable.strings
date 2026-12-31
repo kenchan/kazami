@@ -151,6 +151,12 @@
 "the tab of %@ in Herdr" = "Herdr の %@ のタブ";
 "the terminal %@" = "端末 %@";
 
+/* APIRetry.swift */
+"Can’t reach Claude" = "Claude に未接続";
+"Trying again" = "やり直し中";
+"Can’t reach Claude. Trying again automatically (%lld/%lld)" = "Claude につながりません。自動でやり直しています（%lld/%lld）";
+"The request to Claude failed. Trying again automatically (%lld/%lld)" = "Claude への送信に失敗しました。自動でやり直しています（%lld/%lld）";
+
 /* AgentRuntime.swift */
 "unknown" = "不明";
 "a shell" = "シェル";
@@ -175,6 +181,8 @@
 "The record (.kazami/self/%@) cannot be read. It runs again once you fix or delete it." = "記録（.kazami/self/%@）が読めない。直すか消すと、また動く。";
 
 /* Conversation.swift */
+"Could not reach Claude, so it stopped here. Check the connection, then send your message again." = "Claude につながらなかったため、ここで止まりました。接続を確かめてから、もう一度送ってください。";
+"Could not reach Claude, so the patrol stopped here." = "Claude につながらなかったため、見回りはここで止まりました。";
 "Patrol done, nothing to report" = "見回り完了・特になし";
 
 /* TranscriptTail.swift */

@@ -41,9 +41,11 @@ final class AgentSession: ObservableObject {
     var displayMood: AgentMood { attention && mood == .idle ? .blocked : mood }
 
     private var hadStatus = false
+    @Published private var retry: APIRetry?
+    private var retryWatch = RetryWatch()
 
     var condition: AgentCondition {
-        AgentCondition(status: status, exited: exited, error: lastError, attached: address != nil, hasTranscript: transcriptPath != nil, hadStatus: hadStatus)
+        AgentCondition(status: status, exited: exited, error: lastError, attached: address != nil, hasTranscript: transcriptPath != nil, hadStatus: hadStatus, retry: retry)
     }
 
     /// The tooltip of the menu bar item and the floating character. `cue` is what the voice input is doing.
@@ -300,6 +302,8 @@ final class AgentSession: ObservableObject {
         address = nil
         lastError = nil
         hadStatus = false
+        retryWatch.clear()
+        showRetry()
         status = nil
         exited = false
         pid = nil
@@ -508,6 +512,10 @@ final class AgentSession: ObservableObject {
                 case .status(let status):
                     if status != nil { self.hadStatus = true }
                     self.status = status
+                    if status?.state != "working" {
+                        self.retryWatch.clear()
+                        self.showRetry()
+                    }
                     self.lastError = nil
                 case .foreground(let pid):
                     self.pid = pid
@@ -542,6 +550,7 @@ final class AgentSession: ObservableObject {
         ticks += 1
         if ticks % 10 == 0 { resolveTranscript() }
         if ticks % 50 == 1 { refreshTerminals() }
+        if ticks % 15 == 0 { checkRetry() }
         if reload != nil, ticks % 5 == 0 { stepReload() }
         if ticks % 5 == 0 {
             let now = Date()
@@ -560,6 +569,21 @@ final class AgentSession: ObservableObject {
             attention = true
             onFinding?(latest)
         }
+    }
+
+    private func checkRetry() {
+        let read = retryWatch.start(working: address != nil && !exited && status?.state == "working", now: Date())
+        showRetry()
+        guard let read, let address else { return }
+        Task {
+            let screen = try? await runtime.screen(address)
+            retryWatch.finish(read, screen: screen)
+            showRetry()
+        }
+    }
+
+    private func showRetry() {
+        if retry != retryWatch.retry { retry = retryWatch.retry }
     }
 
     private func resolveTranscript() {

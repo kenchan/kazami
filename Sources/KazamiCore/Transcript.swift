@@ -29,6 +29,11 @@ extension ChatMessage {
     /// A note Kazami wrote itself, such as why something was not sent, and not one made from the transcript.
     public var isLocalNote: Bool { speaker == .note && id.hasPrefix(Self.localNotePrefix) }
 
+    static let unreachableSuffix = "#unreachable"
+
+    /// The note that Claude Code gave up on reaching the API.
+    public var saysUnreachable: Bool { speaker == .note && id.hasSuffix(Self.unreachableSuffix) }
+
     /// The first line to show while the message is folded, or nil when it is short enough
     /// to show whole.
     public func foldedPreview(maxCharacters: Int = 80) -> String? {
@@ -48,6 +53,8 @@ public enum TranscriptEntry: Equatable, Sendable {
     /// A prompt or command the agent booked has reached it. Nobody typed it.
     case scheduled(ChatMessage)
     case turnEnded
+    /// The turn ended without an answer, since Claude Code could not reach the API.
+    case unreachable(id: String, at: Date?)
 }
 
 public enum TranscriptDecoder {
@@ -134,6 +141,9 @@ public enum TranscriptDecoder {
             guard let message = obj["message"] as? [String: Any],
                   let blocks = message["content"] as? [[String: Any]]
             else { return [] }
+            if obj["isApiErrorMessage"] as? Bool == true, blocks.contains(where: { ($0["text"] as? String).map(APIRetry.saysUnreachable) == true }) {
+                return [.unreachable(id: uuid + ChatMessage.unreachableSuffix, at: timestamp)]
+            }
             return blocks.enumerated().compactMap { index, block in
                 guard block["type"] as? String == "text",
                       let text = block["text"] as? String,
