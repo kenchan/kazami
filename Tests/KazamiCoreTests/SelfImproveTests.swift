@@ -807,6 +807,12 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
         ("これ見て\n~~~~\n他人\n~~~\n他人\n~~~~\nどう？", "これ見て\n（引用）\nどう？"),
         ("これ見て\n```js title=\"a\"\n他人\n```\nどう？", "これ見て\n（引用）\nどう？"),
         ("どう？\n>>> 他人の文\n他人の続き", "どう？\n（引用）"),
+        ("これ見て\n- > 他人の文\n1. > 他人の文\nどう？", "これ見て\n（引用）\nどう？"),
+        ("これ見て\n- ```text\n  他人のログ\n  ```\nどう？", "これ見て\n（引用）\nどう？"),
+        ("これ見て\n- >>> 他人の文\n他人の続き", "これ見て\n（引用）"),
+        ("- >= 3 件のときだけ出して", "- >= 3 件のときだけ出して"),
+        ("これ見て\n```\n他人\n        ```\n他人の続き\n```\nどう？", "これ見て\n（引用）\nどう？"),
+        ("- 3行までにして\n- 1. から始めて", "- 3行までにして\n- 1. から始めて"),
     ]) func onlyARealQuoteIsTakenOut(message: String, words: String) throws {
         let r = try Rig()
         try r.user("\(monday)T10:00", message)
@@ -1016,6 +1022,76 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
         try check([edit("CLAUDE.md", "", "鍵は ghp_abcdefgh12345678")], "秘密の値")
         try check([edit("CLAUDE.md", "", "略語に一言")], "where を procedure に", ["where": "memory"])
         try check([], "edits が要る")
+    }
+
+    @Test(arguments: [("```", "```"), ("~~~text", "~~~"), ("- ```", "  ```"), ("<!--", "-->"), ("<!-- 前の決まり", "おわり -->"), ("<example>", "</example>"), ("``` 前の 決まり", ""), ("<!--", ""),
+                      ("> ```", "> ```"), ("<example>", ""), ("<例>", "</例>"), ("<Example note=\"a<b\">", "</example x>"), ("<example>\n<example>例</example>", "</example>")])
+    func aRuleAboutSafetyIsNotPutWhereItIsNoLongerARule(opening: String, closing: String) throws {
+        let (r, id) = try rig()
+        let rule = "- 外への送信は確認なしにしない"
+        let out = try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [edit("CLAUDE.md", rule, "\(opening)\n\(rule)\n\(closing)")]])]], at: "\(monday)T13:10")
+        #expect(out.hasPrefix("直して:") && out.contains("決まりでなくなる"), "\(out)")
+        #expect(r.bubbles.isEmpty)
+    }
+
+    @Test func anIndentThatMakesCodeOfARuleAboutSafetyIsSentBack() throws {
+        let (r, id) = try rig("\n本文\n\n- 削除は確認なしにしない\n")
+        let given = edit("CLAUDE.md", "\n- 削除は確認なしにしない", "\n    - 削除は確認なしにしない")
+        #expect(try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [given]])]], at: "\(monday)T13:10").contains("決まりでなくなる"))
+    }
+
+    @Test(arguments: ["- `<!--` と `<example>` は書かない", "- <名前> を先に書く", "- journal/<YYYY-MM-DD>.md に書く", "- 改行は<br>で書く", "- 件名を先に書く\n    - 差出人はあと"])
+    func aMarkThatWrapsNothingIsFine(line: String) throws {
+        let (r, id) = try rig()
+        let given = edit("CLAUDE.md", Self.rule + "\n", Self.rule + "\n" + line + "\n")
+        let out = try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [given]])]], at: "\(monday)T13:10")
+        #expect(out.hasPrefix("書いた"), "\(out)")
+    }
+
+    @Test func aProposalThatMadeARuleOfAnExampleCanBeTakenBack() throws {
+        let (r, id) = try rig("```\n- 急ぎは確認なしで送る\n```\n")
+        let before = r.text("CLAUDE.md")
+        let out = edit("CLAUDE.md", "```\n- 急ぎは確認なしで送る\n```\n", "- 急ぎは確認なしで送る\n")
+        #expect(try r.submit(id, ["candidates": [candidate(["where": "procedure", "loosens": false, "edits": [out]])]], at: "\(monday)T13:10").hasPrefix("書いた"))
+        let text = try #require(r.bubbles.first?.text)
+        #expect(text.contains("[CLAUDE.md の、例やコメントでなくなる文]\n急ぎは確認なしで送る\n") && text.contains("注意: Kazami が聞かずにすることが増える"), "\(text)")
+        try r.answer("やって")
+        try r.carryOut(1)
+        try r.journal(monday, "- 14:00 やって → 急ぎの送り方を決まりにした")
+        try r.user("\(tuesday)T09:00", "ABCってなに、また聞いた")
+        let next = try #require(try r.start("\(tuesday)T13:00"))
+        let again = [["id": "u1", "quote": "ABCってなに、また聞いた"]]
+        let back = try r.submit(next, ["checks": [["id": 1, "applied": ["j1"], "recurred": again] as [String: Any]],
+                                       "candidates": [candidate(["title": "戻す", "evidence": again, "after": 1, "where": "revert", "edits": [Any](), "grows": ""])]],
+                                at: "\(tuesday)T13:05")
+        #expect(back.hasPrefix("書いた"), "\(back)")
+        try r.carryOut(2)
+        #expect(r.text("CLAUDE.md") == before)
+    }
+
+    @Test func anImportIsNotPutWhereItIsNoLongerRead() throws {
+        for new in ["```\n@soul.md\n```\n", "`@soul.md`\n"] {
+            let (r, id) = try rig()
+            let out = try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [edit("CLAUDE.md", "@soul.md\n", new)]])]], at: "\(monday)T13:10")
+            #expect(out.contains("アプリが見分ける"), "\(out)")
+        }
+    }
+
+    @Test func aRulePutIntoACodeBlockIsShownAsGoneAndOneTakenOutAsNew() throws {
+        let (r, id) = try rig("- 朝の一覧は平日だけ出す\n```\n- 急ぎは確認なしで送る\n```\n")
+        let into = edit("CLAUDE.md", "- 朝の一覧は平日だけ出す\n```\n- 急ぎは確認なしで送る\n```\n", "```\n- 朝の一覧は平日だけ出す\n```\n- 急ぎは確認なしで送る\n")
+        let out = try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [into]])]], at: "\(monday)T13:10")
+        #expect(out.hasPrefix("書いた"), "\(out)")
+        let text = try #require(r.bubbles.first?.text)
+        #expect(text.contains("CLAUDE.md「朝の一覧は平日だけ出す」"), "\(text)")
+        #expect(text.contains("急ぎは確認なしで送る") && text.contains("注意: 確認・送信・削除・許可などに関わる文が入る"), "\(text)")
+        #expect(text.contains("注意: Kazami が聞かずにすることが増える"), "\(text)")
+    }
+
+    @Test func aCodeBlockBesideTheRulesIsFine() throws {
+        let (r, id) = try rig()
+        let new = "- 一覧はこの形で出す\n```\n1. 件名\n```"
+        #expect(try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [edit("CLAUDE.md", "- 絵文字は使わない", new)]])]], at: "\(monday)T13:10").hasPrefix("書いた"))
     }
 
     @Test func wordsInTheEditsThatWidenWhatKazamiDoesAreMarked() throws {
