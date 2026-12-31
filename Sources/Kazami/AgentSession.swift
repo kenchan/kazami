@@ -42,7 +42,7 @@ final class AgentSession: ObservableObject {
 
     private var hadStatus = false
     @Published private var retry: APIRetry?
-    private var readingScreen = false
+    private var retryWatch = RetryWatch()
 
     var condition: AgentCondition {
         AgentCondition(status: status, exited: exited, error: lastError, attached: address != nil, hasTranscript: transcriptPath != nil, hadStatus: hadStatus, retry: retry)
@@ -302,6 +302,8 @@ final class AgentSession: ObservableObject {
         address = nil
         lastError = nil
         hadStatus = false
+        retryWatch.clear()
+        showRetry()
         status = nil
         exited = false
         pid = nil
@@ -510,6 +512,10 @@ final class AgentSession: ObservableObject {
                 case .status(let status):
                     if status != nil { self.hadStatus = true }
                     self.status = status
+                    if status?.state != "working" {
+                        self.retryWatch.clear()
+                        self.showRetry()
+                    }
                     self.lastError = nil
                 case .foreground(let pid):
                     self.pid = pid
@@ -566,18 +572,18 @@ final class AgentSession: ObservableObject {
     }
 
     private func checkRetry() {
-        guard let address, !exited, status?.state == "working" else {
-            if retry != nil { retry = nil }
-            return
-        }
-        guard !readingScreen else { return }
-        readingScreen = true
+        let read = retryWatch.start(working: address != nil && !exited && status?.state == "working", now: Date())
+        showRetry()
+        guard let read, let address else { return }
         Task {
             let screen = try? await runtime.screen(address)
-            readingScreen = false
-            let seen = self.address == address ? screen.flatMap(APIRetry.init(screen:)) : nil
-            if retry != seen { retry = seen }
+            retryWatch.finish(read, screen: screen)
+            showRetry()
         }
+    }
+
+    private func showRetry() {
+        if retry != retryWatch.retry { retry = retryWatch.retry }
     }
 
     private func resolveTranscript() {

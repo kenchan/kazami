@@ -20,15 +20,12 @@ public struct APIRetry: Equatable, Sendable {
     // the status in hc and ~/.claude/sessions do not tell of a retry at all.
     public init?(screen: String) {
         let lines = screen.components(separatedBy: "\n")
-        for (i, first) in lines.enumerated().reversed() where first.starts(with: Self.spinner) {
-            // A narrow terminal wraps the line and indents the rest.
-            let rest = lines[(i + 1)...].prefix(4).prefix { $0.hasPrefix("  ") }
-            let line = ([first] + rest).map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
-            guard let match = line.firstMatch(of: Self.countdown), let attempt = Int(match.2), let limit = Int(match.3) else { continue }
-            self.init(reason: String(match.1), attempt: attempt, limit: limit)
-            return
-        }
-        return nil
+        // Why not look further up: what is above the lowest such line is not what Claude Code does now.
+        guard let start = lines.lastIndex(where: { $0.starts(with: Self.spinner) }) else { return nil }
+        let wrapped = lines[(start + 1)...].prefix(4).prefix { $0.hasPrefix("  ") }
+        let line = ([lines[start]] + wrapped).map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
+        guard let match = line.firstMatch(of: Self.countdown), let attempt = Int(match.2), let limit = Int(match.3) else { return nil }
+        self.init(reason: String(match.1), attempt: attempt, limit: limit)
     }
 
     // Why not any line: the agent's messages and the output of tools can quote one. Those are
@@ -41,18 +38,59 @@ public struct APIRetry: Equatable, Sendable {
 
     /// The texts are those in https://code.claude.com/docs/en/errors that lead to its section on the network.
     static func saysUnreachable(_ text: String) -> Bool {
-        ["Can't reach the API server", "Connection refused", "No internet route", "Couldn't connect through your proxy", "Connection dropped"]
+        ["Can't reach the API server", "Connection refused", "No internet route", "Couldn't connect through your proxy", "Connection dropped",
+         "Unable to connect to API", "Check your internet connection"]
             .contains(where: text.contains)
     }
 
     /// For the line under the agent's name.
     public var title: String {
-        isUnreachable ? String(localized: "No connection") : String(localized: "Trying again")
+        isUnreachable ? String(localized: "Can’t reach Claude") : String(localized: "Trying again")
     }
 
     public var message: String {
         isUnreachable
             ? String(localized: "Can’t reach Claude. Trying again automatically (\(attempt)/\(limit))")
             : String(localized: "The request to Claude failed. Trying again automatically (\(attempt)/\(limit))")
+    }
+}
+
+/// Decides when to read the agent's screen for a retry, and which reads still count.
+public struct RetryWatch: Sendable {
+    /// How long a read may take before it is given up.
+    public static let limit: TimeInterval = 10
+
+    public private(set) var retry: APIRetry?
+    private var read = 0
+    private var since: Date?
+
+    public init() {}
+
+    /// The number of the read to start now, or nil when there is none to start.
+    public mutating func start(working: Bool, now: Date) -> Int? {
+        guard working else {
+            clear()
+            return nil
+        }
+        if let since {
+            guard now.timeIntervalSince(since) > Self.limit else { return nil }
+            retry = nil
+        }
+        read += 1
+        since = now
+        return read
+    }
+
+    /// `screen` is nil when it could not be read. A read that was given up or came before a `clear` changes nothing.
+    public mutating func finish(_ read: Int, screen: String?) {
+        guard read == self.read, since != nil else { return }
+        since = nil
+        retry = screen.flatMap(APIRetry.init(screen:))
+    }
+
+    /// For when the agent stops working.
+    public mutating func clear() {
+        retry = nil
+        since = nil
     }
 }

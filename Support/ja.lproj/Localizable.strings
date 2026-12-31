@@ -152,7 +152,7 @@
 "the terminal %@" = "端末 %@";
 
 /* APIRetry.swift */
-"No connection" = "つながっていません";
+"Can’t reach Claude" = "Claude に未接続";
 "Trying again" = "やり直し中";
 "Can’t reach Claude. Trying again automatically (%lld/%lld)" = "Claude につながりません。自動でやり直しています（%lld/%lld）";
 "The request to Claude failed. Trying again automatically (%lld/%lld)" = "Claude への送信に失敗しました。自動でやり直しています（%lld/%lld）";

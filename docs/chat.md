@@ -9,16 +9,17 @@ are among them.
 
 ## When Claude cannot be reached
 
-Claude Code sends a request that failed again by itself, for some minutes. Meanwhile the end of the
+Claude Code sends a request that failed again by itself, for minutes and sometimes longer. Meanwhile the end of the
 chat says that Claude can't be reached and which attempt is next, in place of what the agent works
 on, and the line under its name says so too. An error that is not about the network, such as an
 overloaded API, reads as a failed request. Both go away when a request gets through. When Claude Code
-gives up, a line in the chat says so; then send your message again.
+gives up because of the network, a line in the chat says so; then send your message again. Other errors
+show in Claude Code's own words.
 
 Nothing else tells of a retry while it lasts, so Kazami reads the agent's screen every three seconds
 while it works, and looks for Claude Code's own line
 (`… · retrying in 30s · attempt 5/22`, [described in its docs](https://code.claude.com/docs/en/errors)).
-If a later Claude Code writes it in another way, the chat says 「考え中…」 as before.
+If a later Claude Code writes it in another way, the chat shows what the agent works on, as before.
 
 ## Answering the agent's options
 
