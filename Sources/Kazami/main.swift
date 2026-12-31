@@ -43,7 +43,7 @@ struct KazamiApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
 
     var body: some Scene {
-        Window("Kazami", id: "main") {
+        Window(Text(verbatim: "Kazami"), id: "main") {
             RootView()
                 .environmentObject(delegate.model)
                 .frame(minWidth: 380, minHeight: 480)

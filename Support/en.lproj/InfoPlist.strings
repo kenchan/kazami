@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "Used to turn your voice into text and send it to Kazami, only during a voice session that you start with the shortcut. The sound is not kept.";
+"NSSpeechRecognitionUsageDescription" = "Used to turn voice input into text on this Mac. The transcript is not kept.";

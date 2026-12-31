@@ -111,7 +111,7 @@ final class AgentSession: ObservableObject {
     /// Whether an answer can go to the agent now; a note in the chat says so when it cannot.
     private func canAnswer() -> Bool {
         if address != nil, Delivery.reachesAgent(status: status, exited: exited) { return true }
-        addLocalNote("エージェントが動いていないので、返事を送れませんでした。端末で開いて確かめてください")
+        addLocalNote(String(localized: "The agent is not running, so your reply was not sent. Open it in a terminal to check."))
         return false
     }
 
@@ -129,8 +129,8 @@ final class AgentSession: ObservableObject {
             } catch {
                 answered[id] = nil
                 attention = true
-                let reason = (error as? HCError)?.isBlocked == true ? "確認待ちのため" : error.localizedDescription
-                addLocalNote("見回りの提案への返事を送れませんでした（\(reason)）。もう一度答えてください。送れなかった返事: \(reply)")
+                let reason = (error as? HCError)?.isBlocked == true ? String(localized: "the agent waits for a confirmation") : error.localizedDescription
+                addLocalNote(String(localized: "Your reply to the patrol’s suggestion was not sent (\(reason)). Please answer again. The reply that was not sent: \(Patrol.shown(answer: reply))"))
             }
         }
     }
@@ -211,8 +211,7 @@ final class AgentSession: ObservableObject {
         }
         config = home.loadConfig()
         if enabled.isEmpty, !ids.isEmpty { return }
-        let titles = enabled.compactMap { RoutineCatalog.template($0)?.title }
-        let reply = titles.isEmpty ? Patrol.declineReply : "有効にした: \(titles.joined(separator: "・"))"
+        let reply = Patrol.enabledReply(enabled.compactMap { RoutineCatalog.template($0)?.title })
         answered[message.id] = reply
         attention = false
         finding.answer = reply
@@ -319,14 +318,14 @@ final class AgentSession: ObservableObject {
         lastLocalSend = Date()
         let id = conversation.addPending(trimmed, byUser: byUser)
         guard Delivery.reachesAgent(status: status, exited: exited) else {
-            conversation.markFailed(id, reason: "エージェントが動いていません。端末で開いて確かめてください")
+            conversation.markFailed(id, reason: String(localized: "The agent is not running. Open it in a terminal to check."))
             return true
         }
         Task {
             do {
                 try await runtime.send(address, text: trimmed)
             } catch let error as HCError {
-                conversation.markFailed(id, reason: error.isBlocked ? "確認待ちのため送れませんでした。端末で答えてください" : error.localizedDescription)
+                conversation.markFailed(id, reason: error.isBlocked ? String(localized: "Not sent, because the agent waits for a confirmation. Answer it in the terminal.") : error.localizedDescription)
             } catch {
                 conversation.markFailed(id, reason: error.localizedDescription)
             }
@@ -357,7 +356,7 @@ final class AgentSession: ObservableObject {
         reload = flow
         switch action {
         case .clear(let written):
-            if !written { addLocalNote("引き継ぎが書かれなかったので、そのまま読み直します") }
+            if !written { addLocalNote(String(localized: "The agent wrote no handoff, so Kazami reloads without one.")) }
             send("/clear", byUser: false)
         case .resume:
             reload = nil
@@ -366,7 +365,7 @@ final class AgentSession: ObservableObject {
             sendQuietly(ReloadPrompt.resume(handoff: handoff, timeline: ReloadPrompt.timeline(fromJournal: journal), user: config.callName))
         case .giveUp:
             reload = nil
-            addLocalNote("読み直しのあと、エージェントが落ち着かないので引き継ぎを渡せませんでした（\(handoffURL.path) に残っています）")
+            addLocalNote(String(localized: "The agent did not settle after the reload, so the handoff was not passed on (it is still in \(handoffURL.path))."))
         case nil:
             break
         }
@@ -376,14 +375,14 @@ final class AgentSession: ObservableObject {
     // has it, and Kazami's own requests are shown apart from the lead's words.
     private func sendQuietly(_ text: String) {
         guard let address, Delivery.reachesAgent(status: status, exited: exited) else {
-            addLocalNote("エージェントが動いていないので、Kazami からの依頼を送れませんでした。端末で開いて確かめてください")
+            addLocalNote(String(localized: "The agent is not running, so Kazami’s request was not sent. Open it in a terminal to check."))
             return
         }
         Task {
             do {
                 try await runtime.send(address, text: text)
             } catch {
-                addLocalNote("Kazami からエージェントへの依頼を送れませんでした: \(error.localizedDescription)")
+                addLocalNote(String(localized: "Kazami’s request to the agent was not sent: \(error.localizedDescription)"))
             }
         }
     }
@@ -412,12 +411,12 @@ final class AgentSession: ObservableObject {
         case .file(let file):
             if !NSWorkspace.shared.open(file) {
                 Self.linkLog.error("NSWorkspace could not open the file")
-                addLocalNote("開けませんでした: \(file.path)")
+                addLocalNote(String(localized: "Could not open: \(file.path)"))
             }
         case .reveal(let file):
             Self.linkLog.notice("revealed in Finder instead")
             NSWorkspace.shared.activateFileViewerSelecting([file])
-            addLocalNote("開いても何も動かないと言い切れないファイルなので、開かずに Finder で示しました: \(file.lastPathComponent)")
+            addLocalNote(String(localized: "Opening this file might run something, so Kazami shows it in Finder instead: \(file.lastPathComponent)"))
         case .refuse(let reason):
             Self.linkLog.notice("refused")
             addLocalNote(reason)
@@ -427,7 +426,7 @@ final class AgentSession: ObservableObject {
 
     private func focus(_ terminal: String) {
         guard terminal == address || terminalWords.values.contains(terminal) || terminalWords[terminal] != nil else {
-            addLocalNote("\(terminal) は動いている端末ではないので開きませんでした")
+            addLocalNote(String(localized: "\(terminal) is not a running terminal, so it was not opened."))
             return
         }
         Task {
@@ -438,7 +437,7 @@ final class AgentSession: ObservableObject {
                     try await runtime.focus(terminal)
                 }
             } catch {
-                addLocalNote("\(terminal) を前に出せませんでした: \(error.localizedDescription)")
+                addLocalNote(String(localized: "Could not bring \(terminal) to the front: \(error.localizedDescription)"))
             }
         }
     }
@@ -453,7 +452,7 @@ final class AgentSession: ObservableObject {
             do {
                 try await runtime.openInTerminal(address)
             } catch {
-                addLocalNote("端末で開けませんでした: \(error.localizedDescription)")
+                addLocalNote(String(localized: "Could not open it in a terminal: \(error.localizedDescription)"))
             }
         }
     }
@@ -531,10 +530,10 @@ final class AgentSession: ObservableObject {
                   let self, self.address == address
             else { return }
             guard self.recovery.allow(at: Date()) else {
-                self.conversation.addLocalNote("Herdr でエージェントのタブが続けて閉じられたので、起動し直すのをやめました")
+                self.conversation.addLocalNote(String(localized: "The agent’s tab in Herdr was closed several times in a row, so Kazami no longer starts the agent again."))
                 return
             }
-            self.conversation.addLocalNote("Herdr でエージェントのタブが閉じられたので、同じ会話で起動し直しました。動いていた子のエージェントは止まっています")
+            self.conversation.addLocalNote(String(localized: "The agent’s tab in Herdr was closed, so Kazami started the agent again in the same conversation. The child agents that were running have stopped."))
             self.restart()
         }
     }
@@ -600,7 +599,7 @@ final class AgentSession: ObservableObject {
         state.sessionID = id
         try? home.saveState(state)
         conversation.apply(tail?.poll() ?? [])
-        if tail?.leftOutRecent == true { addLocalNote("記録が大きいので、24時間以内の会話の一部を読んでいません。返事を待っている問いが、一覧に出ていないことがあります") }
+        if tail?.leftOutRecent == true { addLocalNote(String(localized: "The transcript is large, so part of the last 24 hours was not read. Questions that wait for an answer may be missing from the list.")) }
         ingestPatrolFindings()
     }
 
@@ -613,15 +612,15 @@ final class AgentSession: ObservableObject {
         if let tail {
             switch tail.problem {
             case .unreadable(let reason):
-                next = "会話ログを読めません: \(tail.url.path)（\(reason)）"
+                next = String(localized: "Cannot read the transcript: \(tail.url.path) (\(reason))")
             case .missing where conversation.pending.contains(where: { !$0.isFailed })
                 && Date().timeIntervalSince(attachedTranscriptAt ?? .distantPast) > 15:
-                next = "会話ログが見つかりません: \(tail.url.path)"
+                next = String(localized: "Cannot find the transcript: \(tail.url.path)")
             default:
                 next = nil
             }
         } else if transcriptWait.isTooLong(status: status, now: Date()) {
-            next = "会話ログの場所が分かりません。SessionStart hook（\(home.url.path)/.claude/settings.json）が動いていないかもしれません。「人格と記憶を読み直す」（/clear）で hook が走ります"
+            next = String(localized: "Kazami does not know where the transcript is. The SessionStart hook (\(home.url.path)/.claude/settings.json) may not be running. “Reload personality and memory” (/clear) runs it.")
         } else {
             next = nil
         }

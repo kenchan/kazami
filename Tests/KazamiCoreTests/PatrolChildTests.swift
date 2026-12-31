@@ -619,11 +619,11 @@ private func writeRoutine(_ home: AgentHome, _ id: String, schedule: String, ena
         #expect(!alive.isStale(now: at(12, 0), settings: s, since: at(11, 30), calendar: tokyo))
         #expect(!alive.isStale(now: at(23), settings: s, since: at(9), calendar: tokyo))
         #expect(!alive.isStale(now: at(8, 20), settings: s, since: at(7), calendar: tokyo))
-        #expect(alive.note(now: at(10, 30)) == "見回りの係が最後に動いた時刻: 待ち 10:00・ルーチン 10:00" || TimeZone.current.identifier != "Asia/Tokyo")
+        #expect(alive.note(now: at(10, 30)) == "Patrol agents last ran: Waiting 10:00, Routines 10:00" || TimeZone.current.identifier != "Asia/Tokyo")
     }
 
     @Test func manualRunsGoToTheChildThatRunsThem() {
-        #expect(PatrolRequest.patrol(.actions) == PatrolRequest(terminalName: "kazami-patrol-actions", message: "[kazami patrol] 手動", title: "待ちの巡回"))
+        #expect(PatrolRequest.patrol(.actions) == PatrolRequest(terminalName: "kazami-patrol-actions", message: "[kazami patrol] 手動", title: "Waiting patrol"))
         #expect(PatrolRequest.patrol(.improve).terminalName == "kazami-patrol-routines")
         #expect(PatrolRequest.routine(Routine(id: "prep", title: "準備", schedule: "daily 09:00", enabled: true, steps: "")).message == "[kazami patrol] 手動: routine prep")
     }

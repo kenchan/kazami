@@ -6,15 +6,18 @@ public enum PatrolKind: String, Codable, CaseIterable, Sendable {
     /// Ways to make the lead's own work lighter: skills, MCP, scheduled runs.
     case improve
 
+    /// The name in what the agents read and in the logs. The user sees `name`.
     public var title: String { self == .actions ? "待ちの巡回" : "効率化の巡回" }
+    public var name: String { self == .actions ? String(localized: "Waiting patrol") : String(localized: "Efficiency patrol") }
     public var procedureFile: String { self == .actions ? "PATROL-ACTIONS.md" : "PATROL-IMPROVE.md" }
     public var logPath: String { "patrol-log/\(rawValue).md" }
 }
 
-/// A "今すぐ" from the lead, passed on to the patrol child that runs it.
+/// A "Run now" from the lead, passed on to the patrol child that runs it.
 public struct PatrolRequest: Equatable, Sendable {
     public let terminalName: String
     public let message: String
+    /// What was asked for, in the user's language.
     public let title: String
 
     public static let actionsChild = "\(Patrol.terminalPrefix)-actions"
@@ -22,13 +25,13 @@ public struct PatrolRequest: Equatable, Sendable {
 
     public static func patrol(_ kind: PatrolKind) -> PatrolRequest {
         switch kind {
-        case .actions: return PatrolRequest(terminalName: actionsChild, message: "[kazami patrol] 手動", title: kind.title)
-        case .improve: return PatrolRequest(terminalName: routinesChild, message: "[kazami patrol] 手動: improve 手動", title: kind.title)
+        case .actions: return PatrolRequest(terminalName: actionsChild, message: "[kazami patrol] 手動", title: kind.name)
+        case .improve: return PatrolRequest(terminalName: routinesChild, message: "[kazami patrol] 手動: improve 手動", title: kind.name)
         }
     }
 
     public static func routine(_ r: Routine) -> PatrolRequest {
-        PatrolRequest(terminalName: routinesChild, message: "[kazami patrol] 手動: routine \(r.id)", title: r.title)
+        PatrolRequest(terminalName: routinesChild, message: "[kazami patrol] 手動: routine \(r.id)", title: Patrol.name(ofTitle: r.title))
     }
 }
 
@@ -40,14 +43,14 @@ public struct PatrolAlive: Sendable {
         self.home = home
     }
 
-    public static let staleNote = "見回りの係がしばらく動いていません。窓口に「見回りの係を作り直して」と頼んでください"
+    public static var staleNote: String { String(localized: "The patrol agents have not run for a while. Tell the agent: “Start the patrol agents again.”") }
 
     public func last(_ child: String) -> Date? {
         let file = home.url.appendingPathComponent(".kazami/patrol/alive-\(child)")
         return (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
     }
 
-    public static let lateWatchNote = "見張りの係がしばらく動いていません。窓口に「見張りの係を作り直して」と頼んでください"
+    public static var lateWatchNote: String { String(localized: "The watch agent has not run for a while. Tell the agent: “Start the watch agent again.”") }
 
     /// Whether a watch did not run when it was due, by the time bin/kazami-watch wrote for the next run.
     /// One that was due before `since` says nothing: the Mac may have slept through it.
@@ -65,10 +68,9 @@ public struct PatrolAlive: Sendable {
     public func note(now: Date) -> String? {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
-        let parts = [("待ち", last("actions")), ("ルーチン", last("routines"))].compactMap { name, date in
-            date.map { "\(name) \(f.string(from: $0))" }
-        }
-        return parts.isEmpty ? nil : "見回りの係が最後に動いた時刻: " + parts.joined(separator: "・")
+        let parts = [last("actions").map { String(localized: "Waiting \(f.string(from: $0))") },
+                     last("routines").map { String(localized: "Routines \(f.string(from: $0))") }].compactMap(\.self)
+        return parts.isEmpty ? nil : String(localized: "Patrol agents last ran: \(Patrol.list(parts))")
     }
 
     /// Whether a child has gone quiet for longer than its cron allows, counting from `since`
@@ -158,10 +160,12 @@ public struct PatrolFinding: Codable, Equatable, Identifiable, Sendable {
     public var isWatch: Bool { title != nil && log == Templates.watchLogPath }
     /// The line above the text: what found it, and its title.
     public var heading: String {
-        guard isWatch else { return (title == nil ? "見回り・" : "ルーチン・") + displayTitle }
+        guard isWatch else {
+            return title.map { String(localized: "Routine · \(Patrol.name(ofTitle: $0))") } ?? String(localized: "Patrol · \(kind.name)")
+        }
         let kind = "見張り", ending = "の\(kind)"
         let name = displayTitle.hasSuffix(ending) ? displayTitle.dropLast(ending.count).trimmingCharacters(in: .whitespaces) : displayTitle
-        return name.isEmpty || name == kind ? kind : "\(kind)・\(name)"
+        return name.isEmpty || name == kind ? String(localized: "Watch") : String(localized: "Watch · \(name)")
     }
     public var isNotice: Bool { notice == true }
     var noun: String { isNotice ? "知らせ" : "提案" }
@@ -176,9 +180,11 @@ public enum Patrol {
     /// Names and labels of Kazami's own terminals, including those started before the rename.
     static let terminalPrefixes = [terminalPrefix, "wing-patrol"]
     static let labelPrefixes = ["kazami.", "wing."]
+    // Why not the words of the buttons: the agents and bin/kazami-self read these in the home, whatever
+    // language the screen is in.
     public static let acceptReply = "やって"
     public static let declineReply = "今はいい"
-    /// Goes before a finding's `action` wherever it is shown or sent.
+    /// Goes before a finding's `action` wherever it is sent.
     public static let actionLabel = "やること: "
 
     /// The sentence without the note at its end that says it cannot be undone or that something leaves
@@ -188,6 +194,48 @@ public enum Patrol {
         let note = action[action.index(after: open)...].dropLast()
         guard ["取り消せない", "外に出る", "取り消せない・外に出る", "外に出る・取り消せない"].contains(note) else { return (action, nil) }
         return (String(action[..<open]), String(note))
+    }
+
+    /// The answer to the first briefing: the routines the user turned on, by their titles.
+    public static func enabledReply(_ titles: [String]) -> String {
+        titles.isEmpty ? declineReply : enabledLabel + titles.joined(separator: titleSeparator)
+    }
+
+    private static let enabledLabel = "有効にした: "
+    private static let titleSeparator = "・"
+
+    /// An answer as the user sees it. One in the user's own words stays as it is.
+    public static func shown(answer: String) -> String {
+        switch answer {
+        case acceptReply: return String(localized: "Do it")
+        case declineReply: return String(localized: "Not now")
+        default:
+            guard answer.hasPrefix(enabledLabel) else { return answer }
+            let titles = answer.dropFirst(enabledLabel.count).components(separatedBy: titleSeparator)
+            return String(localized: "Turned on: \(list(titles.map(name(ofTitle:))))")
+        }
+    }
+
+    /// The note of `warning(in:)` as the user sees it.
+    public static func shown(note: String) -> String {
+        list(note.components(separatedBy: "・").map {
+            switch $0 {
+            case "取り消せない": String(localized: "cannot be undone")
+            case "外に出る": String(localized: "leaves this Mac")
+            default: $0
+            }
+        })
+    }
+
+    /// A title kept in a file as the user sees it: Kazami's own in the user's language, any other as it is.
+    /// Files made by earlier versions on an English Mac have the English ones.
+    public static func name(ofTitle title: String) -> String {
+        if title == PatrolRequest.selfImproveTitle { return String(localized: "Self-improvement") }
+        return RoutineCatalog.all.first { [$0.title, $0.name.key].contains(title) }.map { String(localized: $0.name) } ?? title
+    }
+
+    public static func list(_ items: [String]) -> String {
+        items.joined(separator: String(localized: ", "))
     }
 
     static let acceptMarker = "[見回りの提案]"

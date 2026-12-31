@@ -10,13 +10,13 @@
    named `kazami-agent`. When `claude` is not found, the chat says what to do.
 2. Trust the folder. Claude Code asks whether to trust a new folder, so the
    agent shows as waiting ("trust this folder") until you answer. Click
-   「端末で答える」 in Kazami (or run `hc attach kazami-agent`), move from "No, exit" to
+   "Answer in terminal" (「端末で答える」) in Kazami (or run `hc attach kazami-agent`), move from "No, exit" to
    "Yes, I trust this folder" and press Enter. Kazami does not answer this for you.
    In Terminal, leave with Ctrl+\ or close the window. In Herdr, leave the tab open: it is the
    agent itself, and closing it ends the agent, which Kazami then starts again.
    Hooks in `~/kazami/.claude/settings.json` only run once the folder is trusted.
-   After "No, exit" the agent has ended: 「起こし直す」 in Settings starts it again.
-3. Say something in the chat. Set what the agent calls you in Settings (「あなたの呼び名」).
+   After "No, exit" the agent has ended: "Start again" (「起こし直す」) in Settings starts it again.
+3. Say something in the chat. Set what the agent calls you in Settings ("What to call you", 「あなたの呼び名」).
 4. The patrols start by themselves as two more agents. The first briefing comes from one of
    them as a bubble, within about 25 minutes, and only outside the quiet hours (22:00–08:00).
    Claude Code asks before it runs a command or a tool that its permission settings do not

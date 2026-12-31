@@ -452,10 +452,10 @@ public enum HomeError: LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .unreadableSettings(let path): "\(path) を設定の JSON として読めないため、会話を特定する hook を足せません"
-        case .unreadableClaudeMD(let path): "\(path) を読めないため（UTF-8 の文書か、読む権限があるかを確かめてください）、新しい決まりを足さずに続けます"
-        case .unreadableConfig(let path): "\(path) を設定として読めないため、既定の設定で動きます。設定の変更は保存されません。直したら Kazami を起動し直してください"
-        case .unreadableRoutine(let path): "\(path) をこのルーチンとして読めないため（形・id・読む権限を確かめてください）、上書きしないよう切り替えをやめました"
+        case .unreadableSettings(let path): String(localized: "Cannot read \(path) as JSON settings, so the hook that finds the conversation cannot be added")
+        case .unreadableClaudeMD(let path): String(localized: "Cannot read \(path) (check that it is UTF-8 text and that you have permission to read it), so Kazami goes on without adding new rules")
+        case .unreadableConfig(let path): String(localized: "Cannot read \(path) as settings, so Kazami runs on the defaults. Changes to the settings are not saved. Fix the file, then open Kazami again.")
+        case .unreadableRoutine(let path): String(localized: "Cannot read \(path) as this routine (check its form, its id and that you have permission to read it), so it was left as it is")
         }
     }
 }

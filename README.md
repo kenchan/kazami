@@ -15,10 +15,12 @@ between your messages, and says so when something waits for you.
 </p>
 
 Left: a child agent looked for venues, and the agent asks which one to use. Right: the morning
-briefing, what is left to do today, and a suggestion with the one thing 「やって」 ("do it") would do.
+briefing, what is left to do today, and a suggestion with the one thing 「やって」 ("Do it") would do.
 
-Kazami's screens are in Japanese, and so is the way the agent talks, as its `soul.md` and
-`CLAUDE.md` are. Voice input listens for Japanese unless `voice.locale` says otherwise.
+Kazami's screens are in Japanese or English, as macOS is, or as set for Kazami in System Settings >
+General > Language & Region. The agent still talks Japanese, as its `soul.md` and `CLAUDE.md` are, and so
+do its suggestions. The docs name some buttons in Japanese. Voice input listens for Japanese unless
+`voice.locale` says otherwise.
 
 ## What it does
 
@@ -44,7 +46,7 @@ Kazami's screens are in Japanese, and so is the way the agent talks, as its `sou
 - hc from [herdr-core](https://github.com/herdrdev/herdr-core#install), in `~/.local/bin`,
   `/opt/homebrew/bin` or `/usr/local/bin`
 - Optional: the [Herdr app](https://github.com/herdrdev/herdr-app#install) (`herdr-app`).
-  With it, 「端末で開く」 shows the agent's own terminal in Herdr, and links to other agents'
+  With it, "Terminal" (「端末で開く」) shows the agent's own terminal in Herdr, and links to other agents'
   terminals open there; without it, Kazami opens an `hc attach` viewer in Terminal.app
 - [Claude Code](https://code.claude.com/docs) (`claude`), signed in: run `claude` once in a
   terminal and see that it answers
@@ -65,9 +67,9 @@ open ~/Applications/Kazami.app
 
 1. macOS asks whether Kazami may send notifications. Allow them: suggestions are posted there too.
 2. Kazami makes `~/kazami` and starts the agent there. Claude Code asks whether to trust the new folder:
-   click 「端末で答える」, move to "Yes, I trust this folder" and press Enter. Then close the Terminal window;
+   click "Answer in terminal" (「端末で答える」), move to "Yes, I trust this folder" and press Enter. Then close the Terminal window;
    in Herdr leave the tab open, since closing it ends the agent.
-3. Say something in the chat. Set what the agent calls you in Settings (「あなたの呼び名」).
+3. Say something in the chat. Set what the agent calls you in Settings ("What to call you", 「あなたの呼び名」).
 4. Wait for the first briefing, a bubble that recommends routines to turn on. It comes within about 25
    minutes, outside the quiet hours (22:00–08:00). If it does not, an agent may be waiting for a
    permission: see `hc ls --table`, and answer with `hc attach <name>`.

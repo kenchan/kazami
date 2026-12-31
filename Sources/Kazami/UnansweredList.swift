@@ -25,9 +25,9 @@ struct UnansweredButton: View, Equatable {
         // Why not only while something waits: the list would go away with its last row, and the second
         // press of a double click would land on what is under it in the chat.
         if unanswered.count > 0 || showing {
-            Button("未返信 \(unanswered.count)") { showing = unanswered.count > 0 }
+            Button("\(unanswered.count) open") { showing = unanswered.count > 0 }
                 .fixedSize()
-                .help("答えを待っている問いと提案の一覧")
+                .help("Questions and suggestions that wait for your answer")
                 .popover(isPresented: $showing, arrowEdge: .bottom) {
                     UnansweredList(session: session, unanswered: unanswered) {
                         // Why not stay open: the list covers the chat it goes to.
@@ -72,14 +72,14 @@ struct UnansweredList: View {
     private var items: some View {
         VStack(alignment: .leading, spacing: 4) {
             if !shown.questions.isEmpty {
-                heading("問い", shown.questions)
+                heading(String(localized: "Questions"), shown.questions)
                 ForEach(shown.questions) { item in
                     row(item) { CloseQuestionButton { session.closeQuestions([item.id]) } }
                 }
             }
             if !shown.suggestions.isEmpty {
                 if !shown.questions.isEmpty { Divider().padding(.vertical, 4) }
-                heading("見回りの提案", shown.suggestions)
+                heading(String(localized: "Patrol suggestions"), shown.suggestions)
                 ForEach(shown.suggestions) { item in
                     row(item) {
                         // Why not for the briefing: its bubble asks which routines to turn on.
@@ -108,7 +108,7 @@ struct UnansweredList: View {
                     if let at = item.message.timestamp { Text(Self.time(at)).font(.subheadline).foregroundStyle(Color.faint) }
                 }
                 if let action = item.action {
-                    (Text(Patrol.actionLabel) + ActionLine.words(action)).font(.subheadline).foregroundStyle(Color.faint).multilineTextAlignment(.leading)
+                    (Text("Action: ") + ActionLine.words(action)).font(.subheadline).foregroundStyle(Color.faint).multilineTextAlignment(.leading)
                 }
                 close().hidden()
             }
@@ -116,24 +116,15 @@ struct UnansweredList: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityValue(waits ? "" : "もう答えを待っていない")
-        .help("押すと会話のその場所へ移ります")
+        .accessibilityValue(waits ? "" : "No longer waits for an answer")
+        .help("Go to its place in the chat")
         .overlay(alignment: .bottomLeading) { close().padding(8) }
         .disabled(!waits)
         .opacity(waits ? 1 : 0.4)
     }
 
     private static func time(_ date: Date) -> String {
-        (Calendar.current.isDateInToday(date) ? today : earlier).string(from: date)
-    }
-
-    private static let today = formatter("H:mm")
-    private static let earlier = formatter("M/d H:mm")
-
-    private static func formatter(_ format: String) -> DateFormatter {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "ja_JP")
-        f.dateFormat = format
-        return f
+        let time = Date.FormatStyle.dateTime.hour().minute()
+        return date.formatted(Calendar.current.isDateInToday(date) ? time : time.month(.defaultDigits).day())
     }
 }

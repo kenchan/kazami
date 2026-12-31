@@ -16,10 +16,10 @@ public struct AgentStatus: Codable, Equatable, Sendable {
     /// The state in the user's words; a state Kazami does not know stays as hc says it.
     public var title: String {
         switch state {
-        case "working": "作業中"
-        case "blocked": "確認待ち"
-        case "error": "エラー"
-        case "idle", "done": "待機中"
+        case "working": String(localized: "Working")
+        case "blocked": String(localized: "Needs a confirmation")
+        case "error": String(localized: "Error")
+        case "idle", "done": String(localized: "Idle")
         default: state
         }
     }
@@ -62,12 +62,12 @@ public struct AgentCondition: Equatable, Sendable {
 
     /// The line under the agent's name.
     public var line: String {
-        if exited { return "終了しました" }
+        if exited { return String(localized: "Ended") }
         if let error { return error }
-        guard attached else { return "起こしています…" }
+        guard attached else { return String(localized: "Starting…") }
         if let status { return status.summary }
-        if hadStatus { return "動いていません" }
-        return hasTranscript ? "状態を確かめています" : "会話ログを探しています"
+        if hadStatus { return String(localized: "Not running") }
+        return hasTranscript ? String(localized: "Checking its state") : String(localized: "Looking for the transcript")
     }
 
     /// For a tooltip, where nothing else says what the agent works on or waits for.
@@ -78,7 +78,7 @@ public struct AgentCondition: Equatable, Sendable {
 
     /// `cue` is what the voice input is doing, `attention` whether a suggestion waits for an answer.
     public func tooltip(name: String, cue: String?, attention: Bool) -> String {
-        "\(name) — \(cue ?? (attention && running ? "見回りで気づいたことがあります" : detail))"
+        "\(name) — \(cue ?? (attention && running ? String(localized: "A patrol noticed something") : detail))"
     }
 }
 
@@ -150,13 +150,13 @@ public enum HCError: Error, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .notFound("hc"): return "hc（herdr-core）が見つかりません。https://github.com/herdrdev/herdr-core の手順で入れてから、Kazami を起動し直してください"
-        case .notFound(let tool): return "\(tool) が見つかりません"
+        case .notFound("hc"): return String(localized: "hc (herdr-core) was not found. Install it as https://github.com/herdrdev/herdr-core says, then open Kazami again.")
+        case .notFound(let tool): return String(localized: "Could not find \(tool)")
         case .failed(let command, let code, let stderr):
             let detail = (try? JSONSerialization.jsonObject(with: Data(stderr.utf8))) as? [String: Any]
             let err = detail?["error"] as? [String: Any]
             let message = err?["message"] as? String ?? stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            return "\(command) が失敗しました (exit \(code)): \(message)"
+            return String(localized: "\(command) failed (exit \(code)): \(message)")
         }
     }
 
@@ -268,7 +268,7 @@ public struct HCClient: Sendable {
             try await Task.sleep(nanoseconds: 200_000_000)
             layout = try await herdrLayout(herdr)
         }
-        guard let place = layout.place(of: terminal) else { throw HCError.notFound("Herdr の \(terminal) のタブ") }
+        guard let place = layout.place(of: terminal) else { throw HCError.notFound(String(localized: "the tab of \(terminal) in Herdr")) }
         _ = try await run(herdr, ["do", "tab.rename", HerdrAdopt.renameTabRequest(tab: place.tab, name: tabName)])
         var leftovers: [String] = []
         for other in layout.terminals(inSpace: space.id) where other.terminal != terminal {
@@ -289,7 +289,7 @@ public struct HCClient: Sendable {
     // Why a viewer for terminals other than Kazami's own agent: a child's pane would end
     // it, and the children of the agent already list under it once it is adopted.
     public func openViewer(_ terminal: String, spaceName: String, folder: String, commandFile: URL) async throws {
-        guard Linkify.isTerminalWord(terminal) else { throw HCError.notFound("端末 \(terminal)") }
+        guard Linkify.isTerminalWord(terminal) else { throw HCError.notFound(String(localized: "the terminal \(terminal)")) }
         if let herdr = herdrAppPath, (try? await showInHerdr(herdr, terminal: terminal, spaceName: spaceName, folder: folder)) != nil {
             return
         }

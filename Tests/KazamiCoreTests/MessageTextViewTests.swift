@@ -133,10 +133,10 @@ import Testing
         let (view, window) = try view("前の文 [記録](https://example.com/a)")
         var opened: [URL] = []
         view.onOpen = { opened.append($0) }
-        #expect(view.menu(for: event(.rightMouseDown, place("前の文", in: view), window))?.items.map(\.title) == ["テキストをコピー"])
+        #expect(view.menu(for: event(.rightMouseDown, place("前の文", in: view), window))?.items.map(\.title) == ["Copy text"])
         view.setSelectedRange(NSRange(location: 0, length: 2))
         let menu = try #require(view.menu(for: event(.rightMouseDown, place("記録", in: view), window)))
-        #expect(menu.items.map(\.title) == ["選んだ部分をコピー", "テキストをコピー", "", "リンクを開く", "リンクをコピー"])
+        #expect(menu.items.map(\.title) == ["Copy selection", "Copy text", "", "Open link", "Copy link"])
         menu.performActionForItem(at: 3)
         view.clicked(onLink: link, at: 0)
         #expect(opened == [link, link])

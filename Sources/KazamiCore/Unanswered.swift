@@ -48,7 +48,7 @@ extension Conversation {
                 let known = finding(message)
                 guard known?.isNotice != true, !isAnswered(message) else { continue }
                 let first = message.text.split(separator: "\n").lazy.map { ReplyTarget.plain(String($0)) }.first { !$0.isEmpty }
-                found.suggestions.append(.init(message: message, line: first ?? "見回りの提案", action: known?.action))
+                found.suggestions.append(.init(message: message, line: first ?? String(localized: "A patrol’s suggestion"), action: known?.action))
             } else if asked.contains(message.id), let choices = message.waitingChoices(in: questionState(of: message, records: records, now: now)) {
                 let line = ReplyTarget.asking(choices.body)
                 found.questions.append(.init(message: message, line: line.isEmpty ? choices.options.joined(separator: " / ") : line))

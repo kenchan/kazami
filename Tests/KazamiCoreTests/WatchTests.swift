@@ -433,8 +433,8 @@ private let found = "急ぐのは1件。\nA さんが相談のチャンネルで
         #expect(rig.bubbles().map(\.isNotice) == [true] && rig.bubbles()[0].text.contains("ログインが切れている"))
     }
 
-    @Test(arguments: [("Slack の見張り", "patrol-log/watches.md", "見張り・Slack"), ("見張り", "patrol-log/watches.md", "見張り"), ("リポジトリ", "patrol-log/watches.md", "見張り・リポジトリ"),
-                      ("朝のまとめ", "patrol-log/routines.md", "ルーチン・朝のまとめ"), (nil, nil, "見回り・待ちの巡回")] as [(String?, String?, String)])
+    @Test(arguments: [("Slack の見張り", "patrol-log/watches.md", "Watch · Slack"), ("見張り", "patrol-log/watches.md", "Watch"), ("リポジトリ", "patrol-log/watches.md", "Watch · リポジトリ"),
+                      ("朝のまとめ", "patrol-log/routines.md", "Routine · 朝のまとめ"), ("自己改善", "patrol-log/self.md", "Routine · Self-improvement"), (nil, nil, "Patrol · Waiting patrol")] as [(String?, String?, String)])
     func theHeadingSaysWhatFoundIt(title: String?, log: String?, heading: String) {
         let finding = PatrolFinding(id: "x", at: Date(), reasons: [], text: "t", title: title, logPath: log)
         #expect(finding.heading == heading)

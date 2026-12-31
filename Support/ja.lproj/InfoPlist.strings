@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "ショートカットで始めた声の入力セッションの間だけ、声を文字にして kazami に送るために使います。音声は保存しません。";
+"NSSpeechRecognitionUsageDescription" = "声の入力を端末内で文字に起こすために使います。文字起こしは保存しません。";

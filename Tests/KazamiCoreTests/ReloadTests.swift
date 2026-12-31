@@ -61,7 +61,7 @@ import Testing
         c.apply(TranscriptDecoder.decode(line: queued) + TranscriptDecoder.decode(line: user))
         #expect(c.pending.isEmpty)
         #expect(c.lastUserMessageAt == nil)
-        #expect(c.messages.map(\.text) == ["読み直して、引き継ぎを渡しました"])
+        #expect(c.messages.map(\.text) == ["Reloaded, and passed on the handoff"])
     }
 
     @Test func chatShowsANoteInsteadOfThePrompts() {
@@ -75,7 +75,7 @@ import Testing
         #expect(c.pending.isEmpty)
         #expect(c.lastUserMessageAt == nil)
         #expect(c.messages.map(\.speaker) == [.note, .agent, .note])
-        #expect(c.messages.map(\.text) == ["読み直す前に引き継ぎを書いてもらっています", "引き継ぎを書いた", "読み直して、引き継ぎを渡しました"])
+        #expect(c.messages.map(\.text) == ["Asking the agent for a handoff before the reload", "引き継ぎを書いた", "Reloaded, and passed on the handoff"])
     }
 }
 

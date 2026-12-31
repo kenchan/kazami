@@ -136,7 +136,7 @@ public final class TranscriptTail {
         }
         defer { try? handle.close() }
         guard let end = try? handle.seekToEnd() else {
-            problem = .unreadable("末尾まで読めません")
+            problem = .unreadable(String(localized: "it cannot be read to the end"))
             return []
         }
         problem = nil

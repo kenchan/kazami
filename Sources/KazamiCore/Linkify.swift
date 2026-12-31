@@ -159,7 +159,7 @@ public enum Linkify {
                 .map { (attributed.characters.distance(from: attributed.startIndex, to: range.upperBound), $0) }
         }
         for (end, host) in found.reversed() {
-            attributed.insert(AttributedString("（\(host)）"), at: attributed.characters.index(attributed.startIndex, offsetBy: end))
+            attributed.insert(AttributedString(String(localized: " (\(host))")), at: attributed.characters.index(attributed.startIndex, offsetBy: end))
         }
     }
 }

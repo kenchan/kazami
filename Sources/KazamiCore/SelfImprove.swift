@@ -52,16 +52,21 @@ public struct SelfImproveStatus: Equatable, Sendable {
         let folder = home.url.appendingPathComponent(".kazami/self")
         for name in ["state.json", "ledger.json", "windows.json"] {
             if let data = try? Data(contentsOf: folder.appendingPathComponent(name)), (try? JSONSerialization.jsonObject(with: data)) == nil {
-                return SelfImproveStatus(stopped: "記録（.kazami/self/\(name)）が読めない。直すか消すと、また動く。", lastRun: nil)
+                return SelfImproveStatus(stopped: String(localized: "The record (.kazami/self/\(name)) cannot be read. It runs again once you fix or delete it."), lastRun: nil)
             }
         }
         let state = (try? Data(contentsOf: folder.appendingPathComponent("state.json"))).flatMap { try? JSONDecoder().decode(State.self, from: $0) }
         // Both are local times of the same shape, so they sort as text.
-        let stop = state?.stopped.flatMap { stop in settings.since.map { $0 > stop.at } == true ? nil : stop.why + " オフにしてからオンにすると、また動く。" }
+        let stop = state?.stopped.flatMap { stop in settings.since.map { $0 > stop.at } == true ? nil : String(localized: "\(stop.why) Turn it off and on again to start it.") }
         return SelfImproveStatus(stopped: stop, lastRun: (state?.runs?.last?.at).flatMap(SelfImproveSettings.stamp.date))
     }
 }
 
 extension PatrolRequest {
-    public static let selfImprove = PatrolRequest(terminalName: routinesChild, message: "[kazami patrol] 手動: self 手動", title: "自己改善")
+    public static var selfImprove: PatrolRequest {
+        PatrolRequest(terminalName: routinesChild, message: "[kazami patrol] 手動: self 手動", title: Patrol.name(ofTitle: selfImproveTitle))
+    }
+
+    /// The title bin/kazami-self gives its suggestions.
+    static let selfImproveTitle = "自己改善"
 }

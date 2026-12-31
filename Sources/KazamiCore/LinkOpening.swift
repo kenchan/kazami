@@ -19,17 +19,17 @@ public enum LinkOpening: Equatable, Sendable {
         let scheme = url.scheme?.lowercased() ?? ""
         switch scheme {
         case "http", "https":
-            return (url.host ?? "").isEmpty ? .refuse("行き先のないリンクなので開きませんでした") : .system
+            return (url.host ?? "").isEmpty ? .refuse(String(localized: "This link has no destination, so it was not opened")) : .system
         case "mailto":
             return .system
         case "kazami":
-            return Linkify.focusTerminal(of: url).map { .terminal($0) } ?? .refuse("端末を指していないリンクなので開きませんでした")
+            return Linkify.focusTerminal(of: url).map { .terminal($0) } ?? .refuse(String(localized: "This link names no terminal, so it was not opened"))
         case "file":
             return file(url, app: app)
         case "":
-            return .refuse("https: や file: で始まらないリンクなので開きませんでした")
+            return .refuse(String(localized: "This link does not start with https: or file:, so it was not opened"))
         default:
-            return .refuse("「\(scheme.prefix(40)):」のリンクは開きませんでした（開けるのは Web、メール、ファイル、端末だけです）")
+            return .refuse(String(localized: "“\(String(scheme.prefix(40))):” links are not opened (only web, mail, file and terminal links are)"))
         }
     }
 
@@ -40,8 +40,8 @@ public enum LinkOpening: Equatable, Sendable {
 
     private static func file(_ url: URL, app: (URL) -> FileApp) -> LinkOpening {
         let host = url.host?.lowercased() ?? ""
-        guard host.isEmpty || host == "localhost" else { return .refuse("ほかのコンピュータのファイルを指すリンクなので開きませんでした") }
-        let missing = LinkOpening.refuse("リンク先のファイルが見つからないので開けませんでした")
+        guard host.isEmpty || host == "localhost" else { return .refuse(String(localized: "This link points to a file on another computer, so it was not opened")) }
+        let missing = LinkOpening.refuse(String(localized: "The file this link points to was not found, so it could not be opened"))
         guard url.path.hasPrefix("/"), !url.absoluteString.contains("%00") else { return missing }
         // The file that is checked is the one that opens, so a link to a symlink cannot hide an app.
         let target = URL(fileURLWithPath: url.path).resolvingSymlinksInPath()
