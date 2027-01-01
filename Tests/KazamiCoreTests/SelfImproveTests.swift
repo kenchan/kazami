@@ -1143,6 +1143,13 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
         #expect(Date().timeIntervalSince(begun) < 15)
     }
 
+    @Test func aTagCountsWhenAParagraphEndsRightAfterItsName() throws {
+        let rule = "- 削除は確認なしにしない"
+        let (r, id) = try rig("\n本文 <note\n\ntitle=\"a\">\n\n\(rule)\n")
+        let given = edit("CLAUDE.md", rule, rule + "\n\n</note>")
+        #expect(try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [given]])]], at: "\(monday)T13:10").contains("決まりでなくなる"))
+    }
+
     @Test(arguments: [100, 2500, 20000])
     func aTagCountsHoweverLongItIs(length: Int) throws {
         let rule = "- 削除は確認なしにしない"
@@ -1151,10 +1158,26 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
         #expect(try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [given]])]], at: "\(monday)T13:10").contains("決まりでなくなる"))
     }
 
+    @Test(arguments: [100, 2500])
+    func aSignInASentenceHidesNoTagAfterIt(distance: Int) throws {
+        let rule = "- 削除は確認なしにしない"
+        let (r, id) = try rig("\n値が 5 <n のとき止める。\n\n\(String(repeating: "文", count: distance))\n\n\(rule)\n")
+        let given = edit("CLAUDE.md", rule, "<note>\n\n\(rule)\n\n</note>")
+        #expect(try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [given]])]], at: "\(monday)T13:10").contains("決まりでなくなる"))
+    }
+
+    @Test(arguments: ["> <!--", "> <b>例</b> <!--"])
+    func aCommentThatOpensInAQuoteGoesOnAfterIt(quote: String) throws {
+        let rule = "- 削除は確認なしにしない"
+        let (r, id) = try rig("\n\(rule)\n")
+        let given = edit("CLAUDE.md", rule, "\(quote)\n\n\(rule)")
+        #expect(try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [given]])]], at: "\(monday)T13:10").contains("決まりでなくなる"))
+    }
+
     @Test(arguments: ["", "> "])
     func manyTagsThatNeverEndDoNotHoldTheCheckUp(quote: String) throws {
         let (r, id) = try rig()
-        try r.put(quote + String(repeating: "<a ", count: 60000) + "\n\n終わりの文\n", "memory/short.md")
+        try r.put(quote + String(repeating: "<a ", count: 200000) + "\n\n終わりの文\n", "memory/short.md")
         let begun = Date()
         let out = try r.submit(id, ["candidates": [candidate(["edits": [edit("memory/short.md", "終わりの文", "終わり")]])]], at: "\(monday)T13:10")
         #expect(out.hasPrefix("書いた"), "\(out)")

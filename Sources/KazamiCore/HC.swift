@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public struct AgentStatus: Codable, Equatable, Sendable {
     public var state: String
@@ -390,10 +391,21 @@ public struct HCClient: Sendable {
                 continuation.resume(throwing: error)
                 return
             }
+            let name = ([URL(fileURLWithPath: executable).lastPathComponent] + args.prefix(1)).joined(separator: " ")
+            let resumed = OSAllocatedUnfairLock(initialState: false)
+            let finish: @Sendable (Result<Data, any Error>) -> Void = { result in
+                let first = resumed.withLock { done in
+                    defer { done = true }
+                    return !done
+                }
+                if first { continuation.resume(with: result) }
+            }
             if let limit {
                 DispatchQueue.global().asyncAfter(deadline: .now() + limit) {
                     // Why not terminate(): a program that hangs may not act on it.
                     if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                    // Why not wait for the output to end: a program that hc started can keep it open.
+                    finish(.failure(HCError.failed(command: name, code: SIGKILL, stderr: "no answer in \(Int(limit)) s")))
                 }
             }
             group.enter()
@@ -408,10 +420,9 @@ public struct HCClient: Sendable {
             }
             group.notify(queue: .global()) {
                 if process.terminationStatus == 0 {
-                    continuation.resume(returning: stdout)
+                    finish(.success(stdout))
                 } else {
-                    let name = ([URL(fileURLWithPath: executable).lastPathComponent] + args.prefix(1)).joined(separator: " ")
-                    continuation.resume(throwing: HCError.failed(command: name, code: process.terminationStatus, stderr: String(decoding: stderr, as: UTF8.self)))
+                    finish(.failure(HCError.failed(command: name, code: process.terminationStatus, stderr: String(decoding: stderr, as: UTF8.self))))
                 }
             }
         }

@@ -75,8 +75,9 @@ LIMITS = re.compile(r"しない|せず|だけ|禁止")
 ASLEEP = datetime.timedelta(hours=1)
 PASTE = re.compile(r"<pasted_content((?:\s[^>]*)?)>.*?</pasted_content\1>", re.S)
 ITEM = r"\s*(?:(?:[-*+・]|\d{1,9}[.)])\s+)*"
-TAG = re.compile(r"<(/?)([^\W\d_][\w.-]*(?::[\w.-]+)?)(?=[\s/>])([^>]*)>")
-MARK = re.compile("<!--|-->|" + TAG.pattern)
+TAG = re.compile(r"<(/?)([^\W\d_][\w.-]*(?::[\w.-]+)?)(?=[\s/>\2])")
+MARK = re.compile("<!--|-->|" + TAG.pattern + "[^>]*>")
+SPLIT_TAG = 2000
 QUOTE_LINE = re.compile(ITEM + r"[>＞]")
 BULLET = re.compile(r"([-*+]|\d{1,9}[.)])( +|$)")
 ALONE = re.compile(r" *(#{1,6}( |$)|([-*_])( *\3){2,} *$)")
@@ -272,8 +273,8 @@ def in_force(text):
         parts[-1].append(line)
         if apart:
             parts.append([])
-    text = "\n".join(inline("\n".join(part)) for part in parts)
-    return re.sub("[\0\1]", lambda m: "<" if m.group() == "\0" else "", untagged(re.sub(r"<!--.*?(-->|\Z)", "", text, flags=re.S)))
+    text = "\2\n".join(inline("\n".join(part)) for part in parts)
+    return re.sub("[\0\1\2]", lambda m: "<" if m.group() == "\0" else "", untagged(re.sub(r"<!--.*?(-->|\Z)", "", text, flags=re.S)))
 
 
 def columns(line, at):
@@ -313,19 +314,38 @@ def inline(text):
     return "".join(left) + text[at:]
 
 
+def tags(text, within):
+    """Each tag as (match of its start, its end, whether a paragraph ends inside it). Paragraphs end with \2.
+    within goes on inside of a tag that is split like that, which may be no tag but a < in a sentence."""
+    at = end = split = 0
+    while True:
+        m = TAG.search(text, at)
+        if m and end <= m.end():
+            end = text.find(">", m.end()) + 1
+        if not m or not end:
+            return
+        if 0 <= split < m.end():
+            split = text.find("\2", m.end())
+        parted = 0 <= split < end
+        yield m, end, parted
+        at = m.end() if within and parted else end
+
+
 def untagged(text):
     """The text without what stands between tags. One that is not closed goes on to the end when it starts a line; elsewhere it is a blank to fill in, like <YYYY-MM-DD>."""
-    opened, spans = collections.defaultdict(list), []
-    # Why stop at the last >: with none to come, each < would be read to the end of the text.
-    for m in TAG.finditer(text, 0, text.rfind(">") + 1):
-        name = m.group(2).lower()
-        if not m.group(1):
-            if name not in NO_END and not m.group(3).endswith("/"):
-                opened[name].append(m.start())
-        elif opened.get(name):
-            spans.append((opened[name].pop(), m.end()))
     leading = {m.end() for m in re.finditer("^" + ITEM.replace(r"\s", r"[^\S\n]") + "(?=<)", text, re.M)}
-    spans += [(start, len(text)) for name, starts in opened.items() if name.isascii() for start in starts if start in leading]
+    spans = []
+    # Why both: a reader can take a split tag either way, and neither may hide a pair from the other.
+    for within in (False, True):
+        opened = collections.defaultdict(list)
+        for m, end, parted in tags(text, within):
+            name = m.group(2).lower()
+            if not m.group(1):
+                if name not in NO_END and text[end - 2] != "/":
+                    opened[name].append((m.start(), not parted or end - m.end() <= SPLIT_TAG))
+            elif opened.get(name):
+                spans.append((opened[name].pop()[0], end))
+        spans += [(start, len(text)) for name, starts in opened.items() if name.isascii() for start, whole in starts if whole and start in leading]
     left, at = [], 0
     for start, end in sorted(spans):
         left.append(text[at:max(at, start)])

@@ -24,10 +24,22 @@ import Testing
         try await hc(#"trap '' TERM; echo $$ > "$(dirname "$0")/pid"; exec sleep 600"#) { client, folder in
             let begun = Date()
             await #expect(throws: HCError.self) { try await client.screen("t1", limit: 3) }
-            #expect(Date().timeIntervalSince(begun) < 300)
+            let took = Date().timeIntervalSince(begun)
+            #expect(took >= 3 && took < 300)
             let written = try String(contentsOf: folder.appendingPathComponent("pid"), encoding: .utf8)
             let pid = try #require(pid_t(written.trimmingCharacters(in: .whitespacesAndNewlines)))
+            for _ in 0..<100 where kill(pid, 0) == 0 { try await Task.sleep(nanoseconds: 100_000_000) }
             #expect(kill(pid, 0) == -1 && errno == ESRCH)
+        }
+    }
+
+    @Test func aReadOverItsLimitFailsThoughAnotherProgramKeepsItsOutputOpen() async throws {
+        try await hc(#"sleep 240 & echo $! > "$(dirname "$0")/pid"; wait"#) { client, folder in
+            let begun = Date()
+            await #expect(throws: HCError.self) { try await client.screen("t1", limit: 3) }
+            #expect(Date().timeIntervalSince(begun) < 200)
+            let written = try String(contentsOf: folder.appendingPathComponent("pid"), encoding: .utf8)
+            kill(try #require(pid_t(written.trimmingCharacters(in: .whitespacesAndNewlines))), SIGKILL)
         }
     }
 }
