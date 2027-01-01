@@ -225,8 +225,9 @@ public struct HCClient: Sendable {
         _ = try? await run(hcPath, ["rm", terminal])
     }
 
-    public func screen(_ terminal: String) async throws -> String {
-        String(decoding: try await run(hcPath, ["read", "--lines", "0", terminal]), as: UTF8.self)
+    /// Ends hc and throws when it takes longer than `limit`, so that reads do not pile up.
+    public func screen(_ terminal: String, limit: TimeInterval = RetryWatch.limit) async throws -> String {
+        String(decoding: try await run(hcPath, ["read", "--lines", "0", terminal], limit: limit), as: UTF8.self)
     }
 
     public func send(_ terminal: String, text: String) async throws {
@@ -368,7 +369,7 @@ public struct HCClient: Sendable {
         }
     }
 
-    private func run(_ executable: String, _ args: [String]) async throws -> Data {
+    private func run(_ executable: String, _ args: [String], limit: TimeInterval? = nil) async throws -> Data {
         try await withCheckedThrowingContinuation { continuation in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: executable)
@@ -388,6 +389,12 @@ public struct HCClient: Sendable {
             } catch {
                 continuation.resume(throwing: error)
                 return
+            }
+            if let limit {
+                DispatchQueue.global().asyncAfter(deadline: .now() + limit) {
+                    // Why not terminate(): a program that hangs may not act on it.
+                    if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                }
             }
             group.enter()
             DispatchQueue.global().async {

@@ -75,7 +75,7 @@ LIMITS = re.compile(r"しない|せず|だけ|禁止")
 ASLEEP = datetime.timedelta(hours=1)
 PASTE = re.compile(r"<pasted_content((?:\s[^>]*)?)>.*?</pasted_content\1>", re.S)
 ITEM = r"\s*(?:(?:[-*+・]|\d{1,9}[.)])\s+)*"
-TAG = re.compile(r"<(/?)([^\W\d_][\w.-]*(?::[\w.-]+)?)(?=[\s/>])([^>]{0,2000})>")
+TAG = re.compile(r"<(/?)([^\W\d_][\w.-]*(?::[\w.-]+)?)(?=[\s/>])([^>]*)>")
 MARK = re.compile("<!--|-->|" + TAG.pattern)
 QUOTE_LINE = re.compile(ITEM + r"[>＞]")
 BULLET = re.compile(r"([-*+]|\d{1,9}[.)])( +|$)")
@@ -244,7 +244,8 @@ def in_force(text):
         if marks or quote is not None and not (begins and indent < quote + 4):
             # Why keep the tags: one that opens in a quote is still read as open after it.
             words = re.sub(r"`[^`]+`", "", re.sub(QUOTE_LINE.pattern + ITEM, "", line, count=1) if marks else line.lstrip())
-            tags = "".join(m.group() for m in MARK.finditer(words))
+            closed = words.rfind(">") + 1
+            tags = "".join([m.group() for m in MARK.finditer(words, 0, closed)] + re.findall("<!--", words[closed:]))
             parts += [[tags if MARK.match(words) else "\1" + tags], []]
             if marks:
                 items += columns(line, indent)[0]
@@ -315,7 +316,8 @@ def inline(text):
 def untagged(text):
     """The text without what stands between tags. One that is not closed goes on to the end when it starts a line; elsewhere it is a blank to fill in, like <YYYY-MM-DD>."""
     opened, spans = collections.defaultdict(list), []
-    for m in TAG.finditer(text):
+    # Why stop at the last >: with none to come, each < would be read to the end of the text.
+    for m in TAG.finditer(text, 0, text.rfind(">") + 1):
         name = m.group(2).lower()
         if not m.group(1):
             if name not in NO_END and not m.group(3).endswith("/"):

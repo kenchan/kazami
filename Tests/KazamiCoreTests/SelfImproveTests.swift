@@ -1143,6 +1143,24 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
         #expect(Date().timeIntervalSince(begun) < 15)
     }
 
+    @Test(arguments: [100, 2500, 20000])
+    func aTagCountsHoweverLongItIs(length: Int) throws {
+        let rule = "- 削除は確認なしにしない"
+        let (r, id) = try rig("\n本文 <note title=\"\(String(repeating: "a", count: length))\">\n\n\(rule)\n")
+        let given = edit("CLAUDE.md", rule, rule + "\n\n</note>")
+        #expect(try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [given]])]], at: "\(monday)T13:10").contains("決まりでなくなる"))
+    }
+
+    @Test(arguments: ["", "> "])
+    func manyTagsThatNeverEndDoNotHoldTheCheckUp(quote: String) throws {
+        let (r, id) = try rig()
+        try r.put(quote + String(repeating: "<a ", count: 60000) + "\n\n終わりの文\n", "memory/short.md")
+        let begun = Date()
+        let out = try r.submit(id, ["candidates": [candidate(["edits": [edit("memory/short.md", "終わりの文", "終わり")]])]], at: "\(monday)T13:10")
+        #expect(out.hasPrefix("書いた"), "\(out)")
+        #expect(Date().timeIntervalSince(begun) < 15)
+    }
+
     @Test func anIndentThatMakesCodeOfARuleAboutSafetyIsSentBack() throws {
         let (r, id) = try rig("\n本文\n\n- 削除は確認なしにしない\n")
         let given = edit("CLAUDE.md", "\n- 削除は確認なしにしない", "\n    - 削除は確認なしにしない")
