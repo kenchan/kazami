@@ -253,7 +253,7 @@ extension Conversation {
     }
 
     /// Takes in what a reply of the agent does to the questions before it. Gives the reply to show:
-    /// without the lines that took a question back.
+    /// without the lines that took a question back, save those in a code block.
     // Why not look past the last question for one still open: asking on from an answered
     // question would then fold an older one the user has not dealt with.
     // Why not work it out in questionState: it runs for every bubble on every redraw, and
@@ -266,7 +266,7 @@ extension Conversation {
         for line in Withdrawal.lines(in: reply.text) {
             // Why not every reading: a question that quotes another one would take that back too.
             guard let quoted = line.readings.first(where: { questionIDs[$0] != nil }) else { continue }
-            used.insert(line.index)
+            if !line.showsAsCode { used.insert(line.index) }
             for id in questionIDs[quoted] ?? [] { settledByAgent[id] = .withdrawn }
         }
         let reply = ChatMessage(id: reply.id, speaker: reply.speaker, text: Withdrawal.removing(used, from: reply.text), timestamp: reply.timestamp)

@@ -67,6 +67,8 @@ public enum Withdrawal {
         let index: Int
         /// The keys the question may have, likeliest first: the quote may have 「」 in it, or a note after it.
         let readings: [String]
+        /// Whether the chat draws it in a code block, by `CodeFence`.
+        let showsAsCode: Bool
     }
 
     /// The lines of a reply that take questions back. Lines in a ``` block only show the form.
@@ -74,12 +76,19 @@ public enum Withdrawal {
     // stall the app at every launch.
     static func lines(in text: String) -> [Line] {
         var fenced = false
+        var block: CodeFence?
         var found: [Line] = []
         for (index, line) in text.components(separatedBy: "\n").enumerated() {
             if found.count == 200 { break }
+            let showsAsCode = block != nil
+            if let open = block {
+                if open.isClosed(by: line) { block = nil }
+            } else {
+                block = CodeFence(opening: line)
+            }
             let line = line.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("```"), !line.dropFirst(3).contains("```") { fenced.toggle() }
-            if !fenced, line.hasPrefix(marker) { found.append(Line(index: index, readings: readings(of: String(line.dropFirst(marker.count).prefix(lineLimit))))) }
+            if !fenced, line.hasPrefix(marker) { found.append(Line(index: index, readings: readings(of: String(line.dropFirst(marker.count).prefix(lineLimit))), showsAsCode: showsAsCode)) }
         }
         return found
     }

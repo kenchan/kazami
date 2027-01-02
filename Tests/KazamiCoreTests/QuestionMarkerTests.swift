@@ -237,6 +237,19 @@ import Testing
         #expect(shown(reply) == reply)
     }
 
+    @Test(arguments: [
+        "こう書く。\n~~~\n【取り下げ】「いつ送る？」\n~~~", "````\n```\n```\n【取り下げ】「いつ送る？」\n````",
+        "- ```\n  【取り下げ】「いつ送る？」\n  ```",
+    ])
+    func aLineInAnyCodeBlockTheChatDrawsStays(reply: String) {
+        #expect(shown(reply) == reply)
+        #expect(shown(reply + "\n\n送った。") == reply + "\n\n送った。")
+    }
+
+    @Test func aLineAfterACodeBlockGoes() {
+        #expect(shown("~~~\nls\n~~~\n【取り下げ】「いつ送る？」") == "~~~\nls\n~~~")
+    }
+
     @Test func onlyTheLinesThatFoundAQuestionGo() {
         #expect(shown("【取り下げ】「いつ送る？」\n【取り下げ】「どこに送る？」") == "【取り下げ】「どこに送る？」")
     }
