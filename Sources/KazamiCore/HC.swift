@@ -178,9 +178,11 @@ public enum HCError: Error, LocalizedError {
 public struct HCClient: Sendable {
     public let hcPath: String
     public let herdrAppPath: String?
+    let readLimit: TimeInterval
 
-    public init(hcPath: String, herdrAppPath: String?) {
+    public init(hcPath: String, herdrAppPath: String?, readLimit: TimeInterval = RetryWatch.limit) {
         self.hcPath = hcPath
+        self.readLimit = readLimit
         self.herdrAppPath = herdrAppPath
     }
 
@@ -226,9 +228,9 @@ public struct HCClient: Sendable {
         _ = try? await run(hcPath, ["rm", terminal])
     }
 
-    /// Ends hc and throws when it takes longer than `limit`, so that reads do not pile up.
-    public func screen(_ terminal: String, limit: TimeInterval = RetryWatch.limit) async throws -> String {
-        String(decoding: try await run(hcPath, ["read", "--lines", "0", terminal], limit: limit), as: UTF8.self)
+    /// Ends hc and throws when it takes longer than `readLimit`, so that reads do not pile up.
+    public func screen(_ terminal: String) async throws -> String {
+        String(decoding: try await run(hcPath, ["read", "--lines", "0", terminal], limit: readLimit), as: UTF8.self)
     }
 
     public func send(_ terminal: String, text: String) async throws {
