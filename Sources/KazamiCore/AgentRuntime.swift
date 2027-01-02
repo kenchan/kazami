@@ -38,7 +38,7 @@ public struct HerdrSpace: Equatable, Sendable {
 }
 
 extension HCCommands {
-    public func screen(_ terminal: String) async throws -> String { throw HCError.notFound("hc") }
+    // Why no screen here: a client whose own did not fit would find no hc, and nothing would tell.
     public func focusInHerdr(_ terminal: String) async throws { throw HCError.notFound("herdr-app") }
     public func adoptInHerdr(_ terminal: String, spaceName: String, folder: String, space: String?) async throws -> String { throw HCError.notFound("herdr-app") }
     public func herdrSpace(remembered: String?, name: String, folder: String) async throws -> HerdrSpace { throw HCError.notFound("herdr-app") }

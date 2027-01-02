@@ -82,6 +82,7 @@ private struct ListingHC: HCCommands {
     func launch(_ arguments: [String]) async throws -> String { Issue.record("launched \(arguments)"); return "t0" }
     func detail(_ terminal: String) async throws -> TerminalDetail { fatalError() }
     func send(_ terminal: String, text: String) async throws {}
+    func screen(_ terminal: String) async throws -> String { "" }
     func events(_ terminal: String) -> AsyncStream<HCEvent> { AsyncStream { $0.finish() } }
     func openViewer(_ terminal: String, spaceName: String, folder: String, commandFile: URL) async throws {}
 }

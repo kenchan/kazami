@@ -34,7 +34,9 @@ bubble says that the change in size is not counted.
   shows both.
 - A sentence about asking first, sending, deleting, secrets or whose words are orders cannot be taken out
   or changed, or put into a quote, code, a comment or tags, where it would no longer be a rule, unless an
-  earlier proposal put it into that file and is taken back, and then only as often as it was put in. Taking out another limit (「だけ」, 「しない」) puts the note about asking less in the bubble. The script knows them by their words, so an unusual wording can slip through. The bubble
+  earlier proposal put it into that file and is taken back, and then only as often as it was put in. A
+  `<` already in the file that may be no tag counts as none; one that the proposal adds is taken for a tag.
+  Taking out another limit (「だけ」, 「しない」) puts the note about asking less in the bubble. The script knows them by their words, so an unusual wording can slip through. The bubble
   shows the start of what goes.
 - The bubble shows every line the edits put in, change or move, with its file and heading, and says so when one is
   about asking first, sending, deleting or permissions. More than 1500 characters of this are sent back,

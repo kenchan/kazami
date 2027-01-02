@@ -1166,13 +1166,27 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
         #expect(try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [given]])]], at: "\(monday)T13:10").contains("決まりでなくなる"))
     }
 
-    @Test(arguments: [("値が 5 <n のとき止める。", "</n>"), ("値が 5 <n のとき、<b>止める</b>。", "</n>"), ("<n のとき止める。", "x -> y"), ("印は <!-- で始まる。", "終わり"), ("印は <!-- で始まる。", "--> で終わる。")],
-          [("```", "```"), ("<!--", "-->"), ("<note>", "</note>")])
+    @Test(arguments: [("値が 5 <n のとき止める。", "</n>"), ("値が 5 <n のとき、<b>止める</b>。", "</n>"), ("<n のとき止める。", "x -> y"), ("印は <!-- で始まる。", "終わり"), ("印は <!-- で始まる。", "--> で終わる。"), ("<file> を読む。", "終わり")],
+          [("```", "```"), ("<!--", "-->"), ("<note>", "</note>"), ("<note>", ""), ("<!--", "")])
     func aSignInASentenceHidesNoRuleAfterIt(around: (String, String), put: (String, String)) throws {
         let rule = "- 削除は確認なしにしない"
         let (r, id) = try rig("\n\(around.0)\n\n\(rule)\n\n\(around.1)\n")
         let given = edit("CLAUDE.md", rule, "\(put.0)\n\(rule)\n\(put.1)")
         #expect(try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [given]])]], at: "\(monday)T13:10").contains("決まりでなくなる"))
+    }
+
+    @Test func aRuleIsStillSeenWhenTheSignBeforeItGoesInTheSameEdit() throws {
+        let (r, id) = try rig("\n<file> を読む。\n\n- 削除は確認なしにしない\n")
+        let given = edit("CLAUDE.md", "<file> を読む。\n\n- 削除は確認なしにしない", "```\n- 削除は確認なしにしない\n```")
+        #expect(try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [given]])]], at: "\(monday)T13:10").contains("決まりでなくなる"))
+    }
+
+    @Test(arguments: [("<note>\n\n- 削除は確認なしにしない\n\n</note>", "- 削除は確認なしにしない", "```\n- 削除は確認なしにしない\n```"),
+                      ("<note>\n\n- 削除は確認なしにしない\n\n続き", "続き", "続き\n\n</note>")])
+    func anExampleCanBeMarkedInAnotherWay(text: String, old: String, new: String) throws {
+        let (r, id) = try rig("\n\(text)\n")
+        let out = try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [edit("CLAUDE.md", old, new)], "grows": "例の印をそろえる"])]], at: "\(monday)T13:10")
+        #expect(!out.contains("決まりでなくなる"), "\(out)")
     }
 
     @Test(arguments: ["> <!--", "> <b>例</b> <!--"])
