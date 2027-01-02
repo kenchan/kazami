@@ -117,12 +117,12 @@ import Testing
 
     @Test func aLongLineOfClosingQuotesIsReadInAFewWaysOnly() {
         let line = "【取り下げ】「" + String(repeating: "あ」", count: 5000)
-        #expect(Withdrawal.questions(in: line).map(\.count) == [10])
+        #expect(Withdrawal.lines(in: line).map(\.readings.count) == [10])
     }
 
     @Test func aLongReplyTakesBackAFewQuestionsOnly() {
         let reply = Array(repeating: "【取り下げ】「いつ送る？」", count: 5000).joined(separator: "\n")
-        #expect(Withdrawal.questions(in: reply).count == 200)
+        #expect(Withdrawal.lines(in: reply).count == 200)
     }
 
     @Test func aLongQuestionIsKeptShortAndStillTakenBack() {
@@ -165,7 +165,7 @@ import Testing
         #expect(state(c, "a") == .withdrawn)
         #expect(state(c, "b") == .open)
         #expect(Choices.parse(c.messages[1].text)?.options == ["今日", "明日"])
-        #expect(Choices.parse(c.messages[1].text)?.body == "いつ送る？\n【取り下げ】「main に入れる？」")
+        #expect(Choices.parse(c.messages[1].text)?.body == "いつ送る？")
     }
 
     @Test func theLineThatTakesAQuestionBackIsNotQuotedAsAQuestion() {
@@ -204,6 +204,59 @@ import Testing
         c.apply([agent("a", "いつ送る？\n【選択肢】\n- 今日"), agent("b", "【取り下げ】「いつ送る？」\nいつ送る？\n【選択肢】\n- 明日")])
         #expect(state(c, "a") == .withdrawn)
         #expect(state(c, "b") == .open)
+    }
+
+    /// The last reply as the chat has it, after the question 「いつ送る？」.
+    private func shown(_ reply: String) -> String? {
+        var c = Conversation()
+        c.apply([agent("a", "いつ送る？\n【選択肢】\n- 今日"), agent("b", reply)])
+        return c.messages.last?.text
+    }
+
+    @Test(arguments: [
+        ("【取り下げ】「いつ送る？」\n\n送った。", "送った。"),
+        ("送った。\n\n【取り下げ】「いつ送る？」", "送った。"),
+        ("送った。\n\n【取り下げ】「いつ送る？」\n", "送った。"),
+        ("送った。\n\n【取り下げ】「いつ送る？」\n\n次へ。", "送った。\n\n次へ。"),
+        ("送った。\n  【取り下げ】「いつ送る？」（決まった）\n次へ。", "送った。\n次へ。"),
+        ("送った。\n【取り下げ】「いつ送る？」\n\n次へ。", "送った。\n\n次へ。"),
+        ("送った。\n\n【取り下げ】「いつ送る？」\n\n【取り下げ】「いつ送る？」\n\n次へ。", "送った。\n\n次へ。"),
+        ("一\n\n\n二\n【取り下げ】「いつ送る？」", "一\n\n\n二"),
+        ("誰に？\n【選択肢】\n- 全員\n\n【取り下げ】「いつ送る？」", "誰に？\n【選択肢】\n- 全員"),
+        ("誰に？\n【選択肢】\n【取り下げ】「いつ送る？」\n- 全員", "誰に？\n【選択肢】\n- 全員"),
+    ])
+    func theLineThatTookAQuestionBackDoesNotShow(reply: String, expected: String) {
+        #expect(shown(reply) == expected)
+    }
+
+    @Test(arguments: [
+        "こう書く。\n```\n【取り下げ】「いつ送る？」\n```", "> 【取り下げ】「いつ送る？」", "- 【取り下げ】「いつ送る？」",
+        "「【取り下げ】「いつ送る？」」と書く。", "送った。\n\n【取り下げ】「どこに送る？」\n\n次へ。", "【取り下げ】",
+    ])
+    func aLineThatTakesNothingBackShowsAsWritten(reply: String) {
+        #expect(shown(reply) == reply)
+    }
+
+    @Test func onlyTheLinesThatFoundAQuestionGo() {
+        #expect(shown("【取り下げ】「いつ送る？」\n【取り下げ】「どこに送る？」") == "【取り下げ】「どこに送る？」")
+    }
+
+    @Test func aLineForAQuestionThatHasItsAnswerDoesNotShowEither() {
+        var c = Conversation()
+        c.apply([agent("a", "いつ送る？\n【選択肢】\n- 今日"), user("u", "今日"), agent("b", "送った。\n【取り下げ】「いつ送る？」")])
+        #expect(c.messages.last?.text == "送った。")
+    }
+
+    @Test func aReplyThatOnlyTakesAQuestionBackHasNoBubbleAndIsNoArrival() {
+        var c = Conversation()
+        c.apply([agent("a", "いつ送る？\n【選択肢】\n- 今日")])
+        let arrived = c.arrived
+        c.apply([agent("b", "【取り下げ】「いつ送る？」")])
+        #expect(state(c, "a") == .withdrawn)
+        #expect(c.shownMessages.map(\.id) == ["a"] && c.arrived == arrived)
+        #expect(c.messages.last?.id == "b")
+        c.apply([agent("b", "【取り下げ】「いつ送る？」")])
+        #expect(c.messages.count == 2)
     }
 
     // MARK: - a suggestion talked past

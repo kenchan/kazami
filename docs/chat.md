@@ -42,7 +42,10 @@ Some questions fold before that, and still take an answer when opened:
 - Options under `【次の一手】` instead are a suggestion that can go unanswered. They fold
   once you say something else.
 - `【選択肢】前の問いの続き` asks the question before it again, and folds that one.
-- A line `【取り下げ】「問いの文」` takes back the question it quotes.
+- A line `【取り下げ】「問いの文」` takes back the question it quotes, which then says 「済み」. The
+  line itself does not show in the chat and is not copied, and a reply that is nothing else has no
+  bubble. A line that finds no question among the messages in the chat shows as it was written, since
+  the question it means may still wait.
 
 A question that still waits folds to one line once a newer message has options. 「未返信 N」 in
 the header counts every question that waits and the patrols' suggestions, and lists them. Picking one
@@ -70,7 +73,7 @@ styles and links in its cells. Long cells wrap, and a table too wide for its bub
 sideways. Text can be selected across cells, and copies with a tab between them. A cell that a
 spreadsheet would run as a formula, such as `=SUM(A1)`, then copies with a `'` in front; a
 selection inside one cell copies as it is. A selection does not go from the text around a table
-into it; 「テキストをコピー」 in the context menu copies the whole message as it was written.
+into it; 「テキストをコピー」 in the context menu copies the whole message with its Markdown.
 
 A table ends at the first line without a `|`, or that starts a quote, a heading, a list item or a
 code block. Tables in a code block or a quote stay as text. A message shows up to 500 cells and

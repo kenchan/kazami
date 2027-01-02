@@ -62,20 +62,46 @@ public struct Choices: Equatable, Sendable {
 public enum Withdrawal {
     public static let marker = "【取り下げ】"
 
-    /// For each question the reply takes back, the keys it may have, likeliest first: the quote
-    /// may have 「」 in it, or a note after it. Lines in a ``` block only show the form.
+    struct Line {
+        /// Which line of the reply it is.
+        let index: Int
+        /// The keys the question may have, likeliest first: the quote may have 「」 in it, or a note after it.
+        let readings: [String]
+    }
+
+    /// The lines of a reply that take questions back. Lines in a ``` block only show the form.
     // Why not read all of it: a reply made to be long, with many such lines or quotes, would
     // stall the app at every launch.
-    static func questions(in text: String) -> [[String]] {
+    static func lines(in text: String) -> [Line] {
         var fenced = false
-        var found: [[String]] = []
-        for line in text.components(separatedBy: "\n") {
+        var found: [Line] = []
+        for (index, line) in text.components(separatedBy: "\n").enumerated() {
             if found.count == 200 { break }
             let line = line.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("```"), !line.dropFirst(3).contains("```") { fenced.toggle() }
-            if !fenced, line.hasPrefix(marker) { found.append(readings(of: String(line.dropFirst(marker.count).prefix(lineLimit)))) }
+            if !fenced, line.hasPrefix(marker) { found.append(Line(index: index, readings: readings(of: String(line.dropFirst(marker.count).prefix(lineLimit))))) }
         }
         return found
+    }
+
+    /// The reply without the lines at `indices`, and without the blank lines that only set them apart.
+    static func removing(_ indices: Set<Int>, from text: String) -> String {
+        guard !indices.isEmpty else { return text }
+        func isBlank(_ line: String) -> Bool { line.allSatisfy(\.isWhitespace) }
+        var kept: [String] = []
+        var closesGap = false
+        for (index, line) in text.components(separatedBy: "\n").enumerated() {
+            if indices.contains(index) {
+                closesGap = true
+            } else if !isBlank(line) {
+                closesGap = false
+                kept.append(line)
+            } else if !closesGap || kept.last.map(isBlank) == false {
+                kept.append(line)
+            }
+        }
+        if closesGap { while kept.last.map(isBlank) == true { kept.removeLast() } }
+        return kept.joined(separator: "\n")
     }
 
     private static func readings(of quoted: String) -> [String] {

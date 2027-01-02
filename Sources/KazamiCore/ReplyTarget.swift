@@ -252,22 +252,29 @@ extension Conversation {
         return next.text
     }
 
-    /// Takes in what a reply of the agent does to the questions before it.
+    /// Takes in what a reply of the agent does to the questions before it. Gives the reply to show:
+    /// without the lines that took a question back.
     // Why not look past the last question for one still open: asking on from an answered
     // question would then fold an older one the user has not dealt with.
     // Why not work it out in questionState: it runs for every bubble on every redraw, and
     // would read all later replies each time. Why not keep it in questions.json: the
     // transcript says it, and is read again at launch.
-    mutating func settleQuestions(with reply: ChatMessage) {
-        for readings in Withdrawal.questions(in: reply.text) {
+    // Why not hide a line that finds no question too: the question it means may still wait, and
+    // nothing else would say that the agent meant to take it back.
+    mutating func settleQuestions(with reply: ChatMessage) -> ChatMessage {
+        var used: Set<Int> = []
+        for line in Withdrawal.lines(in: reply.text) {
             // Why not every reading: a question that quotes another one would take that back too.
-            guard let quoted = readings.first(where: { questionIDs[$0] != nil }) else { continue }
+            guard let quoted = line.readings.first(where: { questionIDs[$0] != nil }) else { continue }
+            used.insert(line.index)
             for id in questionIDs[quoted] ?? [] { settledByAgent[id] = .withdrawn }
         }
-        guard let choices = Choices.parse(reply.text) else { return }
+        let reply = ChatMessage(id: reply.id, speaker: reply.speaker, text: Withdrawal.removing(used, from: reply.text), timestamp: reply.timestamp)
+        guard let choices = Choices.parse(reply.text) else { return reply }
         if choices.continuesEarlier, let last = questions.last(where: { !$0.isSuggestion }), settledByAgent[last.id] == nil { settledByAgent[last.id] = .replaced }
         questions.append(AskedQuestion(id: reply.id, isSuggestion: choices.isSuggestion))
         for key in Set(Withdrawal.keys(of: ReplyTarget.asking(choices.body))) { questionIDs[key, default: []].append(reply.id) }
+        return reply
     }
 }
 
