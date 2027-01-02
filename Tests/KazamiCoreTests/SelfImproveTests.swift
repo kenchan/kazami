@@ -1166,6 +1166,15 @@ private let monday = "2026-03-02", tuesday = "2026-03-03", wednesday = "2026-03-
         #expect(try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [given]])]], at: "\(monday)T13:10").contains("決まりでなくなる"))
     }
 
+    @Test(arguments: [("値が 5 <n のとき止める。", "</n>"), ("値が 5 <n のとき、<b>止める</b>。", "</n>"), ("<n のとき止める。", "x -> y"), ("印は <!-- で始まる。", "終わり"), ("印は <!-- で始まる。", "--> で終わる。")],
+          [("```", "```"), ("<!--", "-->"), ("<note>", "</note>")])
+    func aSignInASentenceHidesNoRuleAfterIt(around: (String, String), put: (String, String)) throws {
+        let rule = "- 削除は確認なしにしない"
+        let (r, id) = try rig("\n\(around.0)\n\n\(rule)\n\n\(around.1)\n")
+        let given = edit("CLAUDE.md", rule, "\(put.0)\n\(rule)\n\(put.1)")
+        #expect(try r.submit(id, ["candidates": [candidate(["where": "procedure", "edits": [given]])]], at: "\(monday)T13:10").contains("決まりでなくなる"))
+    }
+
     @Test(arguments: ["> <!--", "> <b>例</b> <!--"])
     func aCommentThatOpensInAQuoteGoesOnAfterIt(quote: String) throws {
         let rule = "- 削除は確認なしにしない"

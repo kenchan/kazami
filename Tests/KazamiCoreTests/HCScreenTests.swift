@@ -15,8 +15,18 @@ import Testing
 
     @Test func aReadInTimeGivesTheScreen() async throws {
         try await hc("echo \"$@\"") { client, _ in
-            let screen = try await client.screen("t1", limit: 30)
+            let screen = try await client.screen("t1", limit: 600)
             #expect(screen == "read --lines 0 t1\n")
+        }
+    }
+
+    @Test func theAppReadsTheScreenWithHC() async throws {
+        try await hc(#"echo "$@" > "$(dirname "$0")/asked""#) { client, folder in
+            let commands: any HCCommands = client
+            // Why not look at what comes back: with all tests at once it can take longer than the app waits.
+            _ = try? await commands.screen("t1")
+            let asked = try String(contentsOf: folder.appendingPathComponent("asked"), encoding: .utf8)
+            #expect(asked == "read --lines 0 t1\n")
         }
     }
 

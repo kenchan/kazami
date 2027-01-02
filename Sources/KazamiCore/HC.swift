@@ -226,8 +226,13 @@ public struct HCClient: Sendable {
         _ = try? await run(hcPath, ["rm", terminal])
     }
 
+    // Why not a default for the limit below: HCCommands asks for this one, and its own, which finds no hc, would be used instead.
+    public func screen(_ terminal: String) async throws -> String {
+        try await screen(terminal, limit: RetryWatch.limit)
+    }
+
     /// Ends hc and throws when it takes longer than `limit`, so that reads do not pile up.
-    public func screen(_ terminal: String, limit: TimeInterval = RetryWatch.limit) async throws -> String {
+    func screen(_ terminal: String, limit: TimeInterval) async throws -> String {
         String(decoding: try await run(hcPath, ["read", "--lines", "0", terminal], limit: limit), as: UTF8.self)
     }
 

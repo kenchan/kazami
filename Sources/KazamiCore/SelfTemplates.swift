@@ -78,6 +78,8 @@ ITEM = r"\s*(?:(?:[-*+・]|\d{1,9}[.)])\s+)*"
 TAG = re.compile(r"<(/?)([^\W\d_][\w.-]*(?::[\w.-]+)?)(?=[\s/>\2])")
 MARK = re.compile("<!--|-->|" + TAG.pattern + "[^>]*>")
 SPLIT_TAG = 2000
+# A tag that a paragraph ends in is one and takes in those inside it, is one beside those, or is a < in a sentence, as all that is not closed.
+WAYS = ("whole", "beside", "strict")
 QUOTE_LINE = re.compile(ITEM + r"[>＞]")
 BULLET = re.compile(r"([-*+]|\d{1,9}[.)])( +|$)")
 ALONE = re.compile(r" *(#{1,6}( |$)|([-*_])( *\3){2,} *$)")
@@ -209,6 +211,7 @@ def block_end(lines, i, strict=False):
 
 def in_force(text):
     """The text without what a reader takes for an example or a note: code, quotes, comments and what stands between tags.
+    As one cannot be sure of each tag and comment, it is a list with the text for each way to read them.
     items holds the column where the text of each open list item starts, and quote the indent of a quote that the next line may go on with."""
     raw = (text or "").split("\n")
     bare, parts, i = [re.sub(r"^\s*([>＞]\s?)+", "", l) for l in raw], [[]], 0
@@ -274,7 +277,7 @@ def in_force(text):
         if apart:
             parts.append([])
     text = "\2\n".join(inline("\n".join(part)) for part in parts)
-    return re.sub("[\0\1\2]", lambda m: "<" if m.group() == "\0" else "", untagged(re.sub(r"<!--.*?(-->|\Z)", "", text, flags=re.S)))
+    return [re.sub("[\0\1\2]", lambda m: "<" if m.group() == "\0" else "", untagged(uncommented(text, way), way)) for way in WAYS]
 
 
 def columns(line, at):
@@ -314,9 +317,32 @@ def inline(text):
     return "".join(left) + text[at:]
 
 
-def tags(text, within):
-    """Each tag as (match of its start, its end, whether a paragraph ends inside it). Paragraphs end with \2.
-    within goes on inside of a tag that is split like that, which may be no tag but a < in a sentence."""
+def leading(text):
+    """Where a < starts a line, also as an item of a list."""
+    return {m.end() for m in re.finditer("^" + ITEM.replace(r"\s", r"[^\S\n]") + "(?=<)", text, re.M)}
+
+
+def uncommented(text, way):
+    if way != "strict":
+        return re.sub(r"<!--.*?(-->|\Z)", "", text, flags=re.S)
+    starts, left, done, at, end, split = leading(text), [], 0, 0, 0, 0
+    while True:
+        start = text.find("<!--", at)
+        if start >= 0 and end < start + 7:
+            end = text.find("-->", start + 4) + 3
+        if start < 0 or end < 3:
+            return "".join(left) + text[done:]
+        if 0 <= split < start:
+            split = text.find("\2", start)
+        if 0 <= split < end and start not in starts:
+            at = start + 4
+            continue
+        left.append(text[done:start])
+        done = at = end
+
+
+def tags(text, way):
+    """Each tag as (match of its start, its end, whether a paragraph ends inside it). Paragraphs end with \2."""
     at = end = split = 0
     while True:
         m = TAG.search(text, at)
@@ -327,30 +353,39 @@ def tags(text, within):
         if 0 <= split < m.end():
             split = text.find("\2", m.end())
         parted = 0 <= split < end
+        if way == "strict" and (parted or text.find("<", m.end(), end) >= 0):
+            at = m.end()
+            continue
         yield m, end, parted
-        at = m.end() if within and parted else end
+        at = m.end() if way == "beside" and parted else end
 
 
-def untagged(text):
+def untagged(text, way):
     """The text without what stands between tags. One that is not closed goes on to the end when it starts a line; elsewhere it is a blank to fill in, like <YYYY-MM-DD>."""
-    leading = {m.end() for m in re.finditer("^" + ITEM.replace(r"\s", r"[^\S\n]") + "(?=<)", text, re.M)}
-    spans = []
-    # Why both: a reader can take a split tag either way, and neither may hide a pair from the other.
-    for within in (False, True):
-        opened = collections.defaultdict(list)
-        for m, end, parted in tags(text, within):
-            name = m.group(2).lower()
-            if not m.group(1):
-                if name not in NO_END and text[end - 2] != "/":
-                    opened[name].append((m.start(), not parted or end - m.end() <= SPLIT_TAG))
-            elif opened.get(name):
-                spans.append((opened[name].pop()[0], end))
-        spans += [(start, len(text)) for name, starts in opened.items() if name.isascii() for start, whole in starts if whole and start in leading]
+    opened, spans = collections.defaultdict(list), []
+    for m, end, parted in tags(text, way):
+        name = m.group(2).lower()
+        if not m.group(1):
+            if name not in NO_END and text[end - 2] != "/":
+                opened[name].append((m.start(), not parted or end - m.end() <= SPLIT_TAG))
+        elif opened.get(name):
+            spans.append((opened[name].pop()[0], end))
+    if way != "strict":
+        starts = leading(text)
+        spans += [(start, len(text)) for name, found in opened.items() if name.isascii() for start, whole in found if whole and start in starts]
     left, at = [], 0
     for start, end in sorted(spans):
         left.append(text[at:max(at, start)])
         at = max(at, end)
     return "".join(left) + text[at:]
+
+
+def only_in(these, those):
+    """The sentences in force in these and not in those, in any of the ways to read them."""
+    found = collections.Counter()
+    for a, b in zip(these, those):
+        found |= sentences(a) - sentences(b)
+    return found
 
 
 def put(path, before, after):
@@ -420,10 +455,10 @@ def plan(edits, own=None, back=False):
     steps = [step(e, after, back) for e in edits]
     before = {p: home_text(p) for p in after}
     force = {p: (in_force(before[p]), in_force(after[p])) for p in after}
-    ruled = {p: tuple(map(sentences, force[p])) for p in after}
+    ruled = {p: only_in(new, old) for p, (old, new) in force.items()}
     # Why both: a rule can go without its words going, when it is put into a code block or a comment.
-    gone = {p: sentences(before[p]) - sentences(after[p]) | ruled[p][0] - ruled[p][1] for p in after}
-    added = {p: sentences(after[p]) - sentences(before[p]) | ruled[p][1] - ruled[p][0] for p in after}
+    gone = {p: sentences(before[p]) - sentences(after[p]) | only_in(*force[p]) for p in after}
+    added = {p: sentences(after[p]) - sentences(before[p]) | ruled[p] for p in after}
     for path, lost in gone.items():
         guarded = [s for s in lost - (own or {}).get(path, collections.Counter()) if SAFETY.search(s)]
         if guarded and guarded[0] in sentences(after[path]):
@@ -433,8 +468,9 @@ def plan(edits, own=None, back=False):
     if "CLAUDE.md" in after:
         old, new = before["CLAUDE.md"], after["CLAUDE.md"]
         lost = [m for m in MARKERS if m in old and m not in new]
-        was, now = ([l.rstrip() for l in text.split("\n")] for text in force["CLAUDE.md"])
-        lost += [l for l in was if l.startswith("@") and l not in now]
+        for was, now in zip(*force["CLAUDE.md"]):
+            kept = {l.rstrip() for l in now.split("\n")}
+            lost += [l.rstrip() for l in was.split("\n") if l.startswith("@") and l.rstrip() not in kept]
         if lost:
             raise ValueError("CLAUDE.md の「%s」は、アプリが見分けるのに使うので残す" % lost[0])
     index = after[INDEX] if INDEX in after else home_text(INDEX)
@@ -445,10 +481,10 @@ def plan(edits, own=None, back=False):
     now = sum(always_read().values())
     shown = [put(p, before[p], after[p]) for p in after]
     for p, text in zip(list(after), list(shown)):
-        woken = [s for s in ruled[p][1] - ruled[p][0] if s not in sentences(text) and s not in sentences(in_force(text))]
+        woken = [s for s in ruled[p] if s not in sentences(text) and not any(s in sentences(t) for t in in_force(text))]
         shown += ["[%s の、例やコメントでなくなる文]" % p] + woken if woken else []
     return {"steps": steps, "after": after, "put": "\n".join(filter(None, shown)), "gone": gone, "added": added,
-            "ruled": {p: sorted((new - old).elements()) for p, (old, new) in ruled.items() if new - old}, "size": {"before": now, "change": sum(always_read(after).values()) - now},
+            "ruled": {p: sorted(new.elements()) for p, new in ruled.items() if new}, "size": {"before": now, "change": sum(always_read(after).values()) - now},
             "all": sum(len(after[p] or "") - len(before[p] or "") for p in after)}
 
 
