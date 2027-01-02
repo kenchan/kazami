@@ -81,10 +81,16 @@ import Testing
         #expect(state(c, "a") == .withdrawn)
     }
 
-    @Test func anExampleInACodeBlockTakesNothingBack() {
+    @Test(arguments: [
+        "こう書きます。\n```\n【取り下げ】「いつ送る？」\n```", "こう書きます。\n~~~\n【取り下げ】「いつ送る？」\n~~~",
+        "````\n```\n```\n【取り下げ】「いつ送る？」\n````", "````\n```\n【取り下げ】「いつ送る？」\n````",
+        "- ```\n  【取り下げ】「いつ送る？」\n  ```", "```\n【取り下げ】「いつ送る？」",
+    ])
+    func aLineInACodeBlockTakesNothingBackAndShows(reply: String) {
         var c = Conversation()
-        c.apply([agent("a", "いつ送る？\n【選択肢】\n- 今日"), agent("b", "こう書きます。\n```\n【取り下げ】「いつ送る？」\n```")])
+        c.apply([agent("a", "いつ送る？\n【選択肢】\n- 今日"), agent("b", reply)])
         #expect(state(c, "a") == .open)
+        #expect(c.messages.last?.text == reply)
     }
 
     @Test(arguments: ["「main に入れる？」の件、明日にする？", "「「main に入れる？」の件、明日にする？」"])
@@ -98,7 +104,7 @@ import Testing
         #expect(state(c, "a") == .open && state(c, "b") == .withdrawn)
     }
 
-    @Test(arguments: ["```\nls\n```", "```ls```"])
+    @Test(arguments: ["```\nls\n```", "```ls```", "~~~\n```\n~~~", "````\n```\n````"])
     func aQuestionIsTakenBackAfterACodeBlock(block: String) {
         var c = Conversation()
         c.apply([agent("a", "いつ送る？\n【選択肢】\n- 今日"), agent("b", block + "\n【取り下げ】「いつ送る？」")])
@@ -218,7 +224,9 @@ import Testing
         ("送った。\n\n【取り下げ】「いつ送る？」", "送った。"),
         ("送った。\n\n【取り下げ】「いつ送る？」\n", "送った。"),
         ("送った。\n\n【取り下げ】「いつ送る？」\n\n次へ。", "送った。\n\n次へ。"),
-        ("送った。\n  【取り下げ】「いつ送る？」（決まった）\n次へ。", "送った。\n次へ。"),
+        ("送った。\n  【取り下げ】「いつ送る？」 \n次へ。", "送った。\n次へ。"),
+        ("送った。\n【取り下げ】いつ送る?\n次へ。", "送った。\n次へ。"),
+        ("送った。\n【取り下げ】「**いつ送る？**」。\n次へ。", "送った。\n次へ。"),
         ("送った。\n【取り下げ】「いつ送る？」\n\n次へ。", "送った。\n\n次へ。"),
         ("送った。\n\n【取り下げ】「いつ送る？」\n\n【取り下げ】「いつ送る？」\n\n次へ。", "送った。\n\n次へ。"),
         ("一\n\n\n二\n【取り下げ】「いつ送る？」", "一\n\n\n二"),
@@ -238,12 +246,21 @@ import Testing
     }
 
     @Test(arguments: [
-        "こう書く。\n~~~\n【取り下げ】「いつ送る？」\n~~~", "````\n```\n```\n【取り下げ】「いつ送る？」\n````",
-        "- ```\n  【取り下げ】「いつ送る？」\n  ```",
+        "「いつ送る？」（決まった）", "「いつ送る？」 明日送る。", "「いつ送る？」「明日」", "「いつ送る？」" + String(repeating: " ", count: 1000) + "明日送る。",
     ])
-    func aLineInAnyCodeBlockTheChatDrawsStays(reply: String) {
-        #expect(shown(reply) == reply)
-        #expect(shown(reply + "\n\n送った。") == reply + "\n\n送った。")
+    func aLineThatSaysMoreThanTheQuestionShows(quoted: String) {
+        let reply = "【取り下げ】\(quoted)"
+        var c = Conversation()
+        c.apply([agent("a", "いつ送る？\n【選択肢】\n- 今日"), agent("b", reply)])
+        #expect(state(c, "a") == .withdrawn)
+        #expect(c.shownMessages.last?.text == reply)
+    }
+
+    @Test func aLineLongerThanWhatIsReadOfItShows() {
+        let line = String(repeating: "あ", count: 1000)
+        var c = Conversation()
+        c.apply([agent("a", line + "\n【選択肢】\n- はい"), agent("b", "【取り下げ】\(line)明日送る。")])
+        #expect(c.shownMessages.last?.id == "b")
     }
 
     @Test func aLineAfterACodeBlockGoes() {
