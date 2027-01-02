@@ -44,8 +44,9 @@ Some questions fold before that, and still take an answer when opened:
 - `【選択肢】前の問いの続き` asks the question before it again, and folds that one.
 - A line `【取り下げ】「問いの文」` takes back the question it quotes, which then says 「済み」 if
   it still waited. The line itself does not show in the chat and is not copied, and a reply that is
-  nothing else has no bubble. A line that finds no question among the messages in the chat shows as it was written, since
-  the question it means may still wait.
+  nothing else has no bubble. A line with more on it than the question shows as it was written. So
+  does one that finds no question among the messages in the chat, since the question it means may
+  still wait. A line in a code block takes nothing back.
 
 A question that still waits folds to one line once a newer message has options. 「未返信 N」 in
 the header counts every question that waits and the patrols' suggestions, and lists them. Picking one

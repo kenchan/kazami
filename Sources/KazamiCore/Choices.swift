@@ -67,28 +67,30 @@ public enum Withdrawal {
         let index: Int
         /// The keys the question may have, likeliest first: the quote may have 「」 in it, or a note after it.
         let readings: [String]
-        /// Whether the chat draws it in a code block, by `CodeFence`.
-        let showsAsCode: Bool
+        /// The key of all that is after the marker.
+        let text: String
+
+        /// Whether the line says the question with this key and nothing more.
+        func isOnly(_ key: String) -> Bool { text == key || text == "「\(key)」" }
     }
 
-    /// The lines of a reply that take questions back. Lines in a ``` block only show the form.
+    /// The lines of a reply that take questions back. What the chat draws as a code block only shows the form.
     // Why not read all of it: a reply made to be long, with many such lines or quotes, would
     // stall the app at every launch.
     static func lines(in text: String) -> [Line] {
-        var fenced = false
         var block: CodeFence?
         var found: [Line] = []
         for (index, line) in text.components(separatedBy: "\n").enumerated() {
             if found.count == 200 { break }
-            let showsAsCode = block != nil
             if let open = block {
                 if open.isClosed(by: line) { block = nil }
-            } else {
-                block = CodeFence(opening: line)
+                continue
             }
+            block = CodeFence(opening: line)
             let line = line.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("```"), !line.dropFirst(3).contains("```") { fenced.toggle() }
-            if !fenced, line.hasPrefix(marker) { found.append(Line(index: index, readings: readings(of: String(line.dropFirst(marker.count).prefix(lineLimit))), showsAsCode: showsAsCode)) }
+            guard line.hasPrefix(marker) else { continue }
+            let quoted = String(line.dropFirst(marker.count))
+            found.append(Line(index: index, readings: readings(of: String(quoted.prefix(lineLimit))), text: key(quoted)))
         }
         return found
     }
