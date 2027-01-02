@@ -342,29 +342,35 @@ def opens(m, end, text):
 
 
 def doubtful(text):
-    """The lines of a shape with a < that may be a sign in a sentence: a tag or comment that is not closed, or a start of one that Markdown does not take for it."""
+    """The lines of a shape with a < that may be a sign in a sentence, each as {line: (how often, why)}: what it starts is not closed, or Markdown does not take it for a start.
+    One that stands alone in its line and is not closed is no sign: it goes on to the end."""
     found, starts, end, split = [], leading(text), 0, 0
+    alone = lambda start, end: start in starts and not text[end:(text.find("\n", end) + 1 or len(text) + 1) - 1].strip(" \t\2")
     for m in re.finditer("<!--", text):
         if 0 <= end < m.end():
             end = text.find("-->", m.end())
         if 0 <= split < m.end():
             split = text.find("\2", m.end())
-        if end < 0 or 0 <= split < end and m.start() not in starts:
-            found.append(m.start())
+        if end < 0 and not alone(m.start(), m.end()):
+            found.append((m.start(), "open"))
+        elif 0 <= split < end and m.start() not in starts:
+            found.append((m.start(), "split"))
     opened = collections.defaultdict(list)
-    for m, end, _, unsure in tags(text, 2):
+    for m, end, parted, unsure in tags(text, 2):
         if opens(m, end, text):
-            (found if unsure else opened[m.group(2).lower()]).append(m.start())
+            opened[m.group(2).lower()].append((m.start(), end, unsure and ("split" if parted else "inside")))
         elif m.group(1) and opened.get(m.group(2).lower()):
-            opened[m.group(2).lower()].pop()
-    found = sorted(found + [start for left in opened.values() for start in left], reverse=True)
-    lines, at = set(), 0
+            start, _, why = opened[m.group(2).lower()].pop()
+            found += [(start, why + ", closed")] if why else []
+    found = sorted(found + [(start, why or "open") for left in opened.values() for start, end, why in left if why or not alone(start, end)], reverse=True)
+    lines, at = {}, 0
     for line in text.split("\n"):
-        at += len(line) + 1
-        if found and found[-1] < at:
-            lines.add(line.strip("\2"))
-        while found and found[-1] < at:
-            found.pop()
+        at, why = at + len(line) + 1, set()
+        while found and found[-1][0] < at:
+            why.add(found.pop()[1])
+        if why:
+            often, before = lines.get(line.strip("\2"), (0, set()))
+            lines[line.strip("\2")] = (often + 1, before | why)
     return lines
 
 
@@ -372,7 +378,7 @@ def in_force(text, known=()):
     """The text of a shape outside of comments and tags, for each way to read it. In the lines of known, each < is a sign in a sentence."""
     signs = "\n".join(l.replace("<", "\0") if l.strip("\2") in known else l for l in text.split("\n"))
     found = []
-    for t in (text, signs) if known else (text,):
+    for t in (text, signs):
         t = re.sub(r"<!--.*?(-->|\Z)", "", t, flags=re.S)
         found += [re.sub("[\0\1\2]", lambda m: "<" if m.group() == "\0" else "", untagged(t, within)) for within in range(3)]
     return found
@@ -396,9 +402,12 @@ def untagged(text, within):
 
 
 def no_longer(old, new, split=sentences):
-    """What is in force in the shape old and not in new, in any way to read them. What was unsure in old counts as no tag, so that only a mark that is new can hide a rule."""
-    known, found = doubtful(old), collections.Counter()
-    for a, b in zip(in_force(old, known), in_force(new, known)):
+    """What is in force in the shape old and not in new, in any way to read them. A sign in old stays one in new only when nothing makes a tag of it:
+    its line is there no more often than before, and each time as unsure and for no other reason."""
+    signs, now, found = doubtful(old), doubtful(new), collections.Counter()
+    was, have = (collections.Counter(l.strip("\2") for l in text.split("\n")) for text in (old, new))
+    still = {l for l, (often, why) in now.items() if l in signs and why <= signs[l][1] and often == have[l] <= was[l]}
+    for a, b in zip(in_force(old, signs), in_force(new, still)):
         found |= split(a) - split(b)
     return found
 
