@@ -100,7 +100,7 @@ struct ChatView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
-                    ForEach(session.conversation.messages) { m in
+                    ForEach(session.conversation.shownMessages) { m in
                         Group {
                             if let finding = session.finding(of: m), finding.isBriefing {
                                 BriefingBubble(message: m, recommended: finding.routines ?? [], answer: session.answer(for: m),
@@ -232,7 +232,7 @@ struct ChatView: View {
     private func approach(_ id: String, _ pick: Int, _ proxy: ScrollViewProxy, by approach: ScrollApproach = ScrollApproach()) {
         guard place.follow.holds(pick: pick) else { return unmark(pick) }
         var approach = approach
-        let ids = session.conversation.messages.map(\.id)
+        let ids = session.conversation.shownMessages.map(\.id)
         let step = ids.firstIndex(of: id).map { goal in approach.next(to: goal, drawn: ids.indices.filter { place.drawn.contains(ids[$0]) }) }
         switch step ?? .end {
         case .move(let index): proxy.scrollTo(ids[index], anchor: .center)
@@ -1123,7 +1123,7 @@ struct ChoiceButtons: View {
             case .replaced:
                 outcome(String(localized: "Replaced by another question"), symbol: "arrow.turn.down.right")
             case .withdrawn:
-                outcome(String(localized: "Withdrawn by the agent"), symbol: "minus.circle")
+                outcome(String(localized: "Done"), symbol: "checkmark.circle")
             case .passed:
                 outcome(String(localized: "Skipped without a choice"), symbol: "arrow.right.circle")
             }

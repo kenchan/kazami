@@ -88,7 +88,7 @@
 "Closed without an answer" = "答えずに閉じた";
 "Closed after a day without an answer" = "答えないまま1日たったので閉じた";
 "Replaced by another question" = "別の問いに置き換わった";
-"Withdrawn by the agent" = "エージェントが取り下げた";
+"Done" = "済み";
 "Skipped without a choice" = "選ばずに先へ進んだ";
 "Unanswered question" = "未返信の問い";
 "Options" = "選択肢";

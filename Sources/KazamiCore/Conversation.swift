@@ -18,7 +18,12 @@ public struct PendingSend: Identifiable, Equatable, Sendable {
 }
 
 public struct Conversation: Sendable {
+    /// One of the agent's has no text when all it did was take questions back.
+    // Why not leave that one out: an answer to the question before it would then count as one to
+    // the agent's last message, and would not say which question it is for.
     public private(set) var messages: [ChatMessage] = []
+    /// The messages that have something to show.
+    public var shownMessages: [ChatMessage] { messages.filter { $0.speaker != .agent || !$0.text.isEmpty } }
     public private(set) var pending: [PendingSend] = []
     public private(set) var findings: Set<String> = []
     public private(set) var lastUserMessageAt: Date?
@@ -184,8 +189,8 @@ public struct Conversation: Sendable {
                 let shown = message.speaker != .agent ? matchingPending(message.text) : nil
                 if let shown { pending.remove(at: shown) }
                 if !contains(message.id) {
-                    if shown == nil { add(message) } else { messages.append(message) }
-                    if message.speaker == .agent { settleQuestions(with: message) }
+                    let message = message.speaker == .agent ? settleQuestions(with: message) : message
+                    if shown != nil || message.speaker == .agent && message.text.isEmpty { messages.append(message) } else { add(message) }
                 }
             }
         }
